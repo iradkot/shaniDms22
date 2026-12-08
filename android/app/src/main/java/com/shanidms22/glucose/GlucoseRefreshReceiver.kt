@@ -39,7 +39,15 @@ class GlucoseRefreshReceiver : BroadcastReceiver() {
     CoroutineScope(Dispatchers.IO).launch {
       try {
         // Glucose and alerts first; release the broadcast before slower history downloads.
-        runCatching { GlucoseWidgetSync.syncOnce(appContext, onGlucoseProcessed = ::finishBroadcast) }
+        val synced = runCatching {
+          GlucoseWidgetSync.syncOnce(appContext, onGlucoseProcessed = ::finishBroadcast)
+        }.getOrDefault(false)
+        if (!synced &&
+          GlucoseWidgetCredentialStore.readSyncConfiguration(appContext) is WidgetSyncConfiguration.Ready
+        ) {
+          // Often the network is not back yet after deep sleep. WorkManager retries once it is.
+          runCatching { GlucoseSyncScheduler.enqueueImmediate(appContext) }
+        }
       } finally {
         finishBroadcast()
         wakeLock?.let { lock -> runCatching { if (lock.isHeld) lock.release() } }

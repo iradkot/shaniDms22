@@ -74,13 +74,13 @@ class GlucoseLiveModule(reactContext: ReactApplicationContext) :
     sourceBaseUrl: String,
     sourceRevision: Double,
   ) {
-    GlucoseWidgetCredentialStore.withConfigurationLock {
+    val alertSource = GlucoseWidgetCredentialStore.withConfigurationLock {
       val active = GlucoseWidgetCredentialStore.readSyncConfiguration(reactApplicationContext)
       if (sourceRevision != configurationRevision || active !is WidgetSyncConfiguration.Ready ||
-        !widgetForecastAccountMatches(active.baseUrl, sourceBaseUrl)) return@withConfigurationLock
+        !widgetForecastAccountMatches(active.baseUrl, sourceBaseUrl)) return@withConfigurationLock null
       val nowMs = System.currentTimeMillis()
       val ts = timestampMs.toLong()
-      if (ts <= 0L || ts > nowMs || value <= 0) return@withConfigurationLock
+      if (ts <= 0L || ts > nowMs || value <= 0) return@withConfigurationLock null
       val iobTime = iobTimestampMs.toLong().takeIf { widgetTimestampIsFresh(it, nowMs) }
       val cobTime = cobTimestampMs.toLong().takeIf { widgetTimestampIsFresh(it, nowMs) }
       val iobSafe = iob.takeIf { it.isFinite() && kotlin.math.abs(it) <= 100 && iobTime != null }
@@ -122,16 +122,38 @@ class GlucoseLiveModule(reactContext: ReactApplicationContext) :
       } catch (_: Throwable) {
         // Prevent native widget failures from crashing app process.
       }
-      // The open app may see a reading before the background loop does; alert on it at once.
-      runCatching {
-        GlucoseAlertEngine.onGlucoseSample(
-          reactApplicationContext,
-          active.sourceIdentity,
-          NativeAlertSample(value, ts, nativeAlertDirectionFromSymbol(trend)),
-          nowMs,
-        )
+      active.sourceIdentity to ts
+    } ?: return
+    // The open app may see a reading before the background loop does; alert on it at once.
+    // Outside the configuration lock: notifying and preparing an alarm sound can be slow.
+    runCatching {
+      GlucoseAlertEngine.onGlucoseSample(
+        reactApplicationContext,
+        alertSource.first,
+        NativeAlertSample(value, alertSource.second, nativeAlertDirectionFromSymbol(trend)),
+      )
+    }
+  }
+
+  /**
+   * Whether native code is checking this Workspace's rules: background sync must be able to
+   * read glucose, and the stored rules must belong to this Workspace and its source.
+   */
+  @ReactMethod
+  fun getGlucoseAlertingStatus(workspaceScopeId: String?, promise: Promise) {
+    runCatching {
+      val sync = GlucoseWidgetCredentialStore.readSyncConfiguration(reactApplicationContext)
+        as? WidgetSyncConfiguration.Ready
+      val rules = GlucoseAlertStore.readConfiguration(reactApplicationContext)
+      val active = sync != null && rules != null && !sync.sourceIdentity.isNullOrBlank() &&
+        rules.sourceIdentity == sync.sourceIdentity && rules.workspaceScopeId == workspaceScopeId
+      Arguments.createMap().apply {
+        putBoolean("backgroundSyncReady", sync != null)
+        putBoolean("alertsActive", active)
       }
     }
+      .onSuccess { promise.resolve(it) }
+      .onFailure { promise.reject("alerting_status_unavailable", "Alert status could not be read.", it) }
   }
 
   /**
@@ -197,6 +219,8 @@ class GlucoseLiveModule(reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun testAlarm() {
+    // Never cut a real alarm short with a five-second test.
+    if (GlucoseAlarmPlayer.isRinging()) return
     GlucoseAlarmPlayer.start(
       reactApplicationContext,
       GlucoseAlertStore.alarmSoundUri(reactApplicationContext),

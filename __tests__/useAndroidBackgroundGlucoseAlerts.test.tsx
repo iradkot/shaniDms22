@@ -20,12 +20,15 @@ const mockAcknowledge = jest.fn();
 const mockGetStatus = jest.fn();
 const mockGetSound = jest.fn();
 const mockRequestBattery = jest.fn();
+const mockIsActive = jest.fn();
 
 jest.mock('app/services/androidGlucoseAlerts', () => {
   const actual = jest.requireActual('app/services/androidGlucoseAlerts');
   return {
     ...actual,
     isNativeGlucoseAlertingAvailable: () => true,
+    isNativeGlucoseAlertingActive: (...args: unknown[]) =>
+      mockIsActive(...args),
     configureNativeGlucoseAlerts: (...args: unknown[]) =>
       mockConfigure(...args),
     getPendingNativeGlucoseAlertOccurrences: () => mockGetPending(),
@@ -88,6 +91,7 @@ describe('useAndroidBackgroundGlucoseAlerts', () => {
     jest.clearAllMocks();
     await AsyncStorage.clear();
     mockGetPending.mockResolvedValue('[]');
+    mockIsActive.mockResolvedValue(true);
     mockGetSound.mockResolvedValue({
       uri: null,
       isDefault: true,
@@ -273,6 +277,81 @@ describe('useAndroidBackgroundGlucoseAlerts', () => {
         rules: [expect.objectContaining({id: 'rule-night'})],
       }),
     );
+    act(() => tree!.unmount());
+  });
+
+  it('lets the app check the rules itself when native is not checking them', async () => {
+    mockIsActive.mockResolvedValue(false);
+    const rulesRepository = createInMemoryAlertRulesRepository([rule]);
+    const results: AndroidBackgroundGlucoseAlerts[] = [];
+    const Harness = ({reading}: {reading: number}) => {
+      results.push(
+        useAndroidBackgroundGlucoseAlerts({
+          workspaceScopeId: 'workspace_alpha',
+          rulesRepository,
+          locale: 'en',
+          deliveryMode: 'alarm',
+          deliveryModeReady: true,
+          refreshKey: reading,
+        }),
+      );
+      return null;
+    };
+    let tree: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(<Harness reading={1} />);
+    });
+    // Unknown at first: the app waits instead of risking a double alert.
+    expect(results[0]?.checkRulesInApp).toBe(false);
+    await act(async () => {
+      await flushPromises();
+    });
+    expect(mockIsActive).toHaveBeenCalledWith('workspace_alpha');
+    expect(results[results.length - 1]?.checkRulesInApp).toBe(true);
+
+    // A new reading checks again, e.g. after background access was set up.
+    mockIsActive.mockResolvedValue(true);
+    await act(async () => {
+      tree!.update(<Harness reading={2} />);
+      await flushPromises();
+    });
+    expect(results[results.length - 1]?.checkRulesInApp).toBe(false);
+    act(() => tree!.unmount());
+  });
+
+  it('clears the native rules when their Workspace is no longer active', async () => {
+    const rulesRepository = createInMemoryAlertRulesRepository([rule]);
+    const Harness = ({workspaceScopeId}: {workspaceScopeId?: string}) => {
+      useAndroidBackgroundGlucoseAlerts({
+        ...(workspaceScopeId === undefined ? {} : {workspaceScopeId}),
+        rulesRepository,
+        locale: 'en',
+        deliveryMode: 'alarm',
+        deliveryModeReady: true,
+      });
+      return null;
+    };
+    let tree: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(<Harness workspaceScopeId="workspace_alpha" />);
+      await flushPromises();
+    });
+    expect(mockConfigure).toHaveBeenCalledTimes(1);
+    expect(mockConfigure).not.toHaveBeenCalledWith(null);
+
+    await act(async () => {
+      tree!.update(<Harness />);
+      await flushPromises();
+    });
+    expect(mockConfigure).toHaveBeenLastCalledWith(null);
+    const calls = mockConfigure.mock.calls.length;
+
+    await act(async () => {
+      tree!.update(<Harness />);
+      await flushPromises();
+    });
+    // Cleared once, not on every render.
+    expect(mockConfigure).toHaveBeenCalledTimes(calls);
     act(() => tree!.unmount());
   });
 });

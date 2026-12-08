@@ -26,6 +26,7 @@ import {
   configureNativeGlucoseAlerts,
   decodeNativeGlucoseAlertOccurrences,
   getPendingNativeGlucoseAlertOccurrences,
+  isNativeGlucoseAlertingActive,
   isNativeGlucoseAlertingAvailable,
   nativeAlarmControls,
   nativeBackgroundAlertStatus,
@@ -55,6 +56,11 @@ export interface AndroidBackgroundGlucoseAlertsOptions {
 export interface AndroidBackgroundGlucoseAlerts {
   readonly alarm?: AlertAlarmRuntime;
   readonly backgroundMonitoring?: AlertBackgroundMonitoringRuntime;
+  /**
+   * False while native code checks the rules (or before that is known), so
+   * the app does not alert twice. True when the app must check them itself.
+   */
+  readonly checkRulesInApp: boolean;
 }
 
 const LOADING_RULES: AlertRulesSnapshot = {status: 'loading'};
@@ -91,7 +97,22 @@ export function useAndroidBackgroundGlucoseAlerts({
     rulesRepository?.getSnapshot ?? getLoadingRules,
   );
 
-  // 1. Keep the native copy of the rules current. Without cloud sync, the
+  // 1. Forget the rules of a Workspace that is no longer active, so its
+  // alarms cannot keep ringing for a Workspace nobody is looking at.
+  const configuredWorkspaceRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const configured = configuredWorkspaceRef.current;
+    if (
+      available &&
+      configured !== undefined &&
+      (configured !== workspaceScopeId || rulesRepository === undefined)
+    ) {
+      configureNativeGlucoseAlerts(null);
+      configuredWorkspaceRef.current = undefined;
+    }
+  }, [available, rulesRepository, workspaceScopeId]);
+
+  // 2. Keep the native copy of the rules current. Without cloud sync, the
   // local rules only load when someone opens the Alerts screen, so load them.
   useEffect(() => {
     if (
@@ -126,6 +147,7 @@ export function useAndroidBackgroundGlucoseAlerts({
         rules: rules.rules,
       }),
     );
+    configuredWorkspaceRef.current = workspaceScopeId;
   }, [
     available,
     deliveryMode,
@@ -136,7 +158,36 @@ export function useAndroidBackgroundGlucoseAlerts({
     workspaceScopeId,
   ]);
 
-  // 2. Record alerts that fired natively, then let native forget them.
+  // 3. Ask native whether it is really checking these rules. It is not when
+  // background sync cannot read Nightscout (for example, a site with no
+  // token), and then the open app keeps checking them as before.
+  const [nativeActive, setNativeActive] = useState<boolean | undefined>();
+  const statusRequestRef = useRef(0);
+  const refreshAlertingStatus = useCallback(async () => {
+    if (!available || workspaceScopeId === undefined) {
+      setNativeActive(undefined);
+      return;
+    }
+    const request = ++statusRequestRef.current;
+    const active = await isNativeGlucoseAlertingActive(workspaceScopeId);
+    if (request === statusRequestRef.current) {
+      setNativeActive(active);
+    }
+  }, [available, workspaceScopeId]);
+
+  // Declared after the configure effect, so native has the latest rules first.
+  useEffect(() => {
+    refreshAlertingStatus().catch(() => undefined);
+  }, [
+    deliveryMode,
+    deliveryModeReady,
+    locale,
+    refreshAlertingStatus,
+    refreshKey,
+    rules,
+  ]);
+
+  // 4. Record alerts that fired natively, then let native forget them.
   const drainingRef = useRef(false);
   const drain = useCallback(async () => {
     if (
@@ -202,7 +253,7 @@ export function useAndroidBackgroundGlucoseAlerts({
     drain().catch(() => undefined);
   }, [drain, refreshKey]);
 
-  // 3. Alarm sound and phone settings, refreshed when returning from Settings.
+  // 5. Alarm sound and phone settings, refreshed when returning from Settings.
   const [soundName, setSoundName] = useState<string | undefined>();
   const [checks, setChecks] = useState<
     Readonly<Record<AlertBackgroundCheckId, boolean>> | undefined
@@ -235,11 +286,12 @@ export function useAndroidBackgroundGlucoseAlerts({
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') {
         refreshDeviceState().catch(() => undefined);
+        refreshAlertingStatus().catch(() => undefined);
         drain().catch(() => undefined);
       }
     });
     return () => subscription.remove();
-  }, [available, drain, refreshDeviceState]);
+  }, [available, drain, refreshAlertingStatus, refreshDeviceState]);
 
   const alarm = useMemo<AlertAlarmRuntime | undefined>(
     () =>
@@ -287,11 +339,13 @@ export function useAndroidBackgroundGlucoseAlerts({
     [available, checks],
   );
 
+  const checkRulesInApp = !available || nativeActive === false;
   return useMemo(
     () => ({
       ...(alarm === undefined ? {} : {alarm}),
       ...(backgroundMonitoring === undefined ? {} : {backgroundMonitoring}),
+      checkRulesInApp,
     }),
-    [alarm, backgroundMonitoring],
+    [alarm, backgroundMonitoring, checkRulesInApp],
   );
 }

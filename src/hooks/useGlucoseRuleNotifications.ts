@@ -14,7 +14,6 @@ import {
   decodeLegacyAlertRule,
   type NativeUpdateCenterRepository,
 } from 'app/platform/native/alerts/localNotificationRepositories';
-import {isNativeGlucoseAlertingAvailable} from 'app/services/androidGlucoseAlerts';
 
 const RULE_COOLDOWN_MS = 20 * 60 * 1000;
 const MAX_ALERT_SAMPLE_AGE_MS = 10 * 60 * 1000;
@@ -131,6 +130,8 @@ export function useGlucoseRuleNotifications(
   locale: 'en' | 'he' = 'en',
   deliveryMode: AlertDeliveryMode = 'sound-and-vibrate',
   ownerProductUserId?: string,
+  /** False while Android checks the rules natively. */
+  checkInApp = true,
 ) {
   const lastSampleRef = useRef<string | null>(null);
   const deliveryModeRef = useRef(deliveryMode);
@@ -143,7 +144,7 @@ export function useGlucoseRuleNotifications(
     let claimedSampleIdentity: string | undefined;
     let completed = false;
     const run = async () => {
-      if (isNativeGlucoseAlertingAvailable()) {
+      if (!checkInApp) {
         // Android checks the rules natively, also while the app is closed.
         return;
       }
@@ -322,5 +323,11 @@ export function useGlucoseRuleNotifications(
         lastSampleRef.current = null;
       }
     };
-  }, [latestSnapshot, ownerProductUserId, updateCenterRepository, workspaceScopeId]);
+  }, [
+    checkInApp,
+    latestSnapshot,
+    ownerProductUserId,
+    updateCenterRepository,
+    workspaceScopeId,
+  ]);
 }

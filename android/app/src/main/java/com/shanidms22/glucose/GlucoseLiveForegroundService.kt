@@ -73,19 +73,25 @@ class GlucoseLiveForegroundService : Service() {
     super.onDestroy()
   }
 
-  private fun enterForeground(): Boolean = runCatching {
-    val notification = buildNotification()
+  /**
+   * Stopping a service started with startForegroundService() before startForeground() succeeds
+   * still crashes the app, so try the manifest's own type as a second attempt.
+   */
+  private fun enterForeground(): Boolean {
+    val notification = runCatching { buildNotification() }.getOrNull() ?: return false
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-      ServiceCompat.startForeground(
-        this,
-        NOTIFICATION_ID,
-        notification,
-        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-      )
-    } else {
-      startForeground(NOTIFICATION_ID, notification)
+      val typed = runCatching {
+        ServiceCompat.startForeground(
+          this,
+          NOTIFICATION_ID,
+          notification,
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+        )
+      }
+      if (typed.isSuccess) return true
     }
-  }.isSuccess
+    return runCatching { startForeground(NOTIFICATION_ID, notification) }.isSuccess
+  }
 
   private fun buildNotification(): Notification {
     createChannel()

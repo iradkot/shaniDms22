@@ -23,6 +23,12 @@ JavaScript soon after the app leaves the screen.
    queue. When the app runs, the hook copies them into the Update Center (using
    the occurrence ID as the idempotency key) and then removes them from the
    queue.
+5. **Only one checker at a time.** `getGlucoseAlertingStatus` tells the app
+   whether native is checking this Workspace's rules. When it is not (for
+   example, background sync is off because the Nightscout site has no token or
+   API secret), `useGlucoseRuleNotifications` checks them while the app is
+   open, as before. Native rules are cleared when their Workspace stops being
+   active, on sign-out and on account deletion.
 
 ## Alarm mode
 
@@ -30,7 +36,7 @@ The `alarm` delivery mode rings like an alarm clock. `GlucoseAlarmPlayer`
 plays the chosen sound on the alarm stream, so the ringer's silent and vibrate
 modes do not mute it. If the alarm volume is zero it is raised to half while
 ringing, then restored. It loops with vibration for up to 5 minutes, or until
-Stop, Snooze, swiping the notification away, or opening the alert. The sound
+Stop, Snooze, swiping the notification away, or opening the app. The sound
 comes from the system ringtone picker (`pickAlarmSound`); without a choice it
 uses the phone's default alarm sound.
 
@@ -44,7 +50,9 @@ cannot ring through silent mode without Apple's Critical Alerts entitlement.
   It runs whenever live mode is on or any alert rule is enabled.
 - With alert rules enabled, the refresh alarm is an exact
   `setExactAndAllowWhileIdle` alarm every 2 minutes (`USE_EXACT_ALARM` on
-  Android 13+). Each alarm restarts the service if Android stopped it.
+  Android 13+). Each alarm restarts the service if Android stopped it. If the
+  download fails (often the network is not back yet), WorkManager retries it
+  once the network returns.
 - The Glucose alerts screen shows whether notifications, battery limits and
   exact alarms allow background alerts, with a button to fix each one.
   Some phone makers add their own battery limits; the screen mentions them.

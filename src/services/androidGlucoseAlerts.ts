@@ -14,6 +14,9 @@ import {
  */
 type GlucoseAlertsNativeModule = {
   configureGlucoseAlerts?: (configurationJson: string | null) => void;
+  getGlucoseAlertingStatus?: (
+    workspaceScopeId: string | null,
+  ) => Promise<{backgroundSyncReady: boolean; alertsActive: boolean}>;
   getPendingGlucoseAlertOccurrences?: () => Promise<string>;
   acknowledgeGlucoseAlertOccurrences?: (ids: readonly string[]) => void;
   getAlarmSound?: () => Promise<NativeAlarmSound>;
@@ -87,6 +90,27 @@ export function configureNativeGlucoseAlerts(
     nativeModule?.configureGlucoseAlerts?.(configurationJson);
   } catch (error) {
     console.warn('androidGlucoseAlerts: configure failed', error);
+  }
+}
+
+/**
+ * True only when native code is checking this Workspace's rules right now:
+ * background sync can read glucose, and it holds this Workspace's rules for the
+ * same Nightscout source. Otherwise the app must keep checking them itself.
+ */
+export async function isNativeGlucoseAlertingActive(
+  workspaceScopeId: string,
+): Promise<boolean> {
+  if (typeof nativeModule?.getGlucoseAlertingStatus !== 'function') {
+    return false;
+  }
+  try {
+    const status = await nativeModule.getGlucoseAlertingStatus(
+      workspaceScopeId,
+    );
+    return status?.alertsActive === true;
+  } catch {
+    return false;
   }
 }
 
