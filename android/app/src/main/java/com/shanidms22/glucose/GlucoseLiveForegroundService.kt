@@ -23,6 +23,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+/**
+ * Keeps glucose monitoring alive while the app is closed: widgets, the live notification and
+ * glucose alerts. It uses the special-use type because data-sync services are limited to six
+ * hours a day on Android 15 and cannot be started after a reboot.
+ */
 class GlucoseLiveForegroundService : Service() {
   private val serviceJob: Job = SupervisorJob()
   private val scope = CoroutineScope(Dispatchers.IO + serviceJob)
@@ -32,20 +37,19 @@ class GlucoseLiveForegroundService : Service() {
 
   override fun onCreate() {
     super.onCreate()
-    val notification = buildNotification()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      ServiceCompat.startForeground(
-        this,
-        NOTIFICATION_ID,
-        notification,
-        ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-      )
-    } else {
-      startForeground(NOTIFICATION_ID, notification)
-    }
+    isRunning = enterForeground()
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    // Every startForegroundService() call must be answered with startForeground().
+    if (!enterForeground()) {
+      // Android refused (for example, a background start it no longer allows). The exact
+      // refresh alarm keeps checking glucose and tries the service again later.
+      isRunning = false
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    isRunning = true
     if (syncLoopJob?.isActive != true) {
       syncLoopJob = scope.launch {
         while (isActive) {
@@ -58,10 +62,30 @@ class GlucoseLiveForegroundService : Service() {
     return START_STICKY
   }
 
+  /** Android 15 calls this when a time-limited service type runs out; stop cleanly. */
+  override fun onTimeout(startId: Int, fgsType: Int) {
+    stopSelf()
+  }
+
   override fun onDestroy() {
+    isRunning = false
     scope.cancel()
     super.onDestroy()
   }
+
+  private fun enterForeground(): Boolean = runCatching {
+    val notification = buildNotification()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      ServiceCompat.startForeground(
+        this,
+        NOTIFICATION_ID,
+        notification,
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+      )
+    } else {
+      startForeground(NOTIFICATION_ID, notification)
+    }
+  }.isSuccess
 
   private fun buildNotification(): Notification {
     createChannel()
@@ -76,8 +100,8 @@ class GlucoseLiveForegroundService : Service() {
 
     return NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.mipmap.ic_launcher)
-      .setContentTitle("ShaniDMS Live Mode")
-      .setContentText("Live widget refresh is active")
+      .setContentTitle(getString(R.string.glucose_monitoring_title))
+      .setContentText(getString(R.string.glucose_monitoring_text))
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setSilent(true)
@@ -89,10 +113,9 @@ class GlucoseLiveForegroundService : Service() {
   private fun createChannel() {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-    if (nm.getNotificationChannel(CHANNEL_ID) != null) return
-
-    val channel = NotificationChannel(CHANNEL_ID, "ShaniDMS Live Mode", NotificationManager.IMPORTANCE_LOW)
-    channel.description = "Keeps glucose widget refreshing in live mode"
+    // Re-creating an existing channel only renames it; the person's channel settings stay.
+    val channel = NotificationChannel(CHANNEL_ID, getString(R.string.glucose_monitoring_channel_name), NotificationManager.IMPORTANCE_LOW)
+    channel.description = getString(R.string.glucose_monitoring_channel_description)
     channel.setShowBadge(false)
     nm.createNotificationChannel(channel)
   }
@@ -100,6 +123,10 @@ class GlucoseLiveForegroundService : Service() {
   companion object {
     private const val CHANNEL_ID = "glucose_live_mode"
     private const val NOTIFICATION_ID = 220023
+
+    @Volatile
+    var isRunning: Boolean = false
+      private set
 
     fun start(context: Context): Boolean {
       return runCatching {

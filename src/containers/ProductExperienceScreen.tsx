@@ -74,6 +74,7 @@ import {NATIVE_RUNTIME_CONFIG} from 'app/platform/native/runtimeConfig';
 import {sha1WorkspaceIdentityDigest} from 'app/modules/workspaces';
 import {useGlucoseRuleNotifications} from 'app/hooks/useGlucoseRuleNotifications';
 import {useAlertDeliveryMode} from 'app/hooks/useAlertDeliveryMode';
+import {useAndroidBackgroundGlucoseAlerts} from 'app/hooks/useAndroidBackgroundGlucoseAlerts';
 import {unregisterDeviceToken} from 'app/services/rebaseService';
 import {usePreMealNotifications} from 'app/hooks/usePreMealNotifications';
 import {useProactiveCareUpdateCenter} from 'app/hooks/useProactiveCareUpdateCenter';
@@ -509,6 +510,20 @@ const ProductExperienceScreen = ({
     alertDelivery.mode,
     alertOwnerId,
   );
+  const androidBackgroundAlerts = useAndroidBackgroundGlucoseAlerts({
+    ...(alertWorkspaceId === undefined
+      ? {}
+      : {workspaceScopeId: alertWorkspaceId}),
+    ...(alertOwnerId === undefined ? {} : {ownerProductUserId: alertOwnerId}),
+    ...(alertRulesRepository === undefined
+      ? {}
+      : {rulesRepository: alertRulesRepository}),
+    ...(updateCenterRepository === undefined ? {} : {updateCenterRepository}),
+    locale: language,
+    deliveryMode: alertDelivery.mode,
+    deliveryModeReady: alertDelivery.ready,
+    refreshKey: latestNightscoutSnapshotState.snapshot,
+  });
   useProactiveCareUpdateCenter({
     scopeId: alertWorkspaceId,
     locale: language,
@@ -537,6 +552,7 @@ const ProductExperienceScreen = ({
               retryDeliveryMode: alertDelivery.retry,
               setDeliveryMode: alertDelivery.setMode,
               interpreter: alertRuleInterpreter,
+              ...androidBackgroundAlerts,
             },
           },
     [
@@ -547,6 +563,7 @@ const ProductExperienceScreen = ({
       alertDelivery.setMode,
       alertRulesRepository,
       alertRuleInterpreter,
+      androidBackgroundAlerts,
       alertWorkspaceId,
       updateCenterRepository,
     ],

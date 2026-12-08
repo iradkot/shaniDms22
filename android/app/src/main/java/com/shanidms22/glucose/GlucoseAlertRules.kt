@@ -1,0 +1,300 @@
+package com.shanidms22.glucose
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Native copy of the JavaScript alert rule decision (`evaluateAlertRule`).
+ *
+ * The app's JavaScript cannot run while Android keeps the app closed, so the background
+ * sync evaluates the same rules here. Keep both implementations in step; the parity cases
+ * live in GlucoseAlertRulesTest.
+ */
+internal enum class NativeAlertDeliveryMode(val wire: String) {
+  ALARM("alarm"),
+  SOUND_AND_VIBRATE("sound-and-vibrate"),
+  VIBRATE_ONLY("vibrate-only"),
+  SILENT("silent");
+
+  companion object {
+    fun fromWire(value: String?): NativeAlertDeliveryMode? = entries.firstOrNull { it.wire == value }
+  }
+}
+
+internal data class NativeAlertRule(
+  val id: String,
+  val name: String,
+  val enabled: Boolean,
+  val lowerBoundMgDl: Int,
+  val upperBoundMgDl: Int,
+  /** Local wall-clock minute, inclusive, 0 through 1439. */
+  val activeFromMinute: Int,
+  /** Local wall-clock minute, inclusive, 0 through 1439. A start after the end means overnight. */
+  val activeToMinute: Int,
+  /** Domain trend: any, double-down, single-down, forty-five-down, forty-five-up, single-up, double-up. */
+  val trend: String,
+  /** Latest trigger the app already recorded for this rule, if any. */
+  val lastTriggeredAtMs: Long?,
+)
+
+internal data class NativeAlertConfiguration(
+  /** Opaque product Workspace ID that owns the rules. */
+  val workspaceScopeId: String,
+  /** Opaque Nightscout source identity. Rules only apply to glucose from this source. */
+  val sourceIdentity: String,
+  val locale: String,
+  val deliveryMode: NativeAlertDeliveryMode,
+  val rules: List<NativeAlertRule>,
+) {
+  val hasEnabledRules: Boolean get() = rules.any { it.enabled }
+}
+
+internal data class NativeAlertSample(val sgv: Int, val dateMs: Long, val direction: String?)
+
+internal enum class NativeAlertDecision {
+  TRIGGER,
+  DISABLED,
+  INVALID_OBSERVATION,
+  INACTIVE_WINDOW,
+  INSIDE_RANGE,
+  TREND_MISMATCH,
+  COOLDOWN,
+}
+
+internal val NATIVE_ALERT_RULE_TRENDS = setOf(
+  "any",
+  "double-down",
+  "single-down",
+  "forty-five-down",
+  "forty-five-up",
+  "single-up",
+  "double-up",
+)
+
+/** Nightscout direction to domain trend. Flat and unknown directions have no domain trend. */
+internal fun nativeAlertObservationTrend(direction: String?): String? = when (direction) {
+  "DoubleDown" -> "double-down"
+  "SingleDown" -> "single-down"
+  "FortyFiveDown" -> "forty-five-down"
+  "FortyFiveUp" -> "forty-five-up"
+  "SingleUp" -> "single-up"
+  "DoubleUp" -> "double-up"
+  else -> null
+}
+
+/** The live surface receives arrows from JavaScript; map them back to Nightscout directions. */
+internal fun nativeAlertDirectionFromSymbol(symbol: String?): String? = when (symbol?.trim()) {
+  "⇈" -> "DoubleUp"
+  "↑" -> "SingleUp"
+  "↗" -> "FortyFiveUp"
+  "→" -> "Flat"
+  "↘" -> "FortyFiveDown"
+  "↓" -> "SingleDown"
+  "⇊" -> "DoubleDown"
+  else -> null
+}
+
+private fun isMinuteInWindow(minute: Int, from: Int, to: Int): Boolean =
+  if (from <= to) minute in from..to else minute >= from || minute <= to
+
+/** Strict limits: a value exactly on a configured boundary stays inside the range. */
+internal fun evaluateNativeAlertRule(
+  rule: NativeAlertRule,
+  valueMgDl: Int,
+  observationTrend: String?,
+  evaluatedAtMs: Long,
+  localMinuteOfDay: Int,
+  cooldownMs: Long,
+  lastTriggeredAtMs: Long?,
+): NativeAlertDecision {
+  if (!rule.enabled) return NativeAlertDecision.DISABLED
+  if (valueMgDl < 1 || valueMgDl > 1000 || evaluatedAtMs <= 0) return NativeAlertDecision.INVALID_OBSERVATION
+  if (!isMinuteInWindow(localMinuteOfDay, rule.activeFromMinute, rule.activeToMinute)) {
+    return NativeAlertDecision.INACTIVE_WINDOW
+  }
+  // One-sided rules use the domain limits 1 and 1000 as inactive sentinels.
+  val below = rule.upperBoundMgDl == 1000 && rule.lowerBoundMgDl > 1
+  val above = rule.lowerBoundMgDl == 1 && rule.upperBoundMgDl < 1000
+  val crossed = when {
+    below -> valueMgDl < rule.lowerBoundMgDl
+    above -> valueMgDl > rule.upperBoundMgDl
+    else -> valueMgDl < rule.lowerBoundMgDl || valueMgDl > rule.upperBoundMgDl
+  }
+  if (!crossed) return NativeAlertDecision.INSIDE_RANGE
+  if (rule.trend != "any" && observationTrend != rule.trend) return NativeAlertDecision.TREND_MISMATCH
+  if (cooldownMs > 0 && lastTriggeredAtMs != null && evaluatedAtMs - lastTriggeredAtMs < cooldownMs) {
+    return NativeAlertDecision.COOLDOWN
+  }
+  return NativeAlertDecision.TRIGGER
+}
+
+/** Device-local evaluation state, kept separately from the rules JavaScript sends. */
+internal data class NativeAlertState(
+  /** Which Workspace and source [lastEvaluatedSampleMs] belongs to. */
+  val scopeKey: String = "",
+  val lastEvaluatedSampleMs: Long = 0L,
+  val lastTriggeredAtMs: Map<String, Long> = emptyMap(),
+  val snoozedUntilMs: Map<String, Long> = emptyMap(),
+)
+
+internal data class NativeAlertPlan(
+  val triggered: List<NativeAlertRule>,
+  val observationTrend: String?,
+  val nextState: NativeAlertState,
+)
+
+internal object NativeAlertTiming {
+  const val COOLDOWN_MS = 20L * 60L * 1000L
+  const val MAX_SAMPLE_AGE_MS = 10L * 60L * 1000L
+  const val MAX_SAMPLE_FUTURE_SKEW_MS = 2L * 60L * 1000L
+}
+
+internal fun nativeAlertScopeKey(configuration: NativeAlertConfiguration): String =
+  "${configuration.workspaceScopeId}|${configuration.sourceIdentity}"
+
+/**
+ * Decides which rules fire for one glucose reading. Returns null when the reading must not be
+ * evaluated at all (wrong source, stale, or already evaluated), so the caller changes nothing.
+ */
+internal fun planNativeAlerts(
+  configuration: NativeAlertConfiguration,
+  activeSourceIdentity: String?,
+  state: NativeAlertState,
+  sample: NativeAlertSample,
+  nowMs: Long,
+  localMinuteOfDay: Int,
+): NativeAlertPlan? {
+  if (activeSourceIdentity.isNullOrBlank() || activeSourceIdentity != configuration.sourceIdentity) return null
+  val ageMs = nowMs - sample.dateMs
+  if (sample.dateMs <= 0 || ageMs > NativeAlertTiming.MAX_SAMPLE_AGE_MS ||
+    ageMs < -NativeAlertTiming.MAX_SAMPLE_FUTURE_SKEW_MS) return null
+  val scopeKey = nativeAlertScopeKey(configuration)
+  val previousSampleMs = if (state.scopeKey == scopeKey) state.lastEvaluatedSampleMs else 0L
+  if (sample.dateMs <= previousSampleMs) return null
+
+  val trend = nativeAlertObservationTrend(sample.direction)
+  val ruleIds = configuration.rules.map { it.id }.toSet()
+  val snoozes = state.snoozedUntilMs.filter { (id, until) -> id in ruleIds && until > nowMs }
+  val triggers = state.lastTriggeredAtMs.filterKeys { it in ruleIds }.toMutableMap()
+  val fired = configuration.rules.filter { rule ->
+    if ((snoozes[rule.id] ?: 0L) > nowMs) return@filter false
+    val last = listOfNotNull(rule.lastTriggeredAtMs, triggers[rule.id]).maxOrNull()
+    val decision = evaluateNativeAlertRule(
+      rule, sample.sgv, trend, nowMs, localMinuteOfDay, NativeAlertTiming.COOLDOWN_MS, last,
+    )
+    decision == NativeAlertDecision.TRIGGER
+  }
+  fired.forEach { triggers[it.id] = nowMs }
+  return NativeAlertPlan(
+    triggered = fired,
+    observationTrend = trend,
+    nextState = NativeAlertState(scopeKey, sample.dateMs, triggers, snoozes),
+  )
+}
+
+private val SCOPE_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+private val SOURCE_IDENTITY_PATTERN = Regex("^[a-f0-9]{40}$")
+
+private fun JSONObject.strictInt(key: String): Int? {
+  val raw = opt(key) as? Number ?: return null
+  val asDouble = raw.toDouble()
+  if (!asDouble.isFinite() || asDouble % 1.0 != 0.0) return null
+  return asDouble.toInt()
+}
+
+private fun JSONObject.strictLong(key: String): Long? {
+  val raw = opt(key) as? Number ?: return null
+  val asDouble = raw.toDouble()
+  if (!asDouble.isFinite() || asDouble % 1.0 != 0.0 || asDouble <= 0) return null
+  return raw.toLong()
+}
+
+/** Invalid rules are skipped, as the JavaScript evaluator skips rules it cannot decode. */
+internal fun parseNativeAlertRule(json: JSONObject?): NativeAlertRule? {
+  if (json == null) return null
+  val id = json.optString("id", "").takeIf { it.isNotBlank() && it.length <= 512 } ?: return null
+  val name = json.optString("name", "").trim().takeIf { it.isNotEmpty() && it.length <= 80 } ?: return null
+  val enabled = json.opt("enabled") as? Boolean ?: return null
+  val lower = json.strictInt("lowerBoundMgDl")?.takeIf { it in 1..1000 } ?: return null
+  val upper = json.strictInt("upperBoundMgDl")?.takeIf { it in 1..1000 } ?: return null
+  if (lower >= upper) return null
+  val from = json.strictInt("activeFromMinute")?.takeIf { it in 0..1439 } ?: return null
+  val to = json.strictInt("activeToMinute")?.takeIf { it in 0..1439 } ?: return null
+  if (from == to) return null
+  val trend = json.optString("trend", "").takeIf { it in NATIVE_ALERT_RULE_TRENDS } ?: return null
+  return NativeAlertRule(id, name, enabled, lower, upper, from, to, trend, json.strictLong("lastTriggeredAtMs"))
+}
+
+internal fun parseNativeAlertConfiguration(raw: String?): NativeAlertConfiguration? {
+  if (raw.isNullOrBlank()) return null
+  return runCatching {
+    val json = JSONObject(raw)
+    if (json.optInt("version", 0) != 1) return null
+    val workspace = json.optString("workspaceScopeId", "").takeIf { SCOPE_PATTERN.matches(it) } ?: return null
+    val source = json.optString("sourceIdentity", "").takeIf { SOURCE_IDENTITY_PATTERN.matches(it) } ?: return null
+    val locale = if (json.optString("locale", "en") == "he") "he" else "en"
+    val mode = NativeAlertDeliveryMode.fromWire(json.optString("deliveryMode", "")) ?: return null
+    val array = json.optJSONArray("rules") ?: JSONArray()
+    val rules = (0 until minOf(array.length(), 100)).mapNotNull { parseNativeAlertRule(array.optJSONObject(it)) }
+      .distinctBy { it.id }
+    NativeAlertConfiguration(workspace, source, locale, mode, rules)
+  }.getOrNull()
+}
+
+internal fun nativeAlertStateToJson(state: NativeAlertState): String = JSONObject()
+  .put("scopeKey", state.scopeKey)
+  .put("lastEvaluatedSampleMs", state.lastEvaluatedSampleMs)
+  .put("lastTriggeredAtMs", JSONObject(state.lastTriggeredAtMs as Map<*, *>))
+  .put("snoozedUntilMs", JSONObject(state.snoozedUntilMs as Map<*, *>))
+  .toString()
+
+private fun JSONObject?.toLongMap(): Map<String, Long> {
+  if (this == null) return emptyMap()
+  val out = mutableMapOf<String, Long>()
+  keys().forEach { key -> optLong(key, 0L).takeIf { it > 0 }?.let { out[key] = it } }
+  return out
+}
+
+internal fun parseNativeAlertState(raw: String?): NativeAlertState {
+  if (raw.isNullOrBlank()) return NativeAlertState()
+  return runCatching {
+    val json = JSONObject(raw)
+    NativeAlertState(
+      scopeKey = json.optString("scopeKey", ""),
+      lastEvaluatedSampleMs = json.optLong("lastEvaluatedSampleMs", 0L).coerceAtLeast(0L),
+      lastTriggeredAtMs = json.optJSONObject("lastTriggeredAtMs").toLongMap(),
+      snoozedUntilMs = json.optJSONObject("snoozedUntilMs").toLongMap(),
+    )
+  }.getOrDefault(NativeAlertState())
+}
+
+/** The minimum JavaScript needs to record an occurrence in the Update Center later. */
+internal data class NativeAlertOccurrence(
+  val id: String,
+  val workspaceScopeId: String,
+  val occurredAtMs: Long,
+  val rule: NativeAlertRule,
+  val valueMgDl: Int,
+  val observationTrend: String?,
+)
+
+internal fun nativeAlertOccurrenceToJson(occurrence: NativeAlertOccurrence): JSONObject {
+  val rule = occurrence.rule
+  return JSONObject()
+    .put("id", occurrence.id)
+    .put("workspaceScopeId", occurrence.workspaceScopeId)
+    .put("occurredAtMs", occurrence.occurredAtMs)
+    .put("valueMgDl", occurrence.valueMgDl)
+    .put("observationTrend", occurrence.observationTrend ?: JSONObject.NULL)
+    .put(
+      "rule",
+      JSONObject()
+        .put("id", rule.id)
+        .put("name", rule.name)
+        .put("lowerBoundMgDl", rule.lowerBoundMgDl)
+        .put("upperBoundMgDl", rule.upperBoundMgDl)
+        .put("activeFromMinute", rule.activeFromMinute)
+        .put("activeToMinute", rule.activeToMinute)
+        .put("trend", rule.trend),
+    )
+}

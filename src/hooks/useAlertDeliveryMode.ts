@@ -7,6 +7,21 @@ import {
   getAlertDeliveryMode,
   setAlertDeliveryMode,
 } from 'app/services/notifications/alertDeliveryPreferences';
+import {nativeAlarmControls} from 'app/services/androidGlucoseAlerts';
+
+/** Maps a saved mode to the closest one this device can deliver. */
+export const supportedAlertDeliveryMode = (
+  mode: AlertDeliveryMode,
+): AlertDeliveryMode => {
+  if (mode === 'alarm' && !nativeAlarmControls.isAvailable()) {
+    // Only Android rings through silent mode; elsewhere use a normal sound.
+    return 'sound-and-vibrate';
+  }
+  if (Platform.OS === 'ios' && mode === 'vibrate-only') {
+    return 'silent';
+  }
+  return mode;
+};
 
 export interface AlertDeliveryModeState {
   readonly mode: AlertDeliveryMode;
@@ -55,10 +70,7 @@ export const useAlertDeliveryMode = (
     getAlertDeliveryMode(scopeId)
       .then(stored => {
         if (active && revision.current === run) {
-          const supported =
-            Platform.OS === 'ios' && stored === 'vibrate-only'
-              ? 'silent'
-              : stored;
+          const supported = supportedAlertDeliveryMode(stored);
           setLoaded({scopeId, mode: supported, ready: true, error: false});
           if (supported !== stored) {
             setAlertDeliveryMode(scopeId, supported, ownerProductUserId).catch(() => undefined);
@@ -89,8 +101,7 @@ export const useAlertDeliveryMode = (
       if (scopeId === undefined) {
         throw new Error('Alert delivery preferences are unavailable.');
       }
-      const supportedNext =
-        Platform.OS === 'ios' && next === 'vibrate-only' ? 'silent' : next;
+      const supportedNext = supportedAlertDeliveryMode(next);
       const run = revision.current + 1;
       revision.current = run;
       const previous = mode;

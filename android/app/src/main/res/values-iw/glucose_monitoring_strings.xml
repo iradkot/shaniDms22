@@ -1,0 +1,6 @@
+<resources>
+    <string name="glucose_monitoring_title">ניטור הסוכר פעיל</string>
+    <string name="glucose_monitoring_text">בודק סוכר והתראות ברקע</string>
+    <string name="glucose_monitoring_channel_name">ניטור סוכר ברקע</string>
+    <string name="glucose_monitoring_channel_description">שומר על התראות הסוכר והווידג׳טים פעילים גם כשהאפליקציה סגורה</string>
+</resources>

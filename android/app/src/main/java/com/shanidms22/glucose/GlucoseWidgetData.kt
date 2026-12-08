@@ -50,8 +50,11 @@ internal fun parseValidWidgetEntries(arr: JSONArray?): List<WidgetEntryPoint> {
   return out
 }
 
+internal fun newestWidgetEntry(arr: JSONArray?, nowMs: Long = System.currentTimeMillis()): WidgetEntryPoint? =
+  parseValidWidgetEntries(arr).filter { it.ts <= nowMs }.maxByOrNull { it.ts }
+
 internal fun latestWidgetBgFromEntries(arr: JSONArray?, nowMs: Long = System.currentTimeMillis()): WidgetLatestBg? {
-  val latest = parseValidWidgetEntries(arr).filter { it.ts <= nowMs }.maxByOrNull { it.ts } ?: return null
+  val latest = newestWidgetEntry(arr, nowMs) ?: return null
   return WidgetLatestBg(sgv = latest.sgv, date = latest.ts, trend = widgetDirectionToSymbol(latest.direction))
 }
 

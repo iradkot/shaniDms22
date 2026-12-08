@@ -324,7 +324,14 @@ internal object GlucoseWidgetCredentialStore {
         GlucoseWidgetSync.cancelAsync()
         GlucoseSyncScheduler.cancelForAccountDeletion(context)
       }
-      override fun clearHealthData() = GlucoseWidgetUpdater.clearForAccountDeletion(context)
+      override fun clearHealthData() {
+        GlucoseAlarmPlayer.stop(context)
+        try {
+          GlucoseWidgetUpdater.clearForAccountDeletion(context)
+        } finally {
+          GlucoseAlertStore.clearForAccountDeletion(context)
+        }
+      }
     })
     ownsConfiguration
   }
