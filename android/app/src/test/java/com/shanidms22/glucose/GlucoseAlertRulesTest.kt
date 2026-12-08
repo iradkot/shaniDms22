@@ -1,0 +1,177 @@
+package com.shanidms22.glucose
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GlucoseAlertRulesTest {
+  private val source = "a".repeat(40)
+  private val nowMs = 1_725_667_200_000L
+
+  private fun rule(
+    id: String = "rule_1",
+    lower: Int = 70,
+    upper: Int = 1000,
+    from: Int = 0,
+    to: Int = 1439,
+    trend: String = "any",
+    enabled: Boolean = true,
+    lastTriggeredAtMs: Long? = null,
+  ) = NativeAlertRule(id, "Low", enabled, lower, upper, from, to, trend, lastTriggeredAtMs)
+
+  private fun configuration(vararg rules: NativeAlertRule) =
+    NativeAlertConfiguration("workspace_alpha", source, "en", NativeAlertDeliveryMode.ALARM, rules.toList())
+
+  private fun decide(rule: NativeAlertRule, value: Int, trend: String? = null, minute: Int = 600, last: Long? = null) =
+    evaluateNativeAlertRule(rule, value, trend, nowMs, minute, NativeAlertTiming.COOLDOWN_MS, last)
+
+  @Test fun `below, above and outside-range limits are strict like the app rule`() {
+    assertEquals(NativeAlertDecision.TRIGGER, decide(rule(lower = 70, upper = 1000), 69))
+    assertEquals(NativeAlertDecision.INSIDE_RANGE, decide(rule(lower = 70, upper = 1000), 70))
+    assertEquals(NativeAlertDecision.TRIGGER, decide(rule(lower = 1, upper = 250), 251))
+    assertEquals(NativeAlertDecision.INSIDE_RANGE, decide(rule(lower = 1, upper = 250), 250))
+    assertEquals(NativeAlertDecision.TRIGGER, decide(rule(lower = 70, upper = 180), 181))
+    assertEquals(NativeAlertDecision.TRIGGER, decide(rule(lower = 70, upper = 180), 69))
+    assertEquals(NativeAlertDecision.INSIDE_RANGE, decide(rule(lower = 70, upper = 180), 120))
+  }
+
+  @Test fun `time windows include both ends and may cross midnight`() {
+    val night = rule(from = 22 * 60, to = 7 * 60)
+    assertEquals(NativeAlertDecision.TRIGGER, decide(night, 60, minute = 23 * 60))
+    assertEquals(NativeAlertDecision.TRIGGER, decide(night, 60, minute = 7 * 60))
+    assertEquals(NativeAlertDecision.INACTIVE_WINDOW, decide(night, 60, minute = 7 * 60 + 1))
+    assertEquals(NativeAlertDecision.INACTIVE_WINDOW, decide(rule(from = 480, to = 600), 60, minute = 601))
+  }
+
+  @Test fun `trend, cooldown and disabled rules match the app rule`() {
+    assertEquals(NativeAlertDecision.TREND_MISMATCH, decide(rule(trend = "single-down"), 60, trend = null))
+    assertEquals(NativeAlertDecision.TRIGGER, decide(rule(trend = "single-down"), 60, trend = "single-down"))
+    assertEquals(NativeAlertDecision.COOLDOWN, decide(rule(), 60, last = nowMs - NativeAlertTiming.COOLDOWN_MS + 1))
+    assertEquals(NativeAlertDecision.TRIGGER, decide(rule(), 60, last = nowMs - NativeAlertTiming.COOLDOWN_MS))
+    assertEquals(NativeAlertDecision.DISABLED, decide(rule(enabled = false), 60))
+    assertEquals(NativeAlertDecision.INVALID_OBSERVATION, decide(rule(), 0))
+  }
+
+  @Test fun `Nightscout directions and widget arrows map to rule trends`() {
+    assertEquals("double-down", nativeAlertObservationTrend("DoubleDown"))
+    assertNull(nativeAlertObservationTrend("Flat"))
+    assertNull(nativeAlertObservationTrend("NOT COMPUTABLE"))
+    assertEquals("SingleDown", nativeAlertDirectionFromSymbol("↓"))
+    assertEquals("DoubleUp", nativeAlertDirectionFromSymbol("⇈"))
+    assertNull(nativeAlertDirectionFromSymbol("•"))
+  }
+
+  @Test fun `each reading is evaluated once and fires each matching rule`() {
+    val config = configuration(rule(id = "low"), rule(id = "high", lower = 1, upper = 180))
+    val sample = NativeAlertSample(sgv = 60, dateMs = nowMs - 60_000L, direction = "SingleDown")
+    val plan = planNativeAlerts(config, source, NativeAlertState(), sample, nowMs, 600)
+    assertNotNull(plan)
+    assertEquals(listOf("low"), plan!!.triggered.map { it.id })
+    assertEquals("single-down", plan.observationTrend)
+    assertEquals(nowMs, plan.nextState.lastTriggeredAtMs["low"])
+    assertNull(planNativeAlerts(config, source, plan.nextState, sample, nowMs + 1, 600))
+
+    val nextReading = sample.copy(dateMs = sample.dateMs + 300_000L)
+    val repeat = planNativeAlerts(config, source, plan.nextState, nextReading, nowMs + 300_000L, 605)
+    assertEquals(emptyList<String>(), repeat!!.triggered.map { it.id })
+  }
+
+  @Test fun `history recorded by the app also starts the cooldown`() {
+    val config = configuration(rule(lastTriggeredAtMs = nowMs - 60_000L))
+    val sample = NativeAlertSample(60, nowMs - 30_000L, null)
+    assertTrue(planNativeAlerts(config, source, NativeAlertState(), sample, nowMs, 600)!!.triggered.isEmpty())
+  }
+
+  @Test fun `snoozed rules stay quiet until the snooze ends`() {
+    val config = configuration(rule(id = "low"))
+    val state = NativeAlertState(snoozedUntilMs = mapOf("low" to nowMs + 60_000L))
+    val sample = NativeAlertSample(60, nowMs - 30_000L, null)
+    val snoozed = planNativeAlerts(config, source, state, sample, nowMs, 600)!!
+    assertTrue(snoozed.triggered.isEmpty())
+    assertEquals(nowMs + 60_000L, snoozed.nextState.snoozedUntilMs["low"])
+
+    val later = sample.copy(dateMs = nowMs + 61_000L)
+    val awake = planNativeAlerts(config, source, snoozed.nextState, later, nowMs + 90_000L, 602)!!
+    assertEquals(listOf("low"), awake.triggered.map { it.id })
+    assertNull(awake.nextState.snoozedUntilMs["low"])
+  }
+
+  @Test fun `other sources, stale readings and future readings are ignored`() {
+    val config = configuration(rule())
+    val fresh = NativeAlertSample(60, nowMs - 60_000L, null)
+    assertNull(planNativeAlerts(config, "b".repeat(40), NativeAlertState(), fresh, nowMs, 600))
+    assertNull(planNativeAlerts(config, null, NativeAlertState(), fresh, nowMs, 600))
+    assertNull(planNativeAlerts(config, source, NativeAlertState(), fresh.copy(dateMs = nowMs - 10 * 60_000L - 1), nowMs, 600))
+    assertNull(planNativeAlerts(config, source, NativeAlertState(), fresh.copy(dateMs = nowMs + 2 * 60_000L + 1), nowMs, 600))
+  }
+
+  @Test fun `a different workspace does not inherit the last evaluated reading`() {
+    val config = configuration(rule())
+    val sample = NativeAlertSample(60, nowMs - 60_000L, null)
+    val otherScope = NativeAlertState(scopeKey = "workspace_beta|$source", lastEvaluatedSampleMs = nowMs)
+    assertEquals(1, planNativeAlerts(config, source, otherScope, sample, nowMs, 600)!!.triggered.size)
+  }
+
+  @Test fun `configuration parsing accepts the app payload and skips invalid rules`() {
+    val raw = JSONObject()
+      .put("version", 1)
+      .put("workspaceScopeId", "workspace_alpha")
+      .put("sourceIdentity", source)
+      .put("locale", "he")
+      .put("deliveryMode", "alarm")
+      .put(
+        "rules",
+        JSONArray()
+          .put(ruleJson("valid"))
+          .put(ruleJson("reversed").put("lowerBoundMgDl", 200).put("upperBoundMgDl", 100))
+          .put(ruleJson("empty-window").put("activeFromMinute", 10).put("activeToMinute", 10))
+          .put(ruleJson("bad-trend").put("trend", "sideways"))
+          .put(ruleJson("fraction").put("lowerBoundMgDl", 70.5)),
+      )
+      .toString()
+    val parsed = parseNativeAlertConfiguration(raw)!!
+    assertEquals("he", parsed.locale)
+    assertEquals(NativeAlertDeliveryMode.ALARM, parsed.deliveryMode)
+    assertEquals(listOf("valid"), parsed.rules.map { it.id })
+    assertEquals(1_725_667_100_000L, parsed.rules.single().lastTriggeredAtMs)
+    assertTrue(parsed.hasEnabledRules)
+  }
+
+  @Test fun `configuration parsing fails closed`() {
+    assertNull(parseNativeAlertConfiguration(null))
+    assertNull(parseNativeAlertConfiguration("not json"))
+    val valid = JSONObject()
+      .put("version", 1)
+      .put("workspaceScopeId", "workspace_alpha")
+      .put("sourceIdentity", source)
+      .put("locale", "en")
+      .put("deliveryMode", "sound-and-vibrate")
+      .put("rules", JSONArray())
+    assertNotNull(parseNativeAlertConfiguration(valid.toString()))
+    assertNull(parseNativeAlertConfiguration(JSONObject(valid.toString()).put("version", 2).toString()))
+    assertNull(parseNativeAlertConfiguration(JSONObject(valid.toString()).put("sourceIdentity", "https://x").toString()))
+    assertNull(parseNativeAlertConfiguration(JSONObject(valid.toString()).put("workspaceScopeId", "a b").toString()))
+    assertNull(parseNativeAlertConfiguration(JSONObject(valid.toString()).put("deliveryMode", "loud").toString()))
+  }
+
+  @Test fun `state survives a round trip`() {
+    val state = NativeAlertState("workspace_alpha|$source", nowMs, mapOf("low" to nowMs), mapOf("high" to nowMs + 1))
+    assertEquals(state, parseNativeAlertState(nativeAlertStateToJson(state)))
+    assertEquals(NativeAlertState(), parseNativeAlertState("{broken"))
+  }
+
+  private fun ruleJson(id: String): JSONObject = JSONObject()
+    .put("id", id)
+    .put("name", "Night low")
+    .put("enabled", true)
+    .put("lowerBoundMgDl", 70)
+    .put("upperBoundMgDl", 1000)
+    .put("activeFromMinute", 1320)
+    .put("activeToMinute", 420)
+    .put("trend", "any")
+    .put("lastTriggeredAtMs", 1_725_667_100_000L)
+}

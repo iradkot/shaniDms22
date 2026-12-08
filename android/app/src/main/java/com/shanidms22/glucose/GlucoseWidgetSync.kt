@@ -23,7 +23,33 @@ internal object GlucoseWidgetSync {
     if (foregroundRefresh.claim(configuration, thresholds, SystemClock.elapsedRealtime())) requestRefresh(context)
   }
 
-  fun syncOnce(context: Context, fetch: (String, String?) -> JSONArray? = ::fetchWidgetJsonArray): Boolean {
+  /**
+   * [onGlucoseProcessed] runs once the newest reading has been stored and checked against the
+   * alert rules, before the optional (and possibly slow) daily history refresh.
+   */
+  fun syncOnce(
+    context: Context,
+    fetch: (String, String?) -> JSONArray? = ::fetchWidgetJsonArray,
+    onGlucoseProcessed: () -> Unit = {},
+  ): Boolean {
+    var glucoseProcessedReported = false
+    fun reportGlucoseProcessed() {
+      if (glucoseProcessedReported) return
+      glucoseProcessedReported = true
+      runCatching(onGlucoseProcessed)
+    }
+    try {
+      return syncOnceInternal(context, fetch, ::reportGlucoseProcessed)
+    } finally {
+      reportGlucoseProcessed()
+    }
+  }
+
+  private fun syncOnceInternal(
+    context: Context,
+    fetch: (String, String?) -> JSONArray?,
+    onGlucoseProcessed: () -> Unit,
+  ): Boolean {
     val configuration = when (val stored = GlucoseWidgetCredentialStore.readSyncConfiguration(context)) {
       is WidgetSyncConfiguration.Ready -> stored
       WidgetSyncConfiguration.Disabled -> return false
@@ -88,6 +114,16 @@ internal object GlucoseWidgetSync {
     }
     // Fresh glucose must reach the launcher before optional, potentially paginated history work.
     if (!glucoseSaved) return false
+    newestWidgetEntry(entries)?.let { newest ->
+      runCatching {
+        GlucoseAlertEngine.onGlucoseSample(
+          context,
+          configuration.sourceIdentity,
+          NativeAlertSample(newest.sgv, newest.ts, newest.direction),
+        )
+      }
+    }
+    onGlucoseProcessed()
     fun publishDaily(result: WidgetDailySyncResult) {
       GlucoseWidgetCredentialStore.withConfigurationLock {
         if (GlucoseWidgetCredentialStore.readSyncConfiguration(context) == configuration &&

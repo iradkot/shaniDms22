@@ -76,6 +76,7 @@ const DIRECTION_SYMBOLS: Readonly<Record<string, string>> = {
 const NOTIFICATION_COPY = {
   en: {
     channels: {
+      alarm: 'Glucose alerts · sound and vibration',
       'sound-and-vibrate': 'Glucose alerts · sound and vibration',
       'vibrate-only': 'Glucose alerts · vibration only',
       silent: 'Glucose alerts · silent',
@@ -85,6 +86,7 @@ const NOTIFICATION_COPY = {
   },
   he: {
     channels: {
+      alarm: 'התראות סוכר · צליל ורטט',
       'sound-and-vibrate': 'התראות סוכר · צליל ורטט',
       'vibrate-only': 'התראות סוכר · רטט בלבד',
       silent: 'התראות סוכר · שקט',
@@ -94,7 +96,10 @@ const NOTIFICATION_COPY = {
   },
 } as const;
 
+// Alarm mode rings natively on Android. Anywhere this JavaScript path delivers,
+// it falls back to an ordinary sound alert.
 const CHANNEL_IDS: Readonly<Record<AlertDeliveryMode, string>> = {
+  alarm: 'glucose-rule-alerts-sound-v2',
   'sound-and-vibrate': 'glucose-rule-alerts-sound-v2',
   'vibrate-only': 'glucose-rule-alerts-vibrate-v2',
   silent: 'glucose-rule-alerts-silent-v2',
@@ -104,7 +109,8 @@ async function ensureChannel(
   locale: 'en' | 'he',
   deliveryMode: AlertDeliveryMode,
 ) {
-  const audible = deliveryMode === 'sound-and-vibrate';
+  const audible =
+    deliveryMode === 'sound-and-vibrate' || deliveryMode === 'alarm';
   const vibrates = deliveryMode !== 'silent';
   await notifee.createChannel({
     id: CHANNEL_IDS[deliveryMode],
@@ -124,6 +130,8 @@ export function useGlucoseRuleNotifications(
   locale: 'en' | 'he' = 'en',
   deliveryMode: AlertDeliveryMode = 'sound-and-vibrate',
   ownerProductUserId?: string,
+  /** False while Android checks the rules natively. */
+  checkInApp = true,
 ) {
   const lastSampleRef = useRef<string | null>(null);
   const deliveryModeRef = useRef(deliveryMode);
@@ -136,6 +144,10 @@ export function useGlucoseRuleNotifications(
     let claimedSampleIdentity: string | undefined;
     let completed = false;
     const run = async () => {
+      if (!checkInApp) {
+        // Android checks the rules natively, also while the app is closed.
+        return;
+      }
       const sample = extractNotificationSample(latestSnapshot);
       if (
         !sample ||
@@ -249,6 +261,9 @@ export function useGlucoseRuleNotifications(
         }
 
         const activeDeliveryMode = deliveryModeRef.current;
+        const audible =
+          activeDeliveryMode === 'sound-and-vibrate' ||
+          activeDeliveryMode === 'alarm';
         const activeLocale = localeRef.current;
         const channelId = await ensureChannel(activeLocale, activeDeliveryMode);
         if (!active) {
@@ -270,9 +285,7 @@ export function useGlucoseRuleNotifications(
             channelId,
             smallIcon: 'ic_launcher',
             importance: AndroidImportance.HIGH,
-            ...(activeDeliveryMode === 'sound-and-vibrate'
-              ? {sound: 'default'}
-              : {}),
+            ...(audible ? {sound: 'default'} : {}),
             pressAction: {id: 'default'},
             actions: [
               {title: copy.snooze(10), pressAction: {id: 'snooze_10'}},
@@ -280,9 +293,7 @@ export function useGlucoseRuleNotifications(
               {title: copy.snooze(30), pressAction: {id: 'snooze_30'}},
             ],
           },
-          ...(activeDeliveryMode === 'sound-and-vibrate'
-            ? {ios: {sound: 'default'}}
-            : {}),
+          ...(audible ? {ios: {sound: 'default'}} : {}),
           data: {
             source: 'rule_based',
             ruleId,
@@ -312,5 +323,11 @@ export function useGlucoseRuleNotifications(
         lastSampleRef.current = null;
       }
     };
-  }, [latestSnapshot, ownerProductUserId, updateCenterRepository, workspaceScopeId]);
+  }, [
+    checkInApp,
+    latestSnapshot,
+    ownerProductUserId,
+    updateCenterRepository,
+    workspaceScopeId,
+  ]);
 }

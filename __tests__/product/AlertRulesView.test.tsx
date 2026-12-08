@@ -374,6 +374,113 @@ describe('AlertRulesView', () => {
     act(() => tree!.unmount());
   });
 
+  it('offers the alarm mode only where the host can ring through silent mode', async () => {
+    const repository = createInMemoryAlertRulesRepository();
+    const setDeliveryMode = jest.fn(async () => undefined);
+    let tree: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(
+        <AlertRulesView
+          deliveryMode="sound-and-vibrate"
+          deliveryModeReady
+          locale="en"
+          repository={repository}
+          setDeliveryMode={setDeliveryMode}
+        />,
+      );
+    });
+    expect(
+      tree!.root.findAllByProps({testID: 'alert-delivery-mode-alarm'}),
+    ).toHaveLength(0);
+    expect(textValues(tree!).join(' ')).toContain(
+      'Delivery is not guaranteed after the app is closed',
+    );
+
+    const alarm = {
+      soundName: 'Morning birds',
+      chooseSound: jest.fn(async () => undefined),
+      testSound: jest.fn(),
+    };
+    await act(async () => {
+      tree!.update(
+        <AlertRulesView
+          alarm={alarm}
+          deliveryMode="sound-and-vibrate"
+          deliveryModeReady
+          locale="en"
+          repository={repository}
+          setDeliveryMode={setDeliveryMode}
+        />,
+      );
+    });
+    expect(
+      tree!.root.findAllByProps({testID: 'alert-alarm-settings'}),
+    ).toHaveLength(0);
+    await act(async () => {
+      press(tree!, 'alert-delivery-mode-alarm');
+      await Promise.resolve();
+    });
+    expect(setDeliveryMode).toHaveBeenCalledWith('alarm');
+
+    await act(async () => {
+      tree!.update(
+        <AlertRulesView
+          alarm={alarm}
+          deliveryMode="alarm"
+          deliveryModeReady
+          locale="en"
+          repository={repository}
+          setDeliveryMode={setDeliveryMode}
+        />,
+      );
+    });
+    expect(textValues(tree!)).toEqual(
+      expect.arrayContaining(['Alarm · rings on silent', 'Morning birds']),
+    );
+    await act(async () => {
+      press(tree!, 'alert-alarm-change-sound');
+      await Promise.resolve();
+    });
+    act(() => press(tree!, 'alert-alarm-test-sound'));
+    expect(alarm.chooseSound).toHaveBeenCalledTimes(1);
+    expect(alarm.testSound).toHaveBeenCalledTimes(1);
+    act(() => tree!.unmount());
+  });
+
+  it('shows which phone settings block background alerts and fixes them on request', async () => {
+    const repository = createInMemoryAlertRulesRepository();
+    const fix = jest.fn(async () => undefined);
+    let tree: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(
+        <AlertRulesView
+          backgroundMonitoring={{
+            checks: {
+              notifications: true,
+              battery: false,
+              'exact-alarms': true,
+            },
+            fix,
+          }}
+          locale="en"
+          repository={repository}
+        />,
+      );
+    });
+    const text = textValues(tree!).join(' ');
+    expect(text).toContain('even when the app is closed');
+    expect(text).not.toContain('Delivery is not guaranteed');
+    expect(
+      tree!.root.findAllByProps({testID: 'alert-background-fix-notifications'}),
+    ).toHaveLength(0);
+    await act(async () => {
+      press(tree!, 'alert-background-fix-battery');
+      await Promise.resolve();
+    });
+    expect(fix).toHaveBeenCalledWith('battery');
+    act(() => tree!.unmount());
+  });
+
   it('keeps alert delivery disabled after a preference load error and offers retry', async () => {
     const repository = createInMemoryAlertRulesRepository();
     const retryDeliveryMode = jest.fn();

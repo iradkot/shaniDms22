@@ -74,6 +74,8 @@ import {NATIVE_RUNTIME_CONFIG} from 'app/platform/native/runtimeConfig';
 import {sha1WorkspaceIdentityDigest} from 'app/modules/workspaces';
 import {useGlucoseRuleNotifications} from 'app/hooks/useGlucoseRuleNotifications';
 import {useAlertDeliveryMode} from 'app/hooks/useAlertDeliveryMode';
+import {useAndroidBackgroundGlucoseAlerts} from 'app/hooks/useAndroidBackgroundGlucoseAlerts';
+import {configureNativeGlucoseAlerts} from 'app/services/androidGlucoseAlerts';
 import {unregisterDeviceToken} from 'app/services/rebaseService';
 import {usePreMealNotifications} from 'app/hooks/usePreMealNotifications';
 import {useProactiveCareUpdateCenter} from 'app/hooks/useProactiveCareUpdateCenter';
@@ -501,6 +503,25 @@ const ProductExperienceScreen = ({
       }),
     [alertRulesRepository, updateCenterRepository],
   );
+  const androidBackgroundAlerts = useAndroidBackgroundGlucoseAlerts({
+    ...(alertWorkspaceId === undefined
+      ? {}
+      : {workspaceScopeId: alertWorkspaceId}),
+    ...(alertOwnerId === undefined ? {} : {ownerProductUserId: alertOwnerId}),
+    ...(alertRulesRepository === undefined
+      ? {}
+      : {rulesRepository: alertRulesRepository}),
+    ...(updateCenterRepository === undefined ? {} : {updateCenterRepository}),
+    locale: language,
+    deliveryMode: alertDelivery.mode,
+    deliveryModeReady: alertDelivery.ready,
+    refreshKey: latestNightscoutSnapshotState.snapshot,
+  });
+  const {
+    alarm: alertAlarm,
+    backgroundMonitoring: alertBackgroundMonitoring,
+    checkRulesInApp,
+  } = androidBackgroundAlerts;
   useGlucoseRuleNotifications(
     alertDelivery.ready ? latestNightscoutSnapshotState.snapshot : undefined,
     alertWorkspaceId,
@@ -508,6 +529,7 @@ const ProductExperienceScreen = ({
     language,
     alertDelivery.mode,
     alertOwnerId,
+    checkRulesInApp,
   );
   useProactiveCareUpdateCenter({
     scopeId: alertWorkspaceId,
@@ -537,6 +559,10 @@ const ProductExperienceScreen = ({
               retryDeliveryMode: alertDelivery.retry,
               setDeliveryMode: alertDelivery.setMode,
               interpreter: alertRuleInterpreter,
+              ...(alertAlarm === undefined ? {} : {alarm: alertAlarm}),
+              ...(alertBackgroundMonitoring === undefined
+                ? {}
+                : {backgroundMonitoring: alertBackgroundMonitoring}),
             },
           },
     [
@@ -547,6 +573,8 @@ const ProductExperienceScreen = ({
       alertDelivery.setMode,
       alertRulesRepository,
       alertRuleInterpreter,
+      alertAlarm,
+      alertBackgroundMonitoring,
       alertWorkspaceId,
       updateCenterRepository,
     ],
@@ -632,18 +660,22 @@ const ProductExperienceScreen = ({
     }
     return {
       dataSource: createNativeSettingsDataSource({
-        ...(glucoseSettingsLoaded ? {
-          glucoseRanges: {
-            thresholds: {
-              veryLowMaxMgDl: glucoseSettings.severeHypo,
-              targetMinMgDl: glucoseSettings.hypo,
-              targetMaxMgDl: glucoseSettings.hyper,
-              highMaxMgDl: glucoseSettings.severeHyper,
-            },
-            save: saveGlucoseRanges,
-          },
-        } : {}),
-        ...(NATIVE_RUNTIME_CONFIG.appInfo ? {appInfo: NATIVE_RUNTIME_CONFIG.appInfo} : {}),
+        ...(glucoseSettingsLoaded
+          ? {
+              glucoseRanges: {
+                thresholds: {
+                  veryLowMaxMgDl: glucoseSettings.severeHypo,
+                  targetMinMgDl: glucoseSettings.hypo,
+                  targetMaxMgDl: glucoseSettings.hyper,
+                  highMaxMgDl: glucoseSettings.severeHyper,
+                },
+                save: saveGlucoseRanges,
+              },
+            }
+          : {}),
+        ...(NATIVE_RUNTIME_CONFIG.appInfo
+          ? {appInfo: NATIVE_RUNTIME_CONFIG.appInfo}
+          : {}),
         language,
         layout,
         personalization: personalization.preferences,
@@ -667,7 +699,9 @@ const ProductExperienceScreen = ({
           status: activeProfile ? 'connected' : 'not-connected',
           ...(activeProfile?.label ? {displayLabel: activeProfile.label} : {}),
           credentialConfigured:
-            ((activeProfile?.accessToken ?? activeProfile?.apiSecretSha1)?.trim().length ?? 0) > 0,
+            ((
+              activeProfile?.accessToken ?? activeProfile?.apiSecretSha1
+            )?.trim().length ?? 0) > 0,
         },
         offline: {
           status:
@@ -704,6 +738,8 @@ const ProductExperienceScreen = ({
   ]);
 
   const signOut = useCallback(async () => {
+    // Stop native alerts for this account at once, before the session ends.
+    configureNativeGlucoseAlerts(null);
     try {
       await unregisterDeviceToken();
     } catch {

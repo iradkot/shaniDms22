@@ -14,6 +14,7 @@ Android, iOS and Web views of a user's Nightscout glucose and therapy data.
   [end-to-end checks](docs/E2E.md).
 - [Daily summary data contract](docs/DAILY_SUMMARY_DATA.md),
   [Android widget](docs/android-summary-widget.md),
+  [Android background alerts](docs/ANDROID_BACKGROUND_ALERTS.md),
   [Day Graph architecture](docs/DAY_GRAPH_ARCHITECTURE.md).
 
 Install with the repository's Yarn version (`yarn install --immutable`).

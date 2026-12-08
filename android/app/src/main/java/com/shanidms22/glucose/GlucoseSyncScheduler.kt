@@ -24,6 +24,8 @@ object GlucoseSyncScheduler {
   const val REFRESH_ALARM_ACTION = "com.shanidms22.glucose.REFRESH_WIDGET"
   private const val REFRESH_ALARM_REQUEST_CODE = 220024
   private const val REFRESH_ALARM_INTERVAL_MS = 5L * 60L * 1000L
+  /** With alert rules on, wake often enough that a new reading alerts within a few minutes. */
+  private const val ALERT_REFRESH_ALARM_INTERVAL_MS = 2L * 60L * 1000L
 
   private fun constraints(): Constraints = Constraints.Builder()
     .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -82,7 +84,7 @@ object GlucoseSyncScheduler {
 
     scheduleRefreshAlarm(context)
 
-    if (configuration.liveMode) {
+    if (shouldRunMonitoringService(context, configuration)) {
       cancelWork(context)
       val started = GlucoseLiveForegroundService.start(context)
       if (!started) {
@@ -93,6 +95,20 @@ object GlucoseSyncScheduler {
       GlucoseLiveForegroundService.stop(context)
       schedulePeriodic(context)
     }
+  }
+
+  /** Alert rules need the same always-on service as live mode. */
+  private fun shouldRunMonitoringService(context: Context, configuration: WidgetSyncConfiguration.Ready): Boolean =
+    configuration.liveMode || GlucoseAlertStore.hasEnabledRules(context)
+
+  /**
+   * Called by each refresh alarm: Android may have stopped the service (low memory, a vendor
+   * battery manager). An exact alarm is allowed to start it again from the background.
+   */
+  fun ensureMonitoringService(context: Context) {
+    val configuration = GlucoseWidgetCredentialStore.readSyncConfiguration(context) as? WidgetSyncConfiguration.Ready ?: return
+    if (!shouldRunMonitoringService(context, configuration) || GlucoseLiveForegroundService.isRunning) return
+    if (!GlucoseLiveForegroundService.start(context)) schedulePeriodic(context)
   }
 
   fun schedulePeriodic(context: Context) {
@@ -168,8 +184,21 @@ object GlucoseSyncScheduler {
     }
 
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    val triggerAt = SystemClock.elapsedRealtime() + REFRESH_ALARM_INTERVAL_MS
+    val alertsActive = GlucoseAlertStore.hasEnabledRules(context)
+    val interval = if (alertsActive) ALERT_REFRESH_ALARM_INTERVAL_MS else REFRESH_ALARM_INTERVAL_MS
+    val triggerAt = SystemClock.elapsedRealtime() + interval
     val pendingIntent = refreshAlarmPendingIntent(context, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+
+    // Exact alarms still fire in Doze (deep sleep); inexact ones can be held back for long periods.
+    val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+    val scheduledExact = alertsActive && exactAllowed && runCatching {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        alarmManager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
+      } else {
+        alarmManager.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
+      }
+    }.isSuccess
+    if (scheduledExact) return
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)

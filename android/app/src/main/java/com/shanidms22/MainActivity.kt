@@ -1,9 +1,13 @@
 package com.shanidms22
 
+import android.content.Intent
+import android.os.Bundle
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
+import com.shanidms22.glucose.GlucoseAlarmPlayer
+import com.shanidms22.glucose.GlucoseAlertNotifier
 
 class MainActivity : ReactActivity() {
 
@@ -19,4 +23,40 @@ class MainActivity : ReactActivity() {
    */
   override fun createReactActivityDelegate(): ReactActivityDelegate =
       DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled)
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    // A recreated activity (rotation, restore from Recents) still holds its old launch intent.
+    val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    if (savedInstanceState == null && !fromHistory) stopAlarmIfOpenedFromAlert(intent)
+    consumeAlertIntent()
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    stopAlarmIfOpenedFromAlert(intent)
+    consumeAlertIntent()
+  }
+
+  /**
+   * Opening the app acknowledges a ringing glucose alarm. This also covers phones where
+   * notifications are blocked, so there is no Stop button to press.
+   */
+  override fun onResume() {
+    super.onResume()
+    GlucoseAlarmPlayer.stop(this)
+  }
+
+  private fun stopAlarmIfOpenedFromAlert(intent: Intent?) {
+    if (intent?.action == GlucoseAlertNotifier.ACTION_OPEN_FROM_ALERT) {
+      GlucoseAlarmPlayer.stop(this)
+    }
+  }
+
+  private fun consumeAlertIntent() {
+    val current = intent ?: return
+    if (current.action == GlucoseAlertNotifier.ACTION_OPEN_FROM_ALERT) {
+      setIntent(Intent(current).setAction(Intent.ACTION_MAIN))
+    }
+  }
 }

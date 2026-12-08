@@ -23,7 +23,15 @@ import {
 import type {DestinationLocale} from '../destinations';
 import {ProductPage, ProductSection, productUiTokens} from '../ui';
 import {AlertRuleForm, createBelow65NightAlertDraft} from './AlertRuleForm';
-import type {AlertRuleDraftInterpreter} from './runtime';
+import {
+  AlarmSoundSettings,
+  BackgroundMonitoringCard,
+} from './AlertBackgroundSettings';
+import type {
+  AlertAlarmRuntime,
+  AlertBackgroundMonitoringRuntime,
+  AlertRuleDraftInterpreter,
+} from './runtime';
 
 const COPY = {
   en: {
@@ -37,6 +45,8 @@ const COPY = {
       'For an alert below 65 during the night: below 65 · night 22:00–07:00 · any trend.',
     safetyNote:
       'This alert needs the app to be running and receiving fresh Nightscout data. Delivery is not guaranteed after the app is closed. Keep your CGM safety alerts enabled.',
+    safetyNoteBackground:
+      'On this phone, alerts are checked in the background about every 2 minutes, even when the app is closed. They depend on fresh Nightscout data and an internet connection, so keep your CGM safety alerts enabled too.',
     useExample: 'Set up below 65 at night',
     manual: 'Set up manually',
     createWithAi: 'Create with AI',
@@ -61,6 +71,7 @@ const COPY = {
     soundLoadError: 'The saved sound preference could not be loaded.',
     soundRetry: 'Try again',
     soundModes: {
+      alarm: 'Alarm · rings on silent',
       'sound-and-vibrate': 'Sound + vibration',
       'vibrate-only': 'Vibration only',
       silent: 'Silent',
@@ -112,6 +123,8 @@ const COPY = {
       'להתראה מתחת ל־65 בלילה: מתחת ל־65 · לילה 22:00–07:00 · כל מגמה.',
     safetyNote:
       'ההתראה דורשת שהאפליקציה תפעל ותקבל נתון עדכני מ־Nightscout. אחרי סגירת האפליקציה לא ניתן להבטיח שהיא תישלח. חשוב להשאיר את התראות הבטיחות של מערכת ה־CGM פעילות.',
+    safetyNoteBackground:
+      'בטלפון הזה ההתראות נבדקות ברקע בערך כל 2 דקות, גם כשהאפליקציה סגורה. הן תלויות בנתון עדכני מ־Nightscout ובחיבור לאינטרנט, ולכן חשוב להשאיר גם את התראות הבטיחות של מערכת ה־CGM פעילות.',
     useExample: 'הגדרת מתחת ל־65 בלילה',
     manual: 'הגדרה ידנית',
     createWithAi: 'יצירה עם AI',
@@ -135,6 +148,7 @@ const COPY = {
     soundLoadError: 'לא הצלחנו לטעון את העדפת הצליל שנשמרה.',
     soundRetry: 'ניסיון נוסף',
     soundModes: {
+      alarm: 'אזעקה · מצלצלת גם בשקט',
       'sound-and-vibrate': 'צליל ורטט',
       'vibrate-only': 'רטט בלבד',
       silent: 'שקט',
@@ -193,6 +207,8 @@ export interface AlertRulesViewProps {
   readonly deliveryModeLoadError?: boolean;
   readonly retryDeliveryMode?: () => void;
   readonly setDeliveryMode?: (mode: AlertDeliveryMode) => Promise<void>;
+  readonly alarm?: AlertAlarmRuntime;
+  readonly backgroundMonitoring?: AlertBackgroundMonitoringRuntime;
 }
 
 const scheduleText = (locale: DestinationLocale, rule: AlertRule): string => {
@@ -489,6 +505,8 @@ export const AlertRulesView = ({
   deliveryModeLoadError = false,
   retryDeliveryMode,
   setDeliveryMode,
+  alarm,
+  backgroundMonitoring,
 }: AlertRulesViewProps) => {
   const copy = COPY[locale];
   const rtl = locale === 'he';
@@ -506,10 +524,11 @@ export const AlertRulesView = ({
   const [deliveryBusy, setDeliveryBusy] = useState(false);
   const [deliveryError, setDeliveryError] = useState(false);
   const deliveryRunRef = useRef(0);
-  const availableDeliveryModes =
-    Platform.OS === 'ios'
-      ? ALERT_DELIVERY_MODES.filter(mode => mode !== 'vibrate-only')
-      : ALERT_DELIVERY_MODES;
+  const availableDeliveryModes = ALERT_DELIVERY_MODES.filter(mode =>
+    mode === 'alarm'
+      ? alarm !== undefined
+      : !(Platform.OS === 'ios' && mode === 'vibrate-only'),
+  );
 
   const refresh = () => {
     setActionError(false);
@@ -607,7 +626,9 @@ export const AlertRulesView = ({
             {copy.exactExample}
           </Text>
           <Text style={[styles.safetyText, rtl && styles.rtlText]}>
-            {copy.safetyNote}
+            {backgroundMonitoring === undefined
+              ? copy.safetyNote
+              : copy.safetyNoteBackground}
           </Text>
           {snapshot.status === 'ready' && editor.kind === 'closed' ? (
             <Pressable
@@ -702,8 +723,21 @@ export const AlertRulesView = ({
                 {copy.soundError}
               </Text>
             ) : null}
+            {alarm !== undefined &&
+            deliveryModeReady &&
+            !deliveryModeLoadError &&
+            deliveryMode === 'alarm' ? (
+              <AlarmSoundSettings alarm={alarm} locale={locale} />
+            ) : null}
           </View>
         ) : null}
+
+        {backgroundMonitoring === undefined ? null : (
+          <BackgroundMonitoringCard
+            locale={locale}
+            monitoring={backgroundMonitoring}
+          />
+        )}
 
         {snapshot.status === 'loading' ? (
           <View style={styles.stateCard} testID="alert-rules-loading">
