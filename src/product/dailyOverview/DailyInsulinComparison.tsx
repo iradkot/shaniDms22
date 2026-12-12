@@ -19,7 +19,8 @@ import {DailyPeriodLabel} from './DailyPeriodLabel';
 import {InsulinSplitGraphic} from './DailyInsulinGraphics';
 import {
   formatBasalCoverage,
-  formatDailyValue,
+  formatInsulinChange,
+  formatInsulinUnits,
   recordedInsulinDisplay,
 } from './dailyOverviewPresentation';
 export {
@@ -27,8 +28,6 @@ export {
   INSULIN_COLORS,
   insulinGraphicTotal,
 } from './DailyInsulinGraphics';
-
-const units = (value: number) => `${formatDailyValue(value)} U`;
 
 export const DailyInsulinComparison = ({
   today,
@@ -66,12 +65,7 @@ export const DailyInsulinComparison = ({
     ? selectRecordedInsulinComparison(today, baseline)
     : undefined;
   const delta = selected?.deltaUnits;
-  const deltaText =
-    delta === undefined
-      ? '—'
-      : `${Math.abs(delta) < 0.005 ? '' : delta > 0 ? '+' : '−'}${units(
-          Math.abs(delta),
-        )}`;
+  const deltaText = delta === undefined ? '—' : formatInsulinChange(delta);
   const todayDisplay = recordedInsulinDisplay(today);
   const baselineDisplay = baseline
     ? recordedInsulinDisplay(baseline)
@@ -202,7 +196,7 @@ export const DailyInsulinComparison = ({
                     ) : null}
                   </View>
                   <Text style={styles.barValue}>
-                    {units(
+                    {formatInsulinUnits(
                       current ? selected.currentUnits : selected.baselineUnits,
                     )}
                   </Text>

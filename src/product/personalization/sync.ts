@@ -1,3 +1,4 @@
+import {isRecord} from '../../modules/shared/values';
 import type {
   PersonalizationLayout,
   StoredAccountPersonalization,
@@ -215,9 +216,6 @@ export const compareSyncPrecedence = (
   left.savedAt === right.savedAt
     ? left.mutationId.localeCompare(right.mutationId)
     : left.savedAt - right.savedAt;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const hasExactly = (value: Record<string, unknown>, keys: readonly string[]) => {
   const actual = Object.keys(value).sort();

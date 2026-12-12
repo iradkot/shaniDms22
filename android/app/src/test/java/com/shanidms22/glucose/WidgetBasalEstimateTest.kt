@@ -13,6 +13,41 @@ class WidgetBasalEstimateTest {
   private val start = widgetParseTimestamp("2026-09-27T00:00:00Z")!!
   private val hour = 3_600_000L
 
+  @Test fun `one revision snapshot feeds both amounts across all comparison windows`() {
+    val winning = temp(start, 60, 2.0).put("syncIdentifier", "dose").put("srvModified", start + 2000)
+      .put("enteredBy", "loop://fixture").put("amount", "0.75")
+    val earlier = temp(start, 60, 3.0).put("identifier", "dose").put("modified_at", start + 1000)
+      .put("deliveredUnits", 3)
+    val deleted = bolus(start, 10.0).put("_id", "void")
+    val rows = JSONArray().put(winning).put(earlier).put(deleted)
+      .put(JSONObject().put("_id", "void").put("deleted", true)).put(bolus(start, 2.0))
+    val observed = mutableListOf<JSONObject>()
+    val now = start + 3 * hour
+    val comparison = calculateWidgetInsulinComparison(rows, now, utc,
+      profilesByDayStart = mapOf(start to profile(1.0)), treatmentObservedAtMs = {
+        observed.add(it)
+        now
+      })!!
+    assertEquals(2, observed.size)
+    assertSame(winning, observed.first())
+    val today = comparison.today!!
+    assertEquals(0.75, today.totalBasal!!, 0.000001)
+    assertEquals(2.0, today.totalBolus!!, 0.000001)
+    assertEquals(2.75, today.estimatedBasalUnits!!, 0.000001)
+    assertEquals(4.75, today.estimatedTotalUnits!!, 0.000001)
+  }
+
+  @Test fun `malformed evidence blocks reconstruction while keeping known recorded units`() {
+    val rows = JSONArray().put("malformed").put(bolus(start, 2.0))
+      .put(temp(start, 60, 1.0).put("deliveredUnits", 0.75))
+    val today = calculateWidgetInsulinComparison(rows, start + 3 * hour, utc,
+      profilesByDayStart = mapOf(start to profile(1.0)))!!.today!!
+    assertEquals(2.0, today.totalBolus!!, 0.000001)
+    assertEquals(0.75, today.totalBasal!!, 0.000001)
+    assertNull(today.estimatedBasalUnits)
+    assertNull(today.estimatedTotalUnits)
+  }
+
   @Test fun `expired profile switch explicit end does not require duration`() {
     val rows = JSONArray().put(event(start - 2 * hour, "Profile Switch")
       .put("endDate", widgetIsoUtc(start - hour)))

@@ -1,6 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   StyleSheet,
   Text,
@@ -26,10 +25,13 @@ import {
   productUiTokens,
 } from '../ui';
 import {HypoEventContextCard} from './HypoEventContextCard';
+import {formatDateTime} from '../time/formatEventTime';
+import {RANGE_DAYS} from '../trends/useMatchedPeriods';
+import {DayRangeSelector} from '../trends/DayRangeSelector';
+import {TrendsLoadState} from '../trends/TrendsLoadState';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_SAMPLE_INTERVAL_MS = 5 * 60 * 1000;
-const RANGE_DAYS = [7, 14, 30] as const;
 type RangeDays = (typeof RANGE_DAYS)[number];
 
 const COPY = {
@@ -123,18 +125,6 @@ const validFocusedPeriod = (
     ? {startMs: focus.startMs, endMs: focus.endMs}
     : undefined;
 
-const formatDateTime = (
-  timestampMs: number,
-  locale: DestinationLocale,
-): string =>
-  new Intl.DateTimeFormat(locale === 'he' ? 'he-IL' : 'en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(timestampMs));
-
 const Metric = ({label, value}: {readonly label: string; readonly value: string}) => (
   <View style={styles.metric}>
     <Text style={styles.metricLabel}>{label}</Text>
@@ -218,50 +208,27 @@ export const HypoInvestigationModuleView = ({
       testID="hypo-investigation-view"
       title={copy.title}>
       <ProductSection locale={locale} title={copy.period}>
-        <View style={[styles.rangeRow, rtl && styles.rowReverse]}>
-          {RANGE_DAYS.map(days => (
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{selected: !useFocus && rangeDays === days}}
-              key={days}
-              onPress={() => {
-                setUseFocus(false);
-                setRangeDays(days);
-              }}
-              style={({pressed}) => [
-                styles.rangeButton,
-                !useFocus && rangeDays === days && styles.rangeButtonSelected,
-                pressed && styles.pressed,
-              ]}
-              testID={`hypo-range-${days}`}>
-              <Text
-                style={[
-                  styles.rangeText,
-                  !useFocus && rangeDays === days && styles.rangeTextSelected,
-                ]}>
-                {days} {copy.days}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        <DayRangeSelector
+          options={RANGE_DAYS}
+          selected={useFocus ? undefined : rangeDays}
+          onSelect={days => {
+            setUseFocus(false);
+            setRangeDays(days);
+          }}
+          daysLabel={copy.days}
+          rtl={rtl}
+          testIDPrefix="hypo-range"
+        />
       </ProductSection>
 
-      {state.kind === 'loading' ? (
-        <View style={styles.stateCard} testID="hypo-investigation-loading">
-          <ActivityIndicator color={productUiTokens.colors.action} />
-          <Text style={[styles.stateText, rtl && styles.rtlText]}>{copy.loading}</Text>
-        </View>
-      ) : state.kind === 'error' ? (
-        <View style={styles.stateCard} testID="hypo-investigation-error">
-          <Text style={[styles.errorText, rtl && styles.rtlText]}>{copy.failed}</Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setReload(value => value + 1)}
-            style={styles.primaryButton}
-            testID="hypo-investigation-retry">
-            <Text style={styles.primaryButtonText}>{copy.retry}</Text>
-          </Pressable>
-        </View>
+      {state.kind !== 'ready' ? (
+        <TrendsLoadState
+          state={state}
+          copy={copy}
+          rtl={rtl}
+          testIDPrefix="hypo-investigation"
+          onRetry={() => setReload(value => value + 1)}
+        />
       ) : (
         <>
           <ProductSection locale={locale} title={copy.quality}>
@@ -376,29 +343,7 @@ const styles = StyleSheet.create({
   rowReverse: {flexDirection: 'row-reverse'},
   rtlText: {textAlign: 'right', writingDirection: 'rtl'},
   pressed: {opacity: productUiTokens.opacity.pressed},
-  rangeRow: {flexDirection: 'row', flexWrap: 'wrap'},
-  rangeButton: {
-    borderColor: productUiTokens.colors.border,
-    borderRadius: productUiTokens.radii.pill,
-    borderWidth: 1,
-    marginBottom: productUiTokens.spacing.sm,
-    marginEnd: productUiTokens.spacing.sm,
-    minHeight: 42,
-    justifyContent: 'center',
-    paddingHorizontal: productUiTokens.spacing.lg,
-  },
-  rangeButtonSelected: {backgroundColor: productUiTokens.colors.action},
-  rangeText: {color: productUiTokens.colors.text, fontWeight: '700'},
-  rangeTextSelected: {color: productUiTokens.colors.actionText},
-  stateCard: {
-    alignItems: 'center',
-    backgroundColor: productUiTokens.colors.surface,
-    borderRadius: productUiTokens.radii.card,
-    marginTop: productUiTokens.spacing.lg,
-    padding: productUiTokens.spacing.xl,
-  },
   stateText: {color: productUiTokens.colors.textMuted, lineHeight: 20, marginTop: 6},
-  errorText: {color: productUiTokens.colors.danger, fontWeight: '800'},
   qualityCard: {
     backgroundColor: '#EFF6FF',
     borderColor: '#BFDBFE',

@@ -51,6 +51,20 @@ describe('Day graph calendar summaries', () => {
     expect(result.coveragePct).toBeCloseTo((8 / 1440) * 100, 2);
   });
 
+  it('rates coverage before rounding, even when just below 70%', () => {
+    const next = moveLocalDays(day, 1);
+    const result = buildDayGraphCalendar({
+      monthStartMs: day,
+      nowMs: next,
+      expectedSampleIntervalMs: Math.round((next - day) * 0.7) - 1,
+      snapshot: snapshot([[day, 110]]),
+    });
+    expect(result.find(item => item.dayStartMs === day)).toMatchObject({
+      coveragePct: 70,
+      partial: true,
+    });
+  });
+
   it('honors configured target bounds instead of assuming 70–180', () => {
     const result = buildDayGraphCalendar({
       monthStartMs: day,

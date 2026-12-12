@@ -1,3 +1,4 @@
+import {glucoseDirection} from '../../../utils/glucose/direction';
 import type {
   DestinationLocale,
   ResolvedDestinationTarget,
@@ -7,16 +8,6 @@ import type {LatestNightscoutSnapshotState} from './LatestNightscoutSnapshotStat
 import {selectLatestNightscoutSample} from './latestNightscoutSample';
 
 const STALE_AFTER_MS = 10 * 60 * 1000;
-
-const TREND_LABELS: Readonly<Record<string, string>> = {
-  DoubleUp: '↑↑',
-  SingleUp: '↑',
-  FortyFiveUp: '↗',
-  Flat: '→',
-  FortyFiveDown: '↘',
-  SingleDown: '↓',
-  DoubleDown: '↓↓',
-};
 
 const COPY = {
   en: {
@@ -110,7 +101,7 @@ export const createCurrentSnapshotViewModel = ({
     sample.staleLevel === 'very-stale' ||
     (ageMs !== undefined && ageMs >= STALE_AFTER_MS);
   const trendLabel =
-    sample.direction === undefined ? undefined : TREND_LABELS[sample.direction];
+    glucoseDirection(sample.direction)?.symbol;
   const dataAgeLabel = formatAge(sample.date, nowMs, locale);
 
   return {

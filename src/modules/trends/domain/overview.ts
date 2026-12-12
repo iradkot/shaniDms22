@@ -1,6 +1,10 @@
+import {roundTo} from '../../shared/roundTo';
 import {
   TrendsOverviewInputError,
   assertTrendsPeriod,
+  assertTrendsTimeZoneOffset,
+  trendsSampleQuality,
+  type TrendsSampleQuality,
   prepareTrendsSampleSet,
   type PreparedTrendsSampleSet,
 } from './sampleSet';
@@ -45,21 +49,10 @@ export interface GlycemiaRiskIndex {
   readonly score: number;
 }
 
-export interface TrendsOverview {
+export interface TrendsOverview extends TrendsSampleQuality {
   readonly period: TrendsPeriod;
   readonly thresholds: TrendsRangeThresholds;
   readonly timeZoneOffsetMinutes: number;
-  readonly daysWithData: number;
-  readonly validSampleCount: number;
-  readonly excludedSampleCount: number;
-  readonly duplicateSampleCount: number;
-  readonly expectedSampleCount: number;
-  readonly coveragePercent: number;
-  readonly coverageQuality: TrendsCoverageQuality;
-  readonly durationQuality: TrendsDurationQuality;
-  readonly interpretationQuality: TrendsInterpretationQuality;
-  readonly largestGapMs: number | undefined;
-  readonly lastReadingTimestampMs: number | undefined;
   readonly ranges: TrendsRangeDistribution | undefined;
   readonly meanGlucoseMgDl: number | undefined;
   readonly gmiPercent: number | undefined;
@@ -110,14 +103,6 @@ export interface MatchedPeriodComparison {
     | undefined;
 }
 
-const roundTo = (value: number, digits = 2): number => {
-  const multiplier = 10 ** digits;
-  return Math.round((value + Number.EPSILON) * multiplier) / multiplier;
-};
-
-const MINUTE_MS = 60 * 1000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
-
 const normalizedTimeZoneOffset = (input: BuildTrendsOverviewInput): number =>
   input.timeZoneOffsetMinutes ?? 0;
 
@@ -125,10 +110,6 @@ const assertFinite = (value: number, label: string): void => {
   if (!Number.isFinite(value)) {
     throw new TrendsOverviewInputError(`${label} must be finite.`);
   }
-};
-
-const assertPeriod = (period: TrendsPeriod): void => {
-  assertTrendsPeriod(period);
 };
 
 export const assertTrendsRangeThresholds = (
@@ -211,7 +192,7 @@ const emptyRangeCounts = (): Record<keyof TrendsRangeDistribution, number> => ({
 export const buildTrendsRangeSummary = (
   input: BuildTrendsRangeSummaryInput,
 ): TrendsRangeSummary => {
-  assertPeriod(input.period);
+  assertTrendsPeriod(input.period);
   assertTrendsRangeThresholds(input.thresholds);
   const sampleSet = prepareTrendsSampleSet(input);
   const values = sampleSet.valuesMgDl;
@@ -323,73 +304,22 @@ const buildGlycemiaRiskIndex = (
 export const buildTrendsOverview = (
   input: BuildTrendsOverviewInput,
 ): TrendsOverview => {
-  assertPeriod(input.period);
+  assertTrendsPeriod(input.period);
   assertTrendsRangeThresholds(input.thresholds);
   const timeZoneOffsetMinutes = normalizedTimeZoneOffset(input);
-  if (
-    !Number.isFinite(timeZoneOffsetMinutes) ||
-    !Number.isInteger(timeZoneOffsetMinutes) ||
-    Math.abs(timeZoneOffsetMinutes) > 14 * 60
-  ) {
-    throw new TrendsOverviewInputError(
-      'The Trends time-zone offset must be a whole number of minutes between -840 and 840.',
-    );
-  }
+  assertTrendsTimeZoneOffset(timeZoneOffsetMinutes);
   const {summary, rawMean} = describeRangeSummary(
     buildTrendsRangeSummary(input),
   );
   const {sampleSet: prepared, ranges} = summary;
   const values = prepared.valuesMgDl;
-  const localDays = new Set(
-    prepared.validSamples.map(sample =>
-      Math.floor(
-        (sample.timestampMs + timeZoneOffsetMinutes * MINUTE_MS) / DAY_MS,
-      ),
-    ),
-  );
-
-  if (values.length === 0) {
-    return {
-      period: input.period,
-      thresholds: input.thresholds,
-      timeZoneOffsetMinutes,
-      daysWithData: localDays.size,
-      validSampleCount: 0,
-      excludedSampleCount: prepared.excludedSampleCount,
-      duplicateSampleCount: prepared.duplicateSampleCount,
-      expectedSampleCount: prepared.expectedSampleCount,
-      coveragePercent: prepared.coveragePercent,
-      coverageQuality: prepared.coverageQuality,
-      durationQuality: prepared.durationQuality,
-      interpretationQuality: prepared.interpretationQuality,
-      largestGapMs: undefined,
-      lastReadingTimestampMs: undefined,
-      ranges: undefined,
-      meanGlucoseMgDl: undefined,
-      gmiPercent: undefined,
-      gmiFormulaVersion: undefined,
-      gri: undefined,
-      coefficientOfVariationPercent: undefined,
-    };
-  }
-
   const representative = prepared.interpretationQuality === 'representative';
 
   return {
     period: input.period,
     thresholds: input.thresholds,
     timeZoneOffsetMinutes,
-    daysWithData: localDays.size,
-    validSampleCount: values.length,
-    excludedSampleCount: prepared.excludedSampleCount,
-    duplicateSampleCount: prepared.duplicateSampleCount,
-    expectedSampleCount: prepared.expectedSampleCount,
-    coveragePercent: prepared.coveragePercent,
-    coverageQuality: prepared.coverageQuality,
-    durationQuality: prepared.durationQuality,
-    interpretationQuality: prepared.interpretationQuality,
-    largestGapMs: prepared.largestGapMs,
-    lastReadingTimestampMs: prepared.lastReadingTimestampMs,
+    ...trendsSampleQuality(prepared, timeZoneOffsetMinutes),
     ranges,
     meanGlucoseMgDl: summary.meanGlucoseMgDl,
     // Published GMI equation for mean glucose expressed in mg/dL. It is only
@@ -404,7 +334,7 @@ export const buildTrendsOverview = (
 };
 
 export const previousMatchedPeriod = (period: TrendsPeriod): TrendsPeriod => {
-  assertPeriod(period);
+  assertTrendsPeriod(period);
   const periodDuration = duration(period);
   return {
     startMs: period.startMs - periodDuration,

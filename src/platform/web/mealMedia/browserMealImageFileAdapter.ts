@@ -1,18 +1,11 @@
 import {
+  isMealImageObjectName,
   MEAL_IMAGE_MAX_BYTES,
+  MEAL_IMAGE_EXTENSIONS,
   type MealImageFileAdapter,
 } from '../../../modules/mealMedia';
 import type {JournalWorkspaceScope} from '../../../modules/journal';
 import type {BrowserMealImageBlobRepository} from './browserMealImageBlobStore';
-
-const OBJECT_NAME = /^image_[0-9a-f]{32}\.(?:jpg|png|webp|heic|heif)$/;
-const MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/heic',
-  'image/heif',
-]);
 
 const prefixFor = (scope: JournalWorkspaceScope): string =>
   `meal-image-idb:${scope.productUserId}:${scope.workspaceId}:`;
@@ -21,7 +14,7 @@ export const browserMealImageLocalUri = (
   scope: JournalWorkspaceScope,
   objectName: string,
 ): string => {
-  if (!OBJECT_NAME.test(objectName)) {
+  if (!isMealImageObjectName(objectName)) {
     throw new Error('The Meal Image object name is invalid.');
   }
   return `${prefixFor(scope)}${objectName}`;
@@ -32,7 +25,7 @@ export const isBrowserMealImageLocalUri = (
   localUri: string,
 ): boolean =>
   localUri.startsWith(prefixFor(scope)) &&
-  OBJECT_NAME.test(localUri.slice(prefixFor(scope).length));
+  isMealImageObjectName(localUri.slice(prefixFor(scope).length));
 
 export const createBrowserMealImageFileAdapter = (input: {
   readonly scope: JournalWorkspaceScope;
@@ -62,7 +55,7 @@ export const createBrowserMealImageFileAdapter = (input: {
         if (
           blob.size <= 0 ||
           blob.size > MEAL_IMAGE_MAX_BYTES ||
-          !MIME_TYPES.has(blob.type.toLocaleLowerCase('en-US'))
+          !MEAL_IMAGE_EXTENSIONS.has(blob.type.toLocaleLowerCase('en-US'))
         ) {
           throw new Error('Meal Images must be a supported image up to 10 MB.');
         }

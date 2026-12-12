@@ -1,3 +1,5 @@
+import {isRecord} from '../../../modules/shared/values';
+import {decodeLocalList} from '../storage/decodeLocalList';
 import {useCallback, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   createAiConversationLaunch,
@@ -30,25 +32,11 @@ import {useRecommendationRuntime} from '../../../product/ai/useRecommendationRun
 import {recommendationRangeDays} from '../../../services/aiRecommendations/recommendationOrchestrator';
 import {recommendationEvidenceRange} from '../../../services/aiRecommendations/recommendationEvidenceRange';
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const decodeHistory = (
   raw: string | null,
-): readonly AiConversationSummary[] => {
-  if (raw === null) {
-    return [];
-  }
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (
-      !isRecord(value) ||
-      value.schemaVersion !== 1 ||
-      !Array.isArray(value.items)
-    ) {
-      return [];
-    }
-    return value.items
+): readonly AiConversationSummary[] =>
+  decodeLocalList<AiConversationSummary>(raw, 'items', items =>
+    items
       .flatMap(item => {
         if (
           !isRecord(item) ||
@@ -94,11 +82,8 @@ const decodeHistory = (
           },
         ];
       })
-      .slice(0, 100);
-  } catch {
-    return [];
-  }
-};
+      .slice(0, 100),
+  );
 
 const systemInstruction = (
   locale: AiLocale,

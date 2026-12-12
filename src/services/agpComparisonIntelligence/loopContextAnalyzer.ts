@@ -1,3 +1,4 @@
+import {formatPercentChangeHe, formatSigned} from './comparisonFormatters';
 import {
   AgpComparisonEvidence,
   AgpComparisonInsight,
@@ -112,24 +113,6 @@ function hasMeaningfulLoopSignal(loopMode: AgpLoopModeComparison) {
     Math.abs(loopMode.deltas.closedTirPct ?? 0) >= 8 ||
     Math.abs(loopMode.deltas.openTirPct ?? 0) >= 8
   );
-}
-
-function formatSigned(value: number) {
-  const rounded = Math.abs(value) >= 10 ? value.toFixed(0) : value.toFixed(1);
-  return `${value > 0 ? '+' : ''}${rounded}`;
-}
-
-function formatPercentChangeHe(
-  previous: number | null,
-  current: number | null,
-  delta: number,
-) {
-  if (previous == null || current == null) {
-    return `השתנה ב־${formatSigned(delta)} נקודות אחוז`;
-  }
-  return `${delta >= 0 ? 'עלה' : 'ירד'} מ־${previous.toFixed(
-    0,
-  )}% ל־${current.toFixed(0)}% (${Math.abs(delta).toFixed(0)} נקודות אחוז)`;
 }
 
 function formatPct(value: number | null) {

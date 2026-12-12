@@ -14,7 +14,7 @@ import {DAILY_OVERVIEW_COPY} from './copy';
 import {RangeGraphic} from './DailyRangeGraphic';
 import {DailyRangeCard} from './DailyRangeCard';
 import {DailyInsulinCard} from './DailyInsulinCard';
-import {formatDailyClock, formatDailyValue} from './dailyOverviewPresentation';
+import {dailyAsOfTime, dailyValueWithUnit} from './dailyOverviewPresentation';
 import {dailyOverviewCardStyles as styles} from './dailyOverviewCardStyles';
 export {RANGE_COLORS, RangeGraphic} from './DailyRangeGraphic';
 export {formatDailyValue} from './dailyOverviewPresentation';
@@ -64,21 +64,16 @@ export const DailyOverviewCard = ({
   const rtl = locale === 'he';
   const align = rtl && styles.rtlText;
   const row = [styles.row, rtl && styles.reverse];
-  const asOfTime =
-    overview.isPartialDay && overview.observedPeriod
-      ? formatDailyClock(overview.observedPeriod.endMs)
-      : undefined;
-  const value = (n: number | undefined, unit = '') =>
-    n === undefined ? '—' : `${formatDailyValue(n)}${unit}`;
+  const asOfTime = dailyAsOfTime(overview);
   if (compact) {
     const summary = {
       ranges: overview.ranges
-        ? `${value(overview.ranges.targetPercent)}%`
+        ? `${dailyValueWithUnit(overview.ranges.targetPercent)}%`
         : '—',
-      mean: value(overview.meanGlucoseMgDl, ' mg/dL'),
-      glucose: `${value(overview.minimumGlucoseMgDl)} – ${value(
-        overview.maximumGlucoseMgDl,
-      )} mg/dL`,
+      mean: dailyValueWithUnit(overview.meanGlucoseMgDl, ' mg/dL'),
+      glucose: `${dailyValueWithUnit(
+        overview.minimumGlucoseMgDl,
+      )} – ${dailyValueWithUnit(overview.maximumGlucoseMgDl)} mg/dL`,
       coverage: `${overview.coveragePercent}%`,
     }[id];
     return (
@@ -118,7 +113,7 @@ export const DailyOverviewCard = ({
         <Text
           style={[styles.meanValue, styles.blue]}
           testID="daily-overview-mean">
-          {value(overview.meanGlucoseMgDl, ' mg/dL')}
+          {dailyValueWithUnit(overview.meanGlucoseMgDl, ' mg/dL')}
         </Text>
         <Text style={[styles.small, align]}>{copy.metrics}</Text>
       </View>
@@ -141,7 +136,7 @@ export const DailyOverviewCard = ({
             <View key={key} style={styles.stat}>
               <Text style={[styles.small, align]}>{copy[key]}</Text>
               <Text style={styles.statValue} testID={`daily-overview-${key}`}>
-                {value(number)}
+                {dailyValueWithUnit(number)}
               </Text>
               <Text style={styles.small}>{unit}</Text>
             </View>

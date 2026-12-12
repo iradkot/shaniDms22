@@ -3,7 +3,7 @@ import {getAuth} from '@react-native-firebase/auth';
 import {utf8ByteLength} from '../../utils/utf8ByteLength';
 import {capturePrivacyAuthorization} from '../../modules/privacy';
 
-import {NATIVE_RUNTIME_CONFIG} from 'app/platform/native/runtimeConfig';
+import {defaultBackendBaseUrl, normalizeBackendBaseUrl} from './backendBaseUrl';
 import {
   RequestAbortError,
   createRequestAbortScope,
@@ -69,61 +69,6 @@ export class NativeAuthenticatedBackendError extends Error {
 const MAX_REQUEST_BYTES = 16 * 1024;
 const MAX_RESPONSE_CHARS = 64 * 1024;
 const DEFAULT_TIMEOUT_MS = 30_000;
-
-type RuntimeGlobals = typeof globalThis & {
-  __SHANIDMS_BACKEND_URL__?: string;
-  process?: {env?: Readonly<Record<string, string | undefined>>};
-};
-
-const firebaseFunctionsBaseUrl = (): string | undefined => {
-  try {
-    const projectId = getApp().options.projectId?.trim();
-    if (!projectId || !/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/.test(projectId)) {
-      return undefined;
-    }
-    return `https://us-central1-${projectId}.cloudfunctions.net/shaniApi`;
-  } catch {
-    return undefined;
-  }
-};
-
-const defaultBaseUrl = (): string => {
-  const globals = globalThis as RuntimeGlobals;
-  return (
-    NATIVE_RUNTIME_CONFIG.backendBaseUrl ??
-    globals.__SHANIDMS_BACKEND_URL__ ??
-    globals.process?.env?.SHANIDMS_BACKEND_URL ??
-    firebaseFunctionsBaseUrl() ??
-    ''
-  );
-};
-
-const normalizeBaseUrl = (raw: string): string => {
-  const trimmed = raw.trim().replace(/\/+$/, '');
-  if (!trimmed) {
-    throw new NativeAuthenticatedBackendError(
-      'backend_unconfigured',
-      'ShaniDms backend is not configured',
-    );
-  }
-  let url: URL;
-  try {
-    url = new URL(trimmed);
-  } catch {
-    throw new NativeAuthenticatedBackendError(
-      'backend_unconfigured',
-      'ShaniDms backend URL is invalid',
-    );
-  }
-  const isLocal = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
-  if (url.protocol !== 'https:' && !isLocal) {
-    throw new NativeAuthenticatedBackendError(
-      'backend_unconfigured',
-      'ShaniDms backend must use HTTPS',
-    );
-  }
-  return trimmed;
-};
 
 const decodeJsonObject = (text: string): Record<string, unknown> => {
   if (text.length > MAX_RESPONSE_CHARS) {
@@ -225,10 +170,14 @@ export const createNativeAuthenticatedBackendClient = (
       );
     }
 
-    const baseUrl = normalizeBaseUrl(
+    const baseUrl = normalizeBackendBaseUrl(
       typeof runtime.baseUrl === 'function'
         ? runtime.baseUrl()
         : runtime.baseUrl,
+      reason => new NativeAuthenticatedBackendError(
+        'backend_unconfigured',
+        'ShaniDms backend ' + reason,
+      ),
     );
     const abortScope = createRequestAbortScope({
       ...(request.signal === undefined ? {} : {signal: request.signal}),
@@ -350,7 +299,7 @@ const defaultSession =
 /** Shared native authenticated backend seam. URL and auth are resolved per request. */
 export const nativeAuthenticatedBackendClient =
   createNativeAuthenticatedBackendClient({
-    baseUrl: defaultBaseUrl,
+    baseUrl: defaultBackendBaseUrl,
     getSession: defaultSession,
     fetch: (input, init) => globalThis.fetch(input, init),
   });

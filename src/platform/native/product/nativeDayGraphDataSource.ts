@@ -1,3 +1,4 @@
+import {finiteNumber, optionalText as text} from '../../nightscout/eventFields';
 import {
   fetchBgDataForDateRangeWithMetadata,
   fetchDeviceStatusForDateRangeWithMetadata,
@@ -9,14 +10,12 @@ import type {
   DayGraphBasalScheduleEntry,
   DayGraphDataSource,
   DayGraphGlucoseSample,
-  DayGraphInsulinEvent,
   DayGraphPeriod,
   DayGraphTimelineItem,
 } from '../../../modules/dayGraph';
 import type {DeviceStatusEntry} from '../../../types/deviceStatus.types';
 import type {
   BasalProfile,
-  InsulinDataEntry,
   ProfileDataType,
 } from '../../../types/insulin.types';
 import {
@@ -36,6 +35,7 @@ import {
 } from '../../../services/insulin/insulinDataSource';
 import {isE2E} from '../../../utils/e2e';
 import {makeE2EBgSamplesForRange} from '../../../utils/e2eFixtures';
+import {projectDayGraphInsulinEvents} from '../../nightscout/dayGraphInsulinEvents';
 import {loadCalendarGlucoseRange} from '../../nightscout/loadCalendarGlucoseRange';
 import {
   deduplicateInsulinRecords,
@@ -174,21 +174,6 @@ const resolveSourceId = (
   assertOpaqueSourceId(sourceId);
   return sourceId;
 };
-
-const finiteNumber = (value: unknown): number | undefined => {
-  const parsed =
-    typeof value === 'number'
-      ? value
-      : typeof value === 'string' && value.trim().length > 0
-      ? Number(value)
-      : Number.NaN;
-  return Number.isFinite(parsed) ? parsed : undefined;
-};
-
-const text = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : undefined;
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === 'object' && value !== null
@@ -347,50 +332,6 @@ const treatmentItems = (
       });
     });
   return items;
-};
-
-const insulinEvents = (
-  values: readonly InsulinDataEntry[],
-): readonly DayGraphInsulinEvent[] => {
-  const result: DayGraphInsulinEvent[] = [];
-  values.forEach(entry => {
-    if (entry.type === 'bolus') {
-      const timestampMs = Date.parse(entry.timestamp ?? '');
-      if (entry.amount !== undefined && Number.isFinite(timestampMs)) {
-        result.push({kind: 'bolus', timestampMs, units: entry.amount});
-      }
-      return;
-    }
-    const startMs = Date.parse(entry.startTime ?? entry.timestamp ?? '');
-    if (!Number.isFinite(startMs)) {
-      return;
-    }
-    const explicitEndMs = Date.parse(entry.endTime ?? '');
-    const durationEndMs =
-      entry.duration === undefined
-        ? Number.NaN
-        : startMs + entry.duration * 60 * 1000;
-    const endMs = Number.isFinite(explicitEndMs)
-      ? explicitEndMs
-      : durationEndMs;
-    if (entry.type === 'tempBasal') {
-      if (entry.rate !== undefined && Number.isFinite(endMs)) {
-        result.push({
-          kind: 'temp-basal',
-          startMs,
-          endMs,
-          rateUnitsPerHour: entry.rate,
-        });
-      }
-      return;
-    }
-    result.push({
-      kind: 'suspend',
-      startMs,
-      ...(Number.isFinite(endMs) ? {endMs} : {}),
-    });
-  });
-  return result;
 };
 
 const basalSchedule = (
@@ -675,7 +616,7 @@ export const createNativeDayGraphDataSource = (
             : {basalIobUnits: sample.iobBasal}),
           ...(sample.cob === undefined ? {} : {cobGrams: sample.cob}),
         })),
-        insulinEvents: insulinEvents(context.insulinData),
+        insulinEvents: projectDayGraphInsulinEvents(context.insulinData),
         basalSchedule: basalSchedule(context.basalProfileData),
         dataAvailability: context.availability,
         freshness: stale

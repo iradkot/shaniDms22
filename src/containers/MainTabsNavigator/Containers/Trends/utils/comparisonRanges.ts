@@ -1,21 +1,11 @@
-import {differenceInCalendarDays} from 'date-fns';
+import {differenceInCalendarDays, startOfDay, endOfDay} from 'date-fns';
 
 export interface DateRange {
   start: Date;
   end: Date;
 }
 
-export const startOfDay = (date: Date) => {
-  const normalized = new Date(date);
-  normalized.setHours(0, 0, 0, 0);
-  return normalized;
-};
-
-export const endOfDay = (date: Date) => {
-  const normalized = new Date(date);
-  normalized.setHours(23, 59, 59, 999);
-  return normalized;
-};
+export {startOfDay, endOfDay};
 
 export const buildPreviousComparisonRange = ({
   currentStart,
@@ -39,10 +29,14 @@ export const buildDateRangeChunks = (
   range: DateRange,
   chunkSize: number,
 ): DateRange[] => {
-  const totalDays = Math.max(
-    1,
-    differenceInCalendarDays(range.end, range.start) + 1,
-  );
+  if (
+    !Number.isSafeInteger(chunkSize) ||
+    chunkSize <= 0 ||
+    range.end < range.start
+  ) {
+    return [];
+  }
+  const totalDays = differenceInCalendarDays(range.end, range.start) + 1;
   const totalChunks = Math.ceil(totalDays / chunkSize);
 
   return Array.from({length: totalChunks}, (_, i) => {

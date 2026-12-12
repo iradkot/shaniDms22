@@ -374,15 +374,15 @@ internal object GlucoseSummaryWidgetRenderer {
       age(context, timestamp, now))
   }
 
-  private fun trendDescription(context: Context, trend: String): String = context.getString(when (trend) {
-    "⇈" -> R.string.summary_trend_double_up
-    "↑" -> R.string.summary_trend_up
-    "↗" -> R.string.summary_trend_slight_up
-    "→" -> R.string.summary_trend_flat
-    "↘" -> R.string.summary_trend_slight_down
-    "↓" -> R.string.summary_trend_down
-    "⇊" -> R.string.summary_trend_double_down
-    else -> R.string.summary_trend_unknown
+  private fun trendDescription(context: Context, trend: String): String = context.getString(when (GlucoseDirection.fromSymbol(trend)) {
+    GlucoseDirection.DOUBLE_UP -> R.string.summary_trend_double_up
+    GlucoseDirection.UP -> R.string.summary_trend_up
+    GlucoseDirection.SLIGHT_UP -> R.string.summary_trend_slight_up
+    GlucoseDirection.FLAT -> R.string.summary_trend_flat
+    GlucoseDirection.SLIGHT_DOWN -> R.string.summary_trend_slight_down
+    GlucoseDirection.DOWN -> R.string.summary_trend_down
+    GlucoseDirection.DOUBLE_DOWN -> R.string.summary_trend_double_down
+    null -> R.string.summary_trend_unknown
   })
 
   private fun rangeBar(range: WidgetDailyRange?, rtl: Boolean): Bitmap = segmentedBar(

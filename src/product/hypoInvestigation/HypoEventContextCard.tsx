@@ -16,6 +16,7 @@ import type {HypoInvestigationEvent} from '../../modules/hypoInvestigation';
 import type {TrendsRangeThresholds} from '../../modules/trends';
 import type {DestinationLocale} from '../destinations';
 import {productUiTokens} from '../ui';
+import {formatTime} from '../time/formatEventTime';
 
 const HOUR_MS = 60 * 60 * 1000;
 const GRAPH_WIDTH = 720;
@@ -127,12 +128,6 @@ const tracePath = (
         ).toFixed(1)} ${graphY(sample.valueMgDl).toFixed(1)}`,
     )
     .join(' ');
-
-const formatTime = (timestampMs: number, locale: DestinationLocale): string =>
-  new Intl.DateTimeFormat(locale === 'he' ? 'he-IL' : 'en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(timestampMs));
 
 const itemKind = (
   item: DayGraphTimelineItem,

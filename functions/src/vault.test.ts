@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type {Firestore} from 'firebase-admin/firestore';
 
+import {FirestoreVaultRepository} from './firestoreVaultRepository';
+import {FirestoreNightscoutVaultRepository} from './firestoreNightscoutVaultRepository';
 import {
   EncryptedCredentialVault,
   type EncryptedEnvelope,
@@ -64,6 +67,32 @@ class RecordingCipher implements EnvelopeCipher {
     return 'decrypted-secret';
   }
 }
+
+test('both vault repositories validate the envelope and their own document kind', async () => {
+  let stored: unknown;
+  const firestore = {
+    doc: () => ({get: async () => ({exists: true, data: () => stored})}),
+  } as unknown as Firestore;
+  const llm = new FirestoreVaultRepository(firestore);
+  const nightscout = new FirestoreNightscoutVaultRepository(firestore);
+  const base = {version: 1, updatedAtIso: '2026-09-01T12:00:00.000Z'};
+  const readLlm = () => llm.read('user-1', 'openai');
+  const readNightscout = () => nightscout.read('user-1');
+  stored = {...base, provider: 'openai', envelope: ENVELOPE};
+  assert.deepEqual(await readLlm(), stored);
+  await assert.rejects(readNightscout(), /Invalid Nightscout/);
+  stored = {...base, kind: 'nightscout', envelope: ENVELOPE};
+  assert.deepEqual(await readNightscout(), stored);
+  await assert.rejects(readLlm(), /Invalid credential/);
+  stored = {...base, kind: 'nightscout', envelope: ENVELOPE, extra: true};
+  await assert.rejects(readNightscout(), /Invalid Nightscout/);
+  for (const envelope of [null, [], {...ENVELOPE, version: 2}, {...ENVELOPE, ivBase64: 0}]) {
+    stored = {...base, provider: 'openai', envelope};
+    await assert.rejects(readLlm(), /Invalid credential/);
+    stored = {...base, kind: 'nightscout', envelope};
+    await assert.rejects(readNightscout(), /Invalid Nightscout/);
+  }
+});
 
 test('binds encrypted credentials to both user and provider', async () => {
   const repository = new MemoryRepository();

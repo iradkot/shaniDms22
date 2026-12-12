@@ -22,13 +22,14 @@ import {
   ParseResult,
   valid,
   ValidationIssue,
+  ValidationPathSegment,
   VALIDATION_ISSUE_CODES,
 } from '../domain/validation';
 
-const parseReference = (
+export const parseExternalReference = (
   value: unknown,
   expectedSource: NightscoutSourceId,
-  path: readonly (string | number)[],
+  path: readonly ValidationPathSegment[] = [],
 ): ParseResult<ExternalRecordReference> => {
   if (!isRecord(value)) {
     return invalid([
@@ -85,7 +86,9 @@ export const parseMealLinkInput = (
   input: LinkMealExternalEventInput,
   expectedSource: NightscoutSourceId,
 ): ParseResult<LinkMealExternalEventInput> => {
-  const record = parseReference(input.record, expectedSource, ['record']);
+  const record = parseExternalReference(input.record, expectedSource, [
+    'record',
+  ]);
   if (!record.ok) {
     return record;
   }
@@ -145,7 +148,9 @@ export const parseActivityLinkInput = (
   input: LinkActivityExternalEventInput,
   expectedSource: NightscoutSourceId,
 ): ParseResult<LinkActivityExternalEventInput> => {
-  const record = parseReference(input.record, expectedSource, ['record']);
+  const record = parseExternalReference(input.record, expectedSource, [
+    'record',
+  ]);
   if (!record.ok) {
     return record;
   }
@@ -216,7 +221,7 @@ const candidateIssues = (
       );
       return;
     }
-    const record = parseReference(candidate.record, expectedSource, [
+    const record = parseExternalReference(candidate.record, expectedSource, [
       ...path,
       'record',
     ]);

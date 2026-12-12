@@ -1,3 +1,4 @@
+import {finiteNumber} from '../modules/shared/values';
 import {BgSample} from 'app/types/day_bgs.types';
 import {DeviceStatusEntry} from 'app/types/deviceStatus.types';
 
@@ -5,13 +6,6 @@ import {DeviceStatusEntry} from 'app/types/deviceStatus.types';
 const MAX_MATCH_DISTANCE_MS = 10 * 60 * 1000;
 
 const SORT_ORDER_CHECK_COUNT = 2;
-
-function finiteNumber(value: unknown): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return undefined;
-  }
-  return value;
-}
 
 function clampNonNegative(value: unknown): number | undefined {
   const finite = finiteNumber(value);

@@ -1,3 +1,4 @@
+import {isRecord} from '../../shared/values';
 import type {AlertRuleTrend} from './alertRules';
 
 export type UpdateReadState = 'read' | 'unread' | 'unknown';
@@ -58,9 +59,6 @@ export interface LegacyRuleTriggerHistory {
 }
 
 type UnknownRecord = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is UnknownRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const hasOnlyKeys = (value: UnknownRecord, keys: readonly string[]): boolean =>
   Object.keys(value).every(key => keys.includes(key));

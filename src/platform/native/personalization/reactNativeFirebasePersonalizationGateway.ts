@@ -1,3 +1,7 @@
+import {
+  firestoreSnapshot,
+  firestoreTransaction,
+} from '../firebase/firestoreTransaction';
 import {guardPrivacyCloudGateway} from '../../../modules/privacy/cloudGateway';
 import {getApp} from '@react-native-firebase/app';
 import {
@@ -15,27 +19,11 @@ export const createReactNativeFirebasePersonalizationGateway =
     return guardPrivacyCloudGateway({
       async get(documentPath) {
         const snapshot = await getDoc(doc(firestore, documentPath));
-        const data = snapshot.data();
-        return snapshot.exists() && data !== undefined
-          ? {exists: true, data}
-          : {exists: false};
+        return firestoreSnapshot(snapshot);
       },
       runTransaction: operation =>
         runTransaction(firestore, transaction =>
-          operation({
-            get: async documentPath => {
-              const snapshot = await transaction.get(
-                doc(firestore, documentPath),
-              );
-              const data = snapshot.data();
-              return snapshot.exists() && data !== undefined
-                ? {exists: true, data}
-                : {exists: false};
-            },
-            set: (documentPath, value) => {
-              transaction.set(doc(firestore, documentPath), value);
-            },
-          }),
+          operation(firestoreTransaction(firestore, transaction)),
         ),
     });
   };

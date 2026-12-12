@@ -1,3 +1,4 @@
+import {isRecord} from '../../shared/values';
 export type ValidationPathSegment = string | number;
 
 export const VALIDATION_ISSUE_CODES = {
@@ -39,9 +40,7 @@ export function issue(
   return {code, path, message};
 }
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+export {isRecord};
 
 export function parseObject(
   value: unknown,

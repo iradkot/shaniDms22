@@ -1,3 +1,4 @@
+import {isRecord} from '../../shared/values';
 import {
   canonicalAlertSyncValue,
   compareRulePrecedence,
@@ -77,9 +78,6 @@ const storageKey = (
   kind: 'rules' | 'updates',
 ): string =>
   `shani.alert-sync.v1.${kind}:${scope.ownerProductUserId}:${scope.workspaceId}`;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const parseAttempts = (value: unknown): number => {
   if (

@@ -1,23 +1,17 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import React, {useEffect, useRef, useState} from 'react';
+import {Pressable, StyleSheet, Text, View} from 'react-native';
 import type {
   AgpDailyProfile,
   AgpHourBucket,
   AgpProfile,
 } from '../../modules/trends/domain/agp';
 import {
+  DEFAULT_DAILY_CGM_INTERVAL_MS,
   buildAgpProfile,
   buildTrendsEvidenceMetadata,
 } from '../../modules/trends';
 import type {
   TrendsDataSource,
-  TrendsPeriod,
   TrendsRangeThresholds,
 } from '../../modules/trends';
 import type {DestinationLocale} from '../destinations';
@@ -28,16 +22,16 @@ import {
   productUiTokens,
 } from '../ui';
 import {TrendsEvidenceMetadataView} from './TrendsEvidenceMetadataView';
+import {RANGE_DAYS, useTrendsPeriod} from './useMatchedPeriods';
 import {AgpProfileChart} from './AgpProfileChart';
+import {formatOffset, formatReportDate, formatReportRange} from './trendsTime';
+import {DayRangeSelector} from './DayRangeSelector';
+import {TrendsLoadState} from './TrendsLoadState';
 
 const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
-const DEFAULT_SAMPLE_INTERVAL_MS = 5 * MINUTE_MS;
-const RANGE_DAYS = [7, 14, 30] as const;
 const DISPLAY_MIN_MG_DL = 40;
 const DISPLAY_MAX_MG_DL = 400;
-
-type RangeDays = (typeof RANGE_DAYS)[number];
 
 const COPY = {
   en: {
@@ -133,32 +127,11 @@ export interface AgpModuleViewProps {
   >;
 }
 
-const systemNow = (): number => Date.now();
 const systemTimeZoneOffsetMinutes = (): number =>
   -new Date().getTimezoneOffset();
 
 const clockLabel = (hour: number): string =>
   `${String(hour).padStart(2, '0')}:00`;
-
-const formatDate = (
-  timestampMs: number,
-  timeZoneOffsetMinutes: number,
-  locale: DestinationLocale,
-): string =>
-  new Intl.DateTimeFormat(locale === 'he' ? 'he-IL' : 'en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(timestampMs + timeZoneOffsetMinutes * MINUTE_MS));
-
-const formatOffset = (timeZoneOffsetMinutes: number): string => {
-  const sign = timeZoneOffsetMinutes >= 0 ? '+' : '−';
-  const absolute = Math.abs(timeZoneOffsetMinutes);
-  return `${sign}${String(Math.floor(absolute / 60)).padStart(2, '0')}:${String(
-    absolute % 60,
-  ).padStart(2, '0')}`;
-};
 
 const scalePosition = (valueMgDl: number): number =>
   Math.max(
@@ -287,7 +260,11 @@ const DailyProfileCard = ({
   readonly timeZoneOffsetMinutes: number;
 }) => {
   const copy = COPY[locale];
-  const date = formatDate(profile.dayStartMs, timeZoneOffsetMinutes, locale);
+  const date = formatReportDate(
+    profile.dayStartMs,
+    locale,
+    timeZoneOffsetMinutes,
+  );
   const dayIndex = Math.floor(
     (profile.dayStartMs + timeZoneOffsetMinutes * MINUTE_MS) / DAY_MS,
   );
@@ -361,22 +338,18 @@ const DailyProfileCard = ({
 export const AgpModuleView = ({
   locale,
   dataSource,
-  expectedSampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS,
-  now = systemNow,
+  expectedSampleIntervalMs = DEFAULT_DAILY_CGM_INTERVAL_MS,
+  now,
   timeZoneOffsetMinutes = systemTimeZoneOffsetMinutes(),
   onOpenDay,
   thresholds = {targetMinMgDl: 70, targetMaxMgDl: 180},
 }: AgpModuleViewProps) => {
   const copy = COPY[locale];
   const rtl = locale === 'he';
-  const [rangeDays, setRangeDays] = useState<RangeDays>(14);
+  const {rangeDays, setRangeDays, currentPeriod: period} = useTrendsPeriod(now);
   const [reload, setReload] = useState(0);
   const [state, setState] = useState<LoadState>({kind: 'loading'});
   const requestSequence = useRef(0);
-  const period = useMemo<TrendsPeriod>(() => {
-    const endMs = now();
-    return {startMs: endMs - rangeDays * DAY_MS, endMs};
-  }, [now, rangeDays]);
 
   useEffect(() => {
     const request = requestSequence.current + 1;
@@ -423,55 +396,24 @@ export const AgpModuleView = ({
       testID="agp-module-view"
       title={copy.title}>
       <ProductSection locale={locale} title={copy.range}>
-        <View style={[styles.rangeSelector, rtl && styles.rowReverse]}>
-          {RANGE_DAYS.map(days => (
-            <Pressable
-              accessibilityRole="tab"
-              aria-selected={days === rangeDays}
-              accessibilityState={{selected: days === rangeDays}}
-              key={days}
-              onPress={() => setRangeDays(days)}
-              style={({pressed}) => [
-                styles.rangeButton,
-                days === rangeDays && styles.rangeButtonSelected,
-                pressed && styles.pressed,
-              ]}
-              testID={`agp-range-${days}`}>
-              <Text
-                style={[
-                  styles.rangeButtonText,
-                  days === rangeDays && styles.rangeButtonTextSelected,
-                ]}>
-                {days} {copy.days}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        <DayRangeSelector
+          options={RANGE_DAYS}
+          selected={rangeDays}
+          onSelect={setRangeDays}
+          daysLabel={copy.days}
+          rtl={rtl}
+          testIDPrefix="agp-range"
+        />
       </ProductSection>
 
-      {state.kind === 'loading' ? (
-        <View style={styles.stateCard} testID="agp-loading">
-          <ActivityIndicator color={productUiTokens.colors.action} />
-          <Text style={[styles.stateText, rtl && styles.rtlText]}>
-            {copy.loading}
-          </Text>
-        </View>
-      ) : state.kind === 'error' ? (
-        <View style={styles.stateCard} testID="agp-error">
-          <Text style={[styles.errorText, rtl && styles.rtlText]}>
-            {copy.failed}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setReload(value => value + 1)}
-            style={({pressed}) => [
-              styles.retryButton,
-              pressed && styles.pressed,
-            ]}
-            testID="agp-retry">
-            <Text style={styles.retryText}>{copy.retry}</Text>
-          </Pressable>
-        </View>
+      {state.kind !== 'ready' ? (
+        <TrendsLoadState
+          state={state}
+          copy={copy}
+          rtl={rtl}
+          testIDPrefix="agp"
+          onRetry={() => setReload(value => value + 1)}
+        />
       ) : (
         <>
           <ProductSection locale={locale} title={copy.quality}>
@@ -486,8 +428,7 @@ export const AgpModuleView = ({
               </Text>
               <Text style={[styles.qualityDetail, rtl && styles.rtlText]}>
                 {copy.periodLabel}:{' '}
-                {formatDate(period.startMs, timeZoneOffsetMinutes, locale)} –{' '}
-                {formatDate(period.endMs, timeZoneOffsetMinutes, locale)} ·{' '}
+                {formatReportRange(period, locale, timeZoneOffsetMinutes)} ·{' '}
                 {copy.utcOffset} {formatOffset(timeZoneOffsetMinutes)}
               </Text>
               {state.profile.quality.excludedSampleCount > 0 ||
@@ -599,43 +540,6 @@ const styles = StyleSheet.create({
   rowReverse: {flexDirection: 'row-reverse'},
   rtlText: {textAlign: 'right', writingDirection: 'rtl'},
   pressed: {opacity: productUiTokens.opacity.pressed},
-  rangeSelector: {flexDirection: 'row', flexWrap: 'wrap'},
-  rangeButton: {
-    alignItems: 'center',
-    borderColor: productUiTokens.colors.border,
-    borderRadius: productUiTokens.radii.pill,
-    borderWidth: 1,
-    justifyContent: 'center',
-    marginBottom: productUiTokens.spacing.sm,
-    marginEnd: productUiTokens.spacing.sm,
-    minHeight: 42,
-    paddingHorizontal: productUiTokens.spacing.lg,
-  },
-  rangeButtonSelected: {backgroundColor: productUiTokens.colors.action},
-  rangeButtonText: {color: productUiTokens.colors.text, fontWeight: '700'},
-  rangeButtonTextSelected: {color: productUiTokens.colors.actionText},
-  stateCard: {
-    alignItems: 'center',
-    backgroundColor: productUiTokens.colors.surface,
-    borderRadius: productUiTokens.radii.card,
-    marginTop: productUiTokens.spacing.lg,
-    padding: productUiTokens.spacing.xl,
-  },
-  stateText: {
-    color: productUiTokens.colors.textMuted,
-    fontSize: 14,
-    lineHeight: 20,
-    marginTop: productUiTokens.spacing.sm,
-  },
-  errorText: {color: productUiTokens.colors.danger, fontWeight: '700'},
-  retryButton: {
-    backgroundColor: productUiTokens.colors.action,
-    borderRadius: productUiTokens.radii.pill,
-    marginTop: productUiTokens.spacing.md,
-    paddingHorizontal: productUiTokens.spacing.lg,
-    paddingVertical: productUiTokens.spacing.md,
-  },
-  retryText: {color: productUiTokens.colors.actionText, fontWeight: '700'},
   qualityCard: {
     backgroundColor: '#ECFDF5',
     borderColor: '#A7F3D0',

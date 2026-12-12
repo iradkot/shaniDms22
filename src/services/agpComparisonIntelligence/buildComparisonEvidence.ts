@@ -1,3 +1,4 @@
+import {finiteNumberOrNull as finiteNumber} from '../../modules/shared/values';
 import {cgmRange, CGM_STATUS_CODES} from 'app/constants/PLAN_CONFIG';
 import {BgSample} from 'app/types/day_bgs.types';
 import {ProfileDataType, TimeValueEntry} from 'app/types/insulin.types';
@@ -7,6 +8,8 @@ import {
   mapNightscoutTreatmentsToInsulinDataEntries,
 } from 'app/utils/nightscoutTreatments.utils';
 
+import {MINIMUM_ADEQUATE_COVERAGE_PERCENT} from '../../modules/trends';
+import {diffNullable} from './comparisonMetrics';
 import {
   AgpComparisonEvidence,
   AgpComparisonPeriodKey,
@@ -136,7 +139,7 @@ export function buildAgpComparisonEvidence(
     params.previousTreatmentsComplete,
   );
 
-  const meals = buildMealComparisons({
+  const insulinInputs: InsulinComparisonInputs = {
     thresholds,
     currentBgData: current.bgSamples,
     previousBgData: previous.bgSamples,
@@ -148,28 +151,14 @@ export function buildAgpComparisonEvidence(
     previousObservedAtMs,
     currentBolusEvidenceComplete,
     previousBolusEvidenceComplete,
-  });
-
-  const corrections = buildCorrectionComparison({
-    thresholds,
-    currentBgData: current.bgSamples,
-    previousBgData: previous.bgSamples,
-    currentTreatments: params.currentTreatments ?? [],
-    previousTreatments: params.previousTreatments ?? [],
-    currentRange: current.range,
-    previousRange: previous.range,
-    currentObservedAtMs,
-    previousObservedAtMs,
-    currentBolusEvidenceComplete,
-    previousBolusEvidenceComplete,
-  });
+  };
 
   return {
     current,
     previous,
     segments,
-    meals,
-    corrections,
+    meals: buildMealComparisons(insulinInputs),
+    corrections: buildCorrectionComparison(insulinInputs),
     settingsDiffs: buildSettingsDiffs({
       currentProfile: params.currentProfile ?? null,
       previousProfile: params.previousProfile ?? null,
@@ -212,6 +201,10 @@ function hasCompleteBolusEvidence(
 }
 
 type InsulinComparisonInputs = {
+  currentBgData: BgSample[];
+  previousBgData: BgSample[];
+  currentTreatments: unknown[];
+  previousTreatments: unknown[];
   thresholds: TargetThresholds;
   currentRange: AgpPeriodEvidence['range'];
   previousRange: AgpPeriodEvidence['range'];
@@ -350,12 +343,7 @@ function buildSegmentStats(
 }
 
 function buildMealComparisons(
-  params: InsulinComparisonInputs & {
-    currentBgData: BgSample[];
-    previousBgData: BgSample[];
-    currentTreatments: unknown[];
-    previousTreatments: unknown[];
-  },
+  params: InsulinComparisonInputs,
 ): AgpMealComparison[] {
   const currentMeals = buildMealEvents(
     params.currentBgData,
@@ -466,12 +454,7 @@ function buildMealEvents(
 }
 
 function buildCorrectionComparison(
-  params: InsulinComparisonInputs & {
-    currentBgData: BgSample[];
-    previousBgData: BgSample[];
-    currentTreatments: unknown[];
-    previousTreatments: unknown[];
-  },
+  params: InsulinComparisonInputs,
 ): AgpCorrectionComparison {
   const current = params.currentBolusEvidenceComplete
     ? buildCorrectionEvents(
@@ -703,10 +686,10 @@ function buildDataQuality(
     (previous.sampleCount / (previousDays * EXPECTED_READINGS_PER_DAY)) * 100,
   );
   const warnings: string[] = [];
-  if (currentCoveragePct < 70) {
+  if (currentCoveragePct < MINIMUM_ADEQUATE_COVERAGE_PERCENT) {
     warnings.push('Current period has limited CGM coverage.');
   }
-  if (previousCoveragePct < 70) {
+  if (previousCoveragePct < MINIMUM_ADEQUATE_COVERAGE_PERCENT) {
     warnings.push('Previous period has limited CGM coverage.');
   }
   if (!currentBolusEvidenceComplete) {
@@ -826,14 +809,6 @@ function eventPct<T>(events: T[], predicate: (event: T) => boolean) {
   return events.length
     ? pct(events.filter(predicate).length, events.length)
     : null;
-}
-
-function diffNullable(current: number | null, previous: number | null) {
-  return current == null || previous == null ? null : current - previous;
-}
-
-function finiteNumber(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function midpointMinute(window: AgpTimeWindow) {

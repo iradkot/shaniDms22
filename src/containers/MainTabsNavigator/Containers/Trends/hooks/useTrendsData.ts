@@ -1,98 +1,84 @@
 // /Trends/hooks/useTrendsData.ts
 
-import { useState, useEffect, useRef } from 'react';
-import { BgSample } from 'app/types/day_bgs.types';
-import { fetchBgDataForDateRange } from 'app/api/apiRequests';
-import { calculateTrendsMetrics } from '../utils/trendsCalculations';
-import { loadingSteps, CHUNK_SIZE, WARNING_TIME, MAX_LOADING_TIME } from '../Trends.constants';
+import {useState, useEffect, useMemo, useRef} from 'react';
+import {differenceInCalendarDays} from 'date-fns';
+import type {BgSample} from 'app/types/day_bgs.types';
+import {fetchBgDataForDateRange} from 'app/api/apiRequests';
+import {calculateTrendsMetrics} from '../utils/trendsCalculations';
+import {
+  loadingSteps,
+  CHUNK_SIZE,
+  WARNING_TIME,
+  MAX_LOADING_TIME,
+} from '../Trends.constants';
 import {isE2E} from 'app/utils/e2e';
 import {makeE2EBgSamplesForRange} from 'app/utils/e2eFixtures';
+import {buildDateRangeChunks, type DateRange} from '../utils/comparisonRanges';
 
-interface UseTrendsDataProps {
+interface UseTrendsDataProps extends DateRange {
   rangeDays: number;
-  start: Date;
-  end: Date;
 }
 
-export function useTrendsData({ rangeDays, start, end }: UseTrendsDataProps) {
+export const fetchTrendsRange = async (
+  range: DateRange,
+  isCurrent: () => boolean,
+  onProgress?: (samples: BgSample[], days: number) => void,
+): Promise<BgSample[] | undefined> => {
+  let samples: BgSample[] = [];
+  for (const chunk of buildDateRangeChunks(range, CHUNK_SIZE)) {
+    if (!isCurrent()) return undefined;
+    const data = isE2E
+      ? makeE2EBgSamplesForRange(chunk.start, chunk.end)
+      : await fetchBgDataForDateRange(chunk.start, chunk.end);
+    // Native requests can finish after cancellation or a range change.
+    if (!isCurrent()) return undefined;
+    samples = samples.concat(data);
+    onProgress?.(samples, differenceInCalendarDays(chunk.end, range.start) + 1);
+  }
+  return samples;
+};
+
+export function useTrendsData({rangeDays, start, end}: UseTrendsDataProps) {
   const [bgData, setBgData] = useState<BgSample[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [daysFetched, setDaysFetched] = useState(0);
   const [fetchCancelled, setFetchCancelled] = useState(false);
 
-  // Keep partial metrics if user cancels mid-fetch
-  const [partialMetrics, setPartialMetrics] = useState(() => calculateTrendsMetrics([]));
+  const requestId = useRef(0);
 
   // For rotating "fetching" messages
   const [loadingStepIndex, setLoadingStepIndex] = useState(0);
   const loadingStartTime = useRef<number | null>(null);
 
-  // Main effect to fetch data in CHUNK_SIZE increments
   useEffect(() => {
-    if (isE2E) {
-      setIsLoading(false);
-      setFetchError(null);
-      setFetchCancelled(false);
-      setDaysFetched(rangeDays);
+    const id = ++requestId.current;
+    const isCurrent = () => id === requestId.current;
+    setIsLoading(true);
+    setFetchError(null);
+    setBgData([]);
+    setDaysFetched(0);
+    setFetchCancelled(false);
+    loadingStartTime.current = Date.now();
 
-      const fixtureData = makeE2EBgSamplesForRange(start, end);
-      setBgData(fixtureData);
-      setPartialMetrics(calculateTrendsMetrics(fixtureData));
-      return;
-    }
-
-    let isMounted = true;
-
-    async function fetchInChunks() {
-      setIsLoading(true);
-      setFetchError(null);
-      setBgData([]);
-      setDaysFetched(0);
-      setFetchCancelled(false);
-      loadingStartTime.current = Date.now();
-
-      const totalChunks = Math.ceil(rangeDays / CHUNK_SIZE);
-      let allData: BgSample[] = [];
-
-      try {
-        for (let i = 0; i < totalChunks; i++) {
-          if (!isMounted || fetchCancelled) break;
-
-          const chunkStart = new Date(start);
-          chunkStart.setDate(start.getDate() + i * CHUNK_SIZE);
-          chunkStart.setHours(0, 0, 0, 0);
-
-          const chunkEnd = new Date(chunkStart);
-          chunkEnd.setDate(chunkStart.getDate() + CHUNK_SIZE - 1);
-          chunkEnd.setHours(23, 59, 59, 999);
-          if (chunkEnd > end) chunkEnd.setTime(end.getTime());
-
-          // Perform the fetch
-          const dataChunk = await fetchBgDataForDateRange(chunkStart, chunkEnd);
-          allData = allData.concat(dataChunk);
-
-          // Update state after each chunk
-          if (!isMounted) return;
-          setBgData([...allData]);
-          setDaysFetched(Math.min((i + 1) * CHUNK_SIZE, rangeDays));
-
-          // Keep partial metrics
-          const partial = calculateTrendsMetrics(allData);
-          setPartialMetrics(partial);
+    fetchTrendsRange({start, end}, isCurrent, (samples, days) => {
+      setBgData(samples);
+      setDaysFetched(Math.min(days, rangeDays));
+    })
+      .catch((error: unknown) => {
+        if (isCurrent()) {
+          setFetchError(
+            error instanceof Error && error.message
+              ? error.message
+              : 'Failed to fetch data',
+          );
         }
-      } catch (e: any) {
-        if (isMounted) setFetchError(e.message || 'Failed to fetch data');
-      } finally {
-        if (isMounted && !fetchCancelled) {
-          setIsLoading(false);
-        }
-      }
-    }
-    fetchInChunks();
-
+      })
+      .finally(() => {
+        if (isCurrent()) setIsLoading(false);
+      });
     return () => {
-      isMounted = false;
+      requestId.current += 1;
     };
   }, [rangeDays, start, end]);
 
@@ -105,25 +91,33 @@ export function useTrendsData({ rangeDays, start, end }: UseTrendsDataProps) {
       return () => clearInterval(interval);
     } else {
       setLoadingStepIndex(0);
-      loadingStartTime.current = null;
     }
   }, [isLoading]);
 
   // Cancel button
   const cancelFetch = () => {
+    requestId.current += 1;
     setFetchCancelled(true);
     setIsLoading(false);
   };
 
   // Some computed states
-  const loadingTime = loadingStartTime.current ? (Date.now() - loadingStartTime.current) : 0;
-  const showLongWaitWarning = isLoading && !fetchCancelled && !fetchError
-    && loadingTime > WARNING_TIME && loadingTime < MAX_LOADING_TIME;
-  const showMaxWaitReached = isLoading && !fetchCancelled && !fetchError
-    && loadingTime >= MAX_LOADING_TIME;
+  const loadingTime = loadingStartTime.current
+    ? Date.now() - loadingStartTime.current
+    : 0;
+  const showLongWaitWarning =
+    isLoading &&
+    !fetchCancelled &&
+    !fetchError &&
+    loadingTime > WARNING_TIME &&
+    loadingTime < MAX_LOADING_TIME;
+  const showMaxWaitReached =
+    isLoading &&
+    !fetchCancelled &&
+    !fetchError &&
+    loadingTime >= MAX_LOADING_TIME;
 
-  // Final or partial metrics
-  const finalMetrics = fetchCancelled ? partialMetrics : calculateTrendsMetrics(bgData);
+  const finalMetrics = useMemo(() => calculateTrendsMetrics(bgData), [bgData]);
 
   return {
     bgData,

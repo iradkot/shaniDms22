@@ -13,22 +13,14 @@ import {
 } from './contracts';
 import {
   buildMealImageObjectPath,
+  isMealImageObjectName,
+  MEAL_IMAGE_EXTENSIONS,
   mealImageStorageUri,
   parseMealImageObjectPath,
 } from './objectPath';
 
-const EXTENSIONS: Readonly<Record<string, string>> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'image/heic': 'heic',
-  'image/heif': 'heif',
-};
-
 const localUriOf = (image: MealImageSnapshot): string | undefined =>
-  image.syncState.kind === 'available'
-    ? image.syncState.localUri
-    : image.syncState.localUri;
+  image.syncState.localUri;
 
 const objectNameOf = (image: MealImageSnapshot): string | undefined =>
   image.syncState.kind === 'upload_pending' ||
@@ -57,7 +49,7 @@ export class OfflineFirstMealImageStore implements JournalMediaStore {
     input: MealImageInput,
   ): Promise<MealImageSnapshot> {
     const normalisedMimeType = input.mimeType.toLocaleLowerCase('en-US');
-    const extension = EXTENSIONS[normalisedMimeType];
+    const extension = MEAL_IMAGE_EXTENSIONS.get(normalisedMimeType);
     if (extension === undefined) {
       throw new Error('Choose a supported image (JPEG, PNG, WebP or HEIC).');
     }
@@ -68,7 +60,7 @@ export class OfflineFirstMealImageStore implements JournalMediaStore {
       throw new Error('Meal Images must be 10 MB or smaller.');
     }
     const objectName = `${this.dependencies.objectNames.next()}.${extension}`;
-    if (!/^image_[0-9a-f]{32}\.(?:jpg|png|webp|heic|heif)$/.test(objectName)) {
+    if (!isMealImageObjectName(objectName)) {
       throw new Error('The Meal Image object name generator is invalid.');
     }
     const staged = await this.dependencies.files.stage({

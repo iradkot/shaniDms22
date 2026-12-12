@@ -1,11 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import {StyleSheet, Text, View} from 'react-native';
 import {
   assertTherapyContextSnapshot,
   evaluateTherapyContextAvailability,
@@ -29,6 +23,8 @@ import {
   formatDailyValue,
   recordedInsulinDisplay,
 } from '../dailyOverview/dailyOverviewPresentation';
+import {DayRangeSelector} from './DayRangeSelector';
+import {TrendsLoadState} from './TrendsLoadState';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RANGE_DAYS = [14, 30, 90] as const;
@@ -318,29 +314,14 @@ export const TherapyContextModuleView = ({
       testID="therapy-context-view"
       title={copy.title}>
       <ProductSection locale={locale} title={copy.period}>
-        <View style={[styles.selector, rtl && styles.rowReverse]}>
-          {RANGE_DAYS.map(days => (
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{selected: days === rangeDays}}
-              key={days}
-              onPress={() => setRangeDays(days)}
-              style={({pressed}) => [
-                styles.selectorButton,
-                days === rangeDays && styles.selectorButtonSelected,
-                pressed && styles.pressed,
-              ]}
-              testID={`therapy-context-range-${days}`}>
-              <Text
-                style={[
-                  styles.selectorText,
-                  days === rangeDays && styles.selectorTextSelected,
-                ]}>
-                {days} {copy.days}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        <DayRangeSelector
+          options={RANGE_DAYS}
+          selected={rangeDays}
+          onSelect={setRangeDays}
+          daysLabel={copy.days}
+          rtl={rtl}
+          testIDPrefix="therapy-context-range"
+        />
       </ProductSection>
 
       {state.kind === 'unavailable' ? (
@@ -349,28 +330,14 @@ export const TherapyContextModuleView = ({
             {state.reason === 'coverage' ? copy.lowCoverage : copy.unverified}
           </Text>
         </View>
-      ) : state.kind === 'loading' ? (
-        <View style={styles.stateCard} testID="therapy-context-loading">
-          <ActivityIndicator color={productUiTokens.colors.action} />
-          <Text style={[styles.stateText, rtl && styles.rtlText]}>
-            {copy.loading}
-          </Text>
-        </View>
-      ) : state.kind === 'error' ? (
-        <View style={styles.stateCard} testID="therapy-context-error">
-          <Text style={[styles.warning, rtl && styles.rtlText]}>
-            {copy.failed}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setReload(value => value + 1)}
-            style={({pressed}) => [
-              styles.retryButton,
-              pressed && styles.pressed,
-            ]}>
-            <Text style={styles.retryText}>{copy.retry}</Text>
-          </Pressable>
-        </View>
+      ) : state.kind !== 'ready' ? (
+        <TrendsLoadState
+          state={state}
+          copy={copy}
+          rtl={rtl}
+          testIDPrefix="therapy-context"
+          onRetry={() => setReload(value => value + 1)}
+        />
       ) : (
         <>
           <ProductSection locale={locale} title={copy.evidence}>
@@ -418,23 +385,6 @@ export const TherapyContextModuleView = ({
 
 const styles = StyleSheet.create({
   rtlText: {textAlign: 'right', writingDirection: 'rtl'},
-  rowReverse: {flexDirection: 'row-reverse'},
-  pressed: {opacity: productUiTokens.opacity.pressed},
-  selector: {flexDirection: 'row', flexWrap: 'wrap'},
-  selectorButton: {
-    alignItems: 'center',
-    borderColor: productUiTokens.colors.border,
-    borderRadius: productUiTokens.radii.pill,
-    borderWidth: 1,
-    justifyContent: 'center',
-    marginBottom: productUiTokens.spacing.sm,
-    marginEnd: productUiTokens.spacing.sm,
-    minHeight: 42,
-    paddingHorizontal: productUiTokens.spacing.lg,
-  },
-  selectorButtonSelected: {backgroundColor: productUiTokens.colors.action},
-  selectorText: {color: productUiTokens.colors.text, fontWeight: '700'},
-  selectorTextSelected: {color: productUiTokens.colors.actionText},
   stateCard: {
     alignItems: 'center',
     backgroundColor: productUiTokens.colors.surface,
@@ -449,14 +399,6 @@ const styles = StyleSheet.create({
     marginTop: productUiTokens.spacing.sm,
   },
   warning: {color: '#9A3412', fontWeight: '700', lineHeight: 20},
-  retryButton: {
-    backgroundColor: productUiTokens.colors.action,
-    borderRadius: productUiTokens.radii.pill,
-    marginTop: productUiTokens.spacing.md,
-    paddingHorizontal: productUiTokens.spacing.lg,
-    paddingVertical: productUiTokens.spacing.md,
-  },
-  retryText: {color: productUiTokens.colors.actionText, fontWeight: '700'},
   factCard: {
     backgroundColor: productUiTokens.colors.surface,
     borderColor: productUiTokens.colors.border,

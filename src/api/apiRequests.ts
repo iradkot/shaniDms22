@@ -1,3 +1,4 @@
+import {isRecord} from '../modules/shared/values';
 import {
   nightscoutInstance,
   getNightscoutConfigurationRevision,
@@ -45,12 +46,7 @@ export interface NightscoutRangeResult<T> {
 }
 
 const objectRecord = (value: unknown): Record<string, unknown> | null =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-
-const decodeObjectRecord = (value: unknown): Record<string, unknown> | null =>
-  objectRecord(value);
+  isRecord(value) ? value : null;
 
 const bgTimestamp = (record: BgSample): number | undefined => record.date;
 
@@ -404,7 +400,7 @@ export const fetchDeviceStatusForDateRangeWithMetadata = async (
           startMs: startDate.getTime(),
           endMs: endDate.getTime(),
           decodeRecord: value =>
-            decodeObjectRecord(value) as DeviceStatusEntry | null,
+            objectRecord(value) as DeviceStatusEntry | null,
           getTimestampMs: nightscoutRecordTimestamp,
         });
         assertActiveNightscoutCacheScope(cacheScope);
@@ -488,7 +484,7 @@ export const fetchTreatmentsForDateRangeWithMetadata = async (
           resource: 'treatments.v3',
           startMs: startDate.getTime(),
           endMs: endDate.getTime(),
-          decodeRecord: decodeObjectRecord,
+          decodeRecord: objectRecord,
           getTimestampMs: nightscoutRecordTimestamp,
         });
         assertActiveNightscoutCacheScope(cacheScope);

@@ -1,3 +1,4 @@
+import {isRecord} from '../modules/shared/values';
 import {NativeModules, Platform} from 'react-native';
 
 import {
@@ -190,11 +191,6 @@ export interface NativeGlucoseAlertOccurrence extends NativeAlertOccurrenceIdent
     readonly trend: AlertRuleTrend;
   };
 }
-
-type UnknownRecord = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is UnknownRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isInteger = (value: unknown, min: number, max: number): value is number =>
   typeof value === 'number' &&

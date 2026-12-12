@@ -39,6 +39,7 @@ import {useRefreshingNow} from '../time';
 import {DayGraphCalendarModal} from './DayGraphCalendarModal';
 import {useDayGraphCalendar} from './useDayGraphCalendar';
 import {useGlucoseForecast} from './useGlucoseForecast';
+import {formatTime} from '../time/formatEventTime';
 
 const MINUTE_MS = 60 * 1000;
 const DEFAULT_SAMPLE_INTERVAL_MS = 5 * MINUTE_MS;
@@ -171,12 +172,6 @@ const formatCompactDay = (
     weekday: 'short',
     day: 'numeric',
     month: 'short',
-  }).format(new Date(timestampMs));
-
-const formatTime = (timestampMs: number, locale: DestinationLocale): string =>
-  new Intl.DateTimeFormat(locale === 'he' ? 'he-IL' : 'en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
   }).format(new Date(timestampMs));
 
 const itemKindLabel = (

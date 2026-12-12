@@ -63,18 +63,6 @@ internal object GlucoseAlertNotifier {
 
   private fun copyFor(locale: String): Copy = if (locale == "he") HE else EN
 
-  private fun directionSymbol(direction: String?): String = when (direction) {
-    null, "" -> "—"
-    "DoubleDown" -> "↓↓"
-    "SingleDown" -> "↓"
-    "FortyFiveDown" -> "↘"
-    "Flat" -> "→"
-    "FortyFiveUp" -> "↗"
-    "SingleUp" -> "↑"
-    "DoubleUp" -> "↑↑"
-    else -> direction
-  }
-
   fun notificationIdFor(ruleId: String): Int = NOTIFICATION_ID_BASE + abs(ruleId.hashCode() % NOTIFICATION_ID_RANGE)
 
   data class AlertText(val title: String, val body: String)
@@ -118,7 +106,7 @@ internal object GlucoseAlertNotifier {
     val channelId = ensureChannel(context, mode, copy)
     val title = if (mode == NativeAlertDeliveryMode.ALARM) copy.alarmTitle else copy.title
     if (sample != null) rules.forEach { rule ->
-      val body = "${sample.sgv} mg/dL • ${directionSymbol(sample.direction)} • ${rule.name}"
+      val body = "${sample.sgv} mg/dL • ${notificationDirectionSymbol(sample.direction)} • ${rule.name}"
       post(context, mode, copy, channelId, rule.id, AlertText(title, body))
     }
     forecasts.forEach { forecast ->

@@ -1,3 +1,5 @@
+import {moveLocalDays, startOfLocalDay} from '../../shared/localDay';
+import {roundTo} from '../../shared/roundTo';
 import {explicitEstimatedTotal} from './insulinAmounts';
 import type {
   TrendsCoverageQuality,
@@ -73,11 +75,6 @@ export class DailyOverviewInputError extends Error {
   }
 }
 
-const roundTo = (value: number, digits = 2): number => {
-  const multiplier = 10 ** digits;
-  return Math.round((value + Number.EPSILON) * multiplier) / multiplier;
-};
-
 const assertFiniteTimestamp = (timestampMs: number): void => {
   if (!Number.isFinite(timestampMs)) {
     throw new DailyOverviewInputError('Day timestamp must be finite.');
@@ -86,9 +83,7 @@ const assertFiniteTimestamp = (timestampMs: number): void => {
 
 export const localDayStart = (timestampMs: number): number => {
   assertFiniteTimestamp(timestampMs);
-  const localDate = new Date(timestampMs);
-  localDate.setHours(0, 0, 0, 0);
-  return localDate.getTime();
+  return startOfLocalDay(timestampMs);
 };
 
 export const moveLocalDay = (dayStartMs: number, dayDelta: number): number => {
@@ -96,9 +91,7 @@ export const moveLocalDay = (dayStartMs: number, dayDelta: number): number => {
   if (!Number.isInteger(dayDelta)) {
     throw new DailyOverviewInputError('Day movement must be a whole number.');
   }
-  const localDate = new Date(localDayStart(dayStartMs));
-  localDate.setDate(localDate.getDate() + dayDelta);
-  return localDate.getTime();
+  return moveLocalDays(dayStartMs, dayDelta);
 };
 
 export const getLocalDayPeriod = (timestampMs: number): DailyOverviewPeriod => {

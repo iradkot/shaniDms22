@@ -31,6 +31,9 @@ import {
 
 import {
   OracleStatusBanner,
+  SegmentButton,
+  SegmentRow,
+  SegmentText,
   Spacer,
   Card,
   CardSubtle,
@@ -132,32 +135,6 @@ const StepperRow = styled.View`
 const StepperControls = styled.View`
   flex-direction: row;
   align-items: center;
-`;
-
-const SegmentRow = styled.View<{theme: ThemeType}>`
-  margin-top: ${(p: {theme: ThemeType}) => p.theme.spacing.sm}px;
-  flex-direction: row;
-  border-width: 1px;
-  border-color: ${(p: {theme: ThemeType}) =>
-    addOpacity(p.theme.borderColor, 0.9)};
-  border-radius: ${(p: {theme: ThemeType}) => p.theme.borderRadius}px;
-  overflow: hidden;
-`;
-
-const SegmentButton = styled(Pressable)<{theme: ThemeType; $active?: boolean}>`
-  flex: 1;
-  padding-vertical: ${(p: {theme: ThemeType}) => p.theme.spacing.sm}px;
-  align-items: center;
-  justify-content: center;
-  background-color: ${(p: {theme: ThemeType; $active?: boolean}) =>
-    p.$active ? addOpacity(p.theme.accentColor, 0.12) : 'transparent'};
-`;
-
-const SegmentText = styled.Text<{theme: ThemeType; $active?: boolean}>`
-  font-size: ${(p: {theme: ThemeType}) => p.theme.typography.size.xs}px;
-  font-weight: 800;
-  color: ${(p: {theme: ThemeType; $active?: boolean}) =>
-    p.$active ? p.theme.accentColor : addOpacity(p.theme.textColor, 0.75)};
 `;
 
 function sgvNear(

@@ -1,7 +1,5 @@
-import type {
-  DurableMealImageDeletionQueue,
-  MealImageRemoteAdapter,
-} from '../../../modules/mealMedia';
+import type {MealImageRemoteAdapter} from './contracts';
+import type {DurableMealImageDeletionQueue} from './deletionQueue';
 
 export const createQueuedMealImageRemoteAdapter = (
   delegate: MealImageRemoteAdapter,

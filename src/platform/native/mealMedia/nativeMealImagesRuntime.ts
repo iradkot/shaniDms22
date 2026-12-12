@@ -4,6 +4,7 @@ import {launchCamera, launchImageLibrary} from 'react-native-image-picker';
 import {
   MEAL_IMAGE_MAX_BYTES,
   DurableMealImageDeletionQueue,
+  createQueuedMealImageRemoteAdapter,
   OfflineFirstMealImageStore,
   type MealImagePickResult,
   type MealImagesRuntime,
@@ -11,7 +12,6 @@ import {
 import {createFirebaseMealImageRemoteAdapter} from './firebaseMealImageRemoteAdapter';
 import {createReactNativeFirebaseMealImageGateway} from './reactNativeFirebaseMealImageGateway';
 import {createReactNativeFsMealImageFileAdapter} from './reactNativeFsMealImageFileAdapter';
-import {createQueuedMealImageRemoteAdapter} from './queuedMealImageRemoteAdapter';
 
 let sequence = 0;
 const objectNames = {

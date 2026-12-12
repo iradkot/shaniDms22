@@ -1,3 +1,4 @@
+import {isRecord} from '../../shared/values';
 import {
   ALERT_RULE_TRENDS,
   encodeAlertRuleConditionBounds,
@@ -35,9 +36,6 @@ const DRAFT_KEYS = [
   'timePreset',
   'trend',
 ] as const;
-
-const isRecord = (value: unknown): value is UnknownRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const hasExactDraftKeys = (value: UnknownRecord): boolean => {
   const actual = Object.keys(value).sort();

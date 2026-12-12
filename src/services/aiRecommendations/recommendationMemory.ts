@@ -1,3 +1,4 @@
+import {isRecord as record} from '../../modules/shared/values';
 import type {AiRecommendationRequest} from '../../modules/ai/domain/recommendations';
 import type {
   AiConversationMessage,
@@ -66,8 +67,6 @@ const blank = (): RecommendationMemory => ({
   feedback: [],
   conversations: [],
 });
-const record = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown, max: number): string =>
   typeof value === 'string' ? value.trim().slice(0, max) : '';
 const timestamp = (value: unknown): value is number =>

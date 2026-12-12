@@ -11,11 +11,9 @@ import {DailyPeriodLabel} from './DailyPeriodLabel';
 import {INSULIN_COLORS, InsulinSplitGraphic} from './DailyInsulinGraphics';
 import {
   formatBasalCoverage,
-  formatDailyValue,
+  formatInsulinUnits,
   recordedInsulinDisplay,
 } from './dailyOverviewPresentation';
-
-const units = (value: number) => `${formatDailyValue(value)} U`;
 
 const InsulinComponent = ({
   kind,
@@ -50,10 +48,10 @@ const InsulinComponent = ({
         }
         style={styles.amount}>
         {showEstimate
-          ? units(estimatedAmount)
+          ? formatInsulinUnits(estimatedAmount)
           : amount === undefined
           ? '—'
-          : units(amount)}
+          : formatInsulinUnits(amount)}
       </Text>
       {showEstimate ? (
         <View style={styles.recordedPart}>
@@ -62,9 +60,9 @@ const InsulinComponent = ({
             testID="daily-overview-insulin-basal"
             style={styles.recordedAmount}
             accessibilityLabel={`${copy.recordedBasal}: ${
-              amount === undefined ? '—' : units(amount)
+              amount === undefined ? '—' : formatInsulinUnits(amount)
             }`}>
-            {amount === undefined ? '—' : units(amount)}
+            {amount === undefined ? '—' : formatInsulinUnits(amount)}
           </Text>
         </View>
       ) : null}
@@ -121,7 +119,7 @@ export const DailyInsulinCard = ({
           {!hasTotal && primary?.id !== 'estimated-basal'
             ? copy.totalUnavailable
             : primary
-            ? `${primaryLabel} · ${units(primary.value)}`
+            ? `${primaryLabel} · ${formatInsulinUnits(primary.value)}`
             : copy.noData}
         </Text>
       </View>
@@ -160,7 +158,7 @@ export const DailyInsulinCard = ({
                 primary.id === 'recorded-bolus' && styles.bolus,
               ]}
               testID={`daily-overview-insulin-${primary.id}`}>
-              {units(primary.value)}
+              {formatInsulinUnits(primary.value)}
             </Text>
           </View>
         ) : (
@@ -176,9 +174,9 @@ export const DailyInsulinCard = ({
             accessibilityLabel={
               primary?.value === 0
                 ? copy.noRatio
-                : `${primaryLabel}: ${copy.basal} ${units(split.basalUnits)}, ${
-                    copy.bolus
-                  } ${units(split.bolusUnits)}`
+                : `${primaryLabel}: ${copy.basal} ${formatInsulinUnits(
+                    split.basalUnits,
+                  )}, ${copy.bolus} ${formatInsulinUnits(split.bolusUnits)}`
             }>
             <InsulinSplitGraphic insulin={split} rtl={rtl} />
           </View>
@@ -211,7 +209,7 @@ export const DailyInsulinCard = ({
               <Text
                 testID="daily-overview-insulin-estimate-recorded-subtotal"
                 style={[styles.note, align]}>
-                {copy.recordedSubtotal}: {units(insulin.subtotal)}
+                {copy.recordedSubtotal}: {formatInsulinUnits(insulin.subtotal)}
               </Text>
             ) : null}
             <Text style={[styles.note, align]}>{copy.estimateNote}</Text>

@@ -1,3 +1,5 @@
+import {isRecord} from '../../../modules/shared/values';
+import {decodeFirestoreFields} from '../firebase/firestoreFields';
 import type {
   AlertFirestoreGateway,
   AlertFirestoreListedDocument,
@@ -8,63 +10,6 @@ type TransactionGateway = Pick<
   AlertFirestoreGateway,
   'get' | 'runTransaction'
 >;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const decodeValue = (untrusted: unknown): unknown => {
-  if (!isRecord(untrusted)) {
-    throw new Error('Firestore value is invalid.');
-  }
-  if ('nullValue' in untrusted) {
-    return null;
-  }
-  if (typeof untrusted.booleanValue === 'boolean') {
-    return untrusted.booleanValue;
-  }
-  if (typeof untrusted.stringValue === 'string') {
-    return untrusted.stringValue;
-  }
-  if (typeof untrusted.integerValue === 'string') {
-    const value = Number(untrusted.integerValue);
-    if (!Number.isSafeInteger(value)) {
-      throw new Error('Firestore integer is invalid.');
-    }
-    return value;
-  }
-  if (
-    typeof untrusted.doubleValue === 'number' &&
-    Number.isFinite(untrusted.doubleValue)
-  ) {
-    return untrusted.doubleValue;
-  }
-  if (isRecord(untrusted.arrayValue)) {
-    const values = untrusted.arrayValue.values;
-    if (values === undefined) {
-      return [];
-    }
-    if (!Array.isArray(values)) {
-      throw new Error('Firestore array is invalid.');
-    }
-    return values.map(decodeValue);
-  }
-  if (isRecord(untrusted.mapValue)) {
-    return decodeFields(untrusted.mapValue.fields);
-  }
-  throw new Error('Firestore value type is unsupported.');
-};
-
-const decodeFields = (untrusted: unknown): Record<string, unknown> => {
-  if (untrusted === undefined) {
-    return {};
-  }
-  if (!isRecord(untrusted)) {
-    throw new Error('Firestore fields are invalid.');
-  }
-  return Object.fromEntries(
-    Object.entries(untrusted).map(([key, value]) => [key, decodeValue(value)]),
-  );
-};
 
 const collectionPath = (value: string): string => {
   const segments = value.split('/');
@@ -143,7 +88,7 @@ export const createBrowserAlertsFirestoreGateway = (input: {
           if (!id || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) {
             throw new Error('Firestore listed document ID is invalid.');
           }
-          records.push({id, data: decodeFields(document.fields)});
+          records.push({id, data: decodeFirestoreFields(document.fields)});
         });
         pageToken =
           typeof value.nextPageToken === 'string' &&

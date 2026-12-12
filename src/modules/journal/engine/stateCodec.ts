@@ -75,7 +75,7 @@ import {
   JournalRevisionRecord,
   PersistedJournalState,
 } from './types';
-import {parseConflictExternalReference} from './conflictResolution';
+import {parseExternalReference} from './externalValidation';
 
 export type JournalStateDecodeResult =
   | {readonly ok: true; readonly value: PersistedJournalState}
@@ -1003,7 +1003,7 @@ const decodeMealConflictProposal = (
     case 'meal_link_external_event': {
       assertKnownKeys(object, ['kind', 'record', 'snapshot', 'role'], path);
       const record = parsedAt(
-        parseConflictExternalReference(object.record, expectedSource),
+        parseExternalReference(object.record, expectedSource),
         `${path}.record`,
       );
       const snapshotObject = recordAt(object.snapshot, `${path}.snapshot`);
@@ -1045,7 +1045,7 @@ const decodeMealConflictProposal = (
       return {
         kind: 'meal_unlink_external_event',
         record: parsedAt(
-          parseConflictExternalReference(object.record, expectedSource),
+          parseExternalReference(object.record, expectedSource),
           `${path}.record`,
         ),
       };
@@ -1084,7 +1084,7 @@ const decodeActivityConflictProposal = (
     case 'activity_link_external_event': {
       assertKnownKeys(object, ['kind', 'record', 'snapshot', 'role'], path);
       const record = parsedAt(
-        parseConflictExternalReference(object.record, expectedSource),
+        parseExternalReference(object.record, expectedSource),
         `${path}.record`,
       );
       const snapshotObject = recordAt(object.snapshot, `${path}.snapshot`);
@@ -1118,7 +1118,7 @@ const decodeActivityConflictProposal = (
       return {
         kind: 'activity_unlink_external_event',
         record: parsedAt(
-          parseConflictExternalReference(object.record, expectedSource),
+          parseExternalReference(object.record, expectedSource),
           `${path}.record`,
         ),
       };

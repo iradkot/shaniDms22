@@ -1,10 +1,18 @@
 import {
   explicitEstimatedTotal,
+  type DailyOverview,
   type DailyOverviewPeriod,
 } from '../../modules/dailyOverview';
 
 export const formatDailyValue = (value: number): string =>
   Number.isFinite(value) ? String(Number(value.toFixed(2))) : '—';
+
+export const formatInsulinUnits = (value: number) =>
+  `${formatDailyValue(value)} U`;
+export const formatInsulinChange = (value: number) =>
+  `${Math.abs(value) < 0.005 ? '' : value > 0 ? '+' : '−'}${formatInsulinUnits(
+    Math.abs(value),
+  )}`;
 
 /** Rounding must not imply that partially recorded basal spans the full period. */
 export const formatBasalCoverage = (percent: number): string => {
@@ -18,6 +26,14 @@ export const formatDailyClock = (timestampMs: number): string => {
     date.getMinutes(),
   ).padStart(2, '0')}`;
 };
+
+export const dailyAsOfTime = (overview: DailyOverview) =>
+  overview.isPartialDay && overview.observedPeriod
+    ? formatDailyClock(overview.observedPeriod.endMs)
+    : undefined;
+
+export const dailyValueWithUnit = (value: number | undefined, unit = '') =>
+  value === undefined ? '—' : formatDailyValue(value) + unit;
 
 export const formatDailyDate = (timestampMs: number): string => {
   const date = new Date(timestampMs);

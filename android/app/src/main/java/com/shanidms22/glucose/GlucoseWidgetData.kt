@@ -57,7 +57,7 @@ internal fun newestWidgetEntry(arr: JSONArray?, nowMs: Long = System.currentTime
 
 internal fun latestWidgetBgFromEntries(arr: JSONArray?, nowMs: Long = System.currentTimeMillis()): WidgetLatestBg? {
   val latest = newestWidgetEntry(arr, nowMs) ?: return null
-  return WidgetLatestBg(sgv = latest.sgv, date = latest.ts, trend = widgetDirectionToSymbol(latest.direction))
+  return WidgetLatestBg(sgv = latest.sgv, date = latest.ts, trend = GlucoseDirection.fromWire(latest.direction)?.symbol ?: "•")
 }
 
 internal fun widgetEntriesToSparkline(arr: JSONArray?, hours: Int): IntArray? {
@@ -154,17 +154,6 @@ private fun widgetWindowStartMs(entries: List<WidgetEntryPoint>, hours: Int): Lo
   val latestTs = entries.maxOf { it.ts }
   val safeHours = hours.coerceIn(1, 12)
   return latestTs - safeHours.toLong() * 60L * 60L * 1000L
-}
-
-private fun widgetDirectionToSymbol(direction: String?): String = when (direction) {
-  "DoubleUp" -> "⇈"
-  "SingleUp" -> "↑"
-  "FortyFiveUp" -> "↗"
-  "Flat" -> "→"
-  "FortyFiveDown" -> "↘"
-  "SingleDown" -> "↓"
-  "DoubleDown" -> "⇊"
-  else -> "•"
 }
 
 private inline fun <T> HttpURLConnection.useConnection(block: (HttpURLConnection) -> T): T {

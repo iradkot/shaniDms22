@@ -5,10 +5,11 @@ import type {
 } from '../../../modules/journal';
 import {
   DurableMealImageDeletionQueue,
+  createQueuedMealImageRemoteAdapter,
   MEAL_IMAGE_MAX_BYTES,
+  MEAL_IMAGE_EXTENSIONS,
   OfflineFirstMealImageStore,
   type MealImagePickResult,
-  type MealImageRemoteAdapter,
   type MealImagesRuntime,
 } from '../../../modules/mealMedia';
 import type {BrowserFirebaseAuth} from '../auth';
@@ -21,18 +22,8 @@ import {
   createBrowserMealImageFileAdapter,
   isBrowserMealImageLocalUri,
 } from './browserMealImageFileAdapter';
-import {
-  createFirebaseStorageRestMealImageRemoteAdapter,
-  type BrowserFirebaseMealImageRemoteAdapter,
-} from './firebaseStorageRestMealImageRemoteAdapter';
+import {createFirebaseStorageRestMealImageRemoteAdapter} from './firebaseStorageRestMealImageRemoteAdapter';
 
-const MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/heic',
-  'image/heif',
-]);
 
 interface BlobUrlEntry {
   readonly key: string;
@@ -151,7 +142,7 @@ const createPicker =
     const file = await new Promise<File | undefined>(resolve => {
       const picker = input.document!.createElement('input');
       picker.type = 'file';
-      picker.accept = 'image/jpeg,image/png,image/webp,image/heic,image/heif';
+      picker.accept = [...MEAL_IMAGE_EXTENSIONS.keys()].join(',');
       if (source === 'camera') {
         picker.setAttribute('capture', 'environment');
       }
@@ -169,7 +160,7 @@ const createPicker =
       return {kind: 'cancelled'};
     }
     const mimeType = file.type.toLocaleLowerCase('en-US');
-    if (!MIME_TYPES.has(mimeType)) {
+    if (!MEAL_IMAGE_EXTENSIONS.has(mimeType)) {
       return {
         kind: 'error',
         code: 'selection_failed',
@@ -197,34 +188,6 @@ const createPicker =
       },
     };
   };
-
-const queuedRemote = (
-  delegate: BrowserFirebaseMealImageRemoteAdapter,
-  queue: DurableMealImageDeletionQueue,
-): {
-  readonly adapter: MealImageRemoteAdapter;
-  readonly retryPendingDeletions: () => Promise<{
-    readonly removed: number;
-    readonly pending: number;
-  }>;
-} => {
-  const retryPendingDeletions = () =>
-    queue.flush(objectPath => delegate.remove(objectPath));
-  return {
-    retryPendingDeletions,
-    adapter: {
-      async upload(input) {
-        await retryPendingDeletions().catch(() => undefined);
-        return delegate.upload(input);
-      },
-      resolve: objectPath => delegate.resolve(objectPath),
-      async remove(objectPath) {
-        await queue.enqueue(objectPath);
-        await retryPendingDeletions().catch(() => undefined);
-      },
-    },
-  };
-};
 
 export interface BrowserMealImagesRuntimeHandle {
   readonly runtime: MealImagesRuntime;
@@ -284,7 +247,10 @@ export const createBrowserMealImagesRuntime = (input: {
   const queue = new DurableMealImageDeletionQueue(
     scopedStrings(input.strings, input.scope),
   );
-  const queued = remote === undefined ? undefined : queuedRemote(remote, queue);
+  const queued =
+    remote === undefined
+      ? undefined
+      : createQueuedMealImageRemoteAdapter(remote, queue);
   const store = new OfflineFirstMealImageStore({
     files: createBrowserMealImageFileAdapter({
       scope: input.scope,

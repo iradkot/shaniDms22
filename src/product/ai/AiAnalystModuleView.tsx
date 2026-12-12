@@ -27,6 +27,7 @@ import {
   PatientMemoryControl,
   RecommendationFeedbackControl,
 } from './RecommendationPersonalization';
+import {formatDateTime} from '../time/formatEventTime';
 
 const COPY = {
   en: {
@@ -115,15 +116,6 @@ const focusKey = (focus: AiConversationFocus | undefined): string =>
 const runRuntimeAction = (action: () => Promise<void>): void => {
   action().catch(() => undefined);
 };
-
-const formatHistoryDate = (timestamp: number, locale: AiLocale): string =>
-  new Intl.DateTimeFormat(locale === 'he' ? 'he-IL' : 'en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(timestamp));
 
 const MessageBubble = ({
   locale,
@@ -379,7 +371,7 @@ const HistoryCard = ({
         {item.title}
       </Text>
       <Text style={[styles.savedMeta, rtl && styles.rtlText]}>
-        {specialist.title} · {formatHistoryDate(item.updatedAt, locale)}
+        {specialist.title} · {formatDateTime(item.updatedAt, locale)}
       </Text>
       <View style={[styles.composerActions, rtl && styles.rowReverse]}>
         <ActionButton
@@ -410,7 +402,7 @@ const HistoryDetail = ({
   return (
     <ProductPage
       locale={locale}
-      subtitle={formatHistoryDate(conversation.updatedAt, locale)}
+      subtitle={formatDateTime(conversation.updatedAt, locale)}
       testID="ai-history-detail"
       title={conversation.title}>
       {conversation.messages.map((message, index) => (

@@ -1,4 +1,5 @@
 import {
+  mealImageObjectMetadata,
   parseMealImageObjectPath,
   type MealImageRemoteAdapter,
   type MealImageRemoteMutationResult,
@@ -54,16 +55,7 @@ const mapFailure = (error: unknown): MealImageRemoteMutationResult => {
 
 const metadataFor = (objectPath: string) => {
   const parsed = parseMealImageObjectPath(objectPath);
-  if (parsed === undefined) {
-    return undefined;
-  }
-  return {
-    schemaVersion: '1',
-    ownerProductUserId: parsed.productUserId,
-    workspaceId: parsed.workspaceId,
-    mealId: parsed.mealId,
-    objectName: parsed.objectName,
-  };
+  return parsed && mealImageObjectMetadata(parsed);
 };
 
 /** Idempotent remote Adapter: a unique object name is never overwritten. */

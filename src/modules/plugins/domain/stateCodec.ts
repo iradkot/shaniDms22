@@ -1,3 +1,4 @@
+import {isRecord as isObject} from '../../shared/values';
 import {RUNTIME_PLUGIN_CAPABILITIES} from './types';
 import type {
   ActivatedRuntimePlugin,
@@ -10,9 +11,6 @@ import type {
 } from './types';
 import {parseRuntimePluginManifest} from './manifestValidation';
 import {parseVersion} from './version';
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isString = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 400;

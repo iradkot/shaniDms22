@@ -1,4 +1,5 @@
 import type {Firestore} from 'firebase-admin/firestore';
+import {isEncryptedCredentialDocument} from './vault';
 import {writePrivateCredential} from './writePrivateCredential';
 
 import type {
@@ -11,32 +12,12 @@ const documentPath = (uid: string): string =>
 
 const isNightscoutVaultDocument = (
   value: unknown,
-): value is NightscoutVaultDocument => {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const document = value as Record<string, unknown>;
-  const envelope = document.envelope;
-  if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope)) {
-    return false;
-  }
-  const encrypted = envelope as Record<string, unknown>;
-  return (
-    Object.keys(document).every(key =>
-      ['version', 'kind', 'envelope', 'updatedAtIso'].includes(key),
-    ) &&
-    document.version === 1 &&
-    document.kind === 'nightscout' &&
-    typeof document.updatedAtIso === 'string' &&
-    encrypted.version === 1 &&
-    encrypted.algorithm === 'AES-256-GCM+KMS' &&
-    typeof encrypted.kmsKeyName === 'string' &&
-    typeof encrypted.encryptedDekBase64 === 'string' &&
-    typeof encrypted.ivBase64 === 'string' &&
-    typeof encrypted.ciphertextBase64 === 'string' &&
-    typeof encrypted.authTagBase64 === 'string'
+): value is NightscoutVaultDocument =>
+  isEncryptedCredentialDocument(value) &&
+  value.kind === 'nightscout' &&
+  Object.keys(value).every(key =>
+    ['version', 'kind', 'envelope', 'updatedAtIso'].includes(key),
   );
-};
 
 export class FirestoreNightscoutVaultRepository
   implements NightscoutVaultRepository

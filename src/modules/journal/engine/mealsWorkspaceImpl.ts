@@ -18,18 +18,24 @@ import {
   journalOk,
 } from '../contracts/result';
 import type {JournalResult} from '../contracts/result';
+import {areExactExternalDuplicates} from '../domain/externalRecords';
 import {
-  areExactExternalDuplicates,
-  parseExternalCarbRecordSnapshot,
-  parseExternalTreatmentRecordSnapshot,
-} from '../domain/externalRecords';
-import type {
-  ExternalRecordAvailability,
-  ExternalRecordSnapshot,
-  ReadLinkedExternalRecordResult,
-} from '../domain/externalRecords';
+  validNow,
+  nextConflictId,
+  parseConflictTarget,
+  parseTransferUndo,
+  revisionConflict,
+} from './workspaceValidation';
 import {
-  parseJournalConflictId,
+  readCandidates,
+  readExternalLink,
+  refreshedAvailability,
+  linkRevisionConflict,
+  validateTransferOwnership,
+  conflictingLinkFields,
+  transferRevisionError,
+} from './linkedRecords';
+import {
   parseMealEntryId,
   parseRevision,
 } from '../domain/identifiers';
@@ -66,7 +72,11 @@ import {
   validateFieldChanges,
   validateJournalListQuery,
 } from './operationHelpers';
-import {parseMealLinkInput, sanitizeMealCandidates} from './externalValidation';
+import {
+  parseExternalReference,
+  parseMealLinkInput,
+  sanitizeMealCandidates,
+} from './externalValidation';
 import {JOURNAL_TRASH_RETENTION_MS} from './types';
 import {JournalWorkspaceRuntime} from './workspaceRuntime';
 import {
@@ -74,7 +84,6 @@ import {
   findMealConflictRecord,
   inspectMealConflictRecords,
   prepareMealConflictProposal,
-  parseConflictExternalReference,
 } from './conflictResolution';
 
 const mealNotFound = <T>(mealId: MealEntryId): JournalResult<T> =>
@@ -83,20 +92,6 @@ const mealNotFound = <T>(mealId: MealEntryId): JournalResult<T> =>
     message: `Meal ${mealId} was not found.`,
     retryable: false,
     entity: 'meal',
-  });
-
-const revisionConflict = <T>(
-  runtime: JournalWorkspaceRuntime,
-  meal: MealSnapshot,
-  expectedRevision: MealSnapshot['revision'],
-): JournalResult<T> =>
-  journalError({
-    code: JOURNAL_ERROR_CODES.REVISION_CONFLICT,
-    message: 'This meal changed after it was opened.',
-    retryable: false,
-    expected: expectedRevision,
-    actual: meal.revision,
-    conflictingFields: runtime.conflictingFields(meal.id, expectedRevision),
   });
 
 const activeMeal = (
@@ -121,14 +116,6 @@ const activeMeal = (
     return revisionConflict(runtime, meal, parsedRevision.value);
   }
   return journalOk(meal);
-};
-
-const validNow = (runtime: JournalWorkspaceRuntime): number => {
-  const now = runtime.dependencies.clock.now();
-  if (!Number.isSafeInteger(now) || now <= 0) {
-    throw new Error('Journal clock returned an invalid timestamp.');
-  }
-  return now;
 };
 
 const committedMeal = (items: readonly unknown[]): MealSnapshot => {
@@ -161,45 +148,64 @@ const committedMealById = (
   return meal as MealSnapshot;
 };
 
-const lastKnownSnapshot = (
-  link: MealExternalEventLink,
-): ExternalRecordSnapshot | undefined =>
-  link.external.kind === 'available'
-    ? link.external.snapshot
-    : link.external.lastKnown;
+const mealExternalLink = (
+  input: LinkMealExternalEventInput,
+  now: number,
+): MealExternalEventLink =>
+  ({
+    record: input.record,
+    role: input.role,
+    linkedAt: now,
+    external: {
+      kind: 'available',
+      checkedAt: now,
+      snapshot: input.snapshot,
+    },
+  } as MealExternalEventLink);
 
-const validateRefreshedMealSnapshot = (
-  link: MealExternalEventLink,
-  result: ReadLinkedExternalRecordResult,
-): JournalResult<ExternalRecordAvailability<ExternalRecordSnapshot>> => {
-  if (result.kind === 'unavailable') {
-    const lastKnown = lastKnownSnapshot(link);
-    return journalOk({
-      kind: 'unavailable',
-      checkedAt: 0,
-      reason: result.reason,
-      ...(lastKnown === undefined ? {} : {lastKnown}),
-    });
+const mealLinkMutation = (
+  current: MealSnapshot,
+  externalLinks: MealSnapshot['externalLinks'],
+  now: number,
+) => {
+  const snapshot = {
+    ...current,
+    revision: nextRevision(current.revision),
+    updatedAt: now,
+    externalLinks,
+  };
+  const reported = deriveReportedCarbohydrates(externalLinks);
+  if (reported === undefined) {
+    // An absent optional field must stay absent after the last carb is unlinked.
+    delete snapshot.reportedCarbohydrates;
+  } else {
+    snapshot.reportedCarbohydrates = reported;
   }
-  if (!areExactExternalDuplicates(result.record, link.record)) {
-    return journalError({
-      code: JOURNAL_ERROR_CODES.SYNC_FAILED,
-      message: 'Nightscout returned a different external record identity.',
-      retryable: true,
-    });
+  return {
+    kind: 'meal',
+    snapshot,
+    baseRevision: current.revision,
+    changedFields: ['externalLinks'],
+  } as const;
+};
+
+const commitMealLinks = async (
+  runtime: JournalWorkspaceRuntime,
+  current: MealSnapshot,
+  externalLinks: MealSnapshot['externalLinks'],
+  now: number,
+): Promise<JournalResult<MealSnapshot>> => {
+  const mutation = mealLinkMutation(current, externalLinks, now);
+  const issues = validateMealSnapshot(mutation.snapshot);
+  if (issues.length > 0) {
+    return invalidInput(issues);
   }
-  const parsed =
-    link.role.kind === 'reported_carbohydrate'
-      ? parseExternalCarbRecordSnapshot(result.snapshot)
-      : parseExternalTreatmentRecordSnapshot(result.snapshot);
-  if (!parsed.ok) {
-    return journalError({
-      code: JOURNAL_ERROR_CODES.SYNC_FAILED,
-      message: 'Nightscout returned an invalid linked record.',
-      retryable: true,
-    });
+  try {
+    const committed = await runtime.commitMutations([mutation]);
+    return journalOk(committedMeal(committed));
+  } catch (error) {
+    return storageFailure(error);
   }
-  return journalOk({kind: 'available', checkedAt: 0, snapshot: parsed.value});
 };
 
 const mealRevisionProposal = (
@@ -259,16 +265,8 @@ const persistMealConflict = async (
   proposal: MealConflictProposal,
 ): Promise<JournalResult<MealSnapshot>> => {
   const now = validNow(runtime);
-  const rawConflictId = runtime.dependencies.ids.nextOperationId().trim();
-  if (rawConflictId.length === 0) {
-    return storageFailure(new Error('Journal conflict IDs cannot be empty.'));
-  }
-  const conflictId = parseJournalConflictId(`conflict_${rawConflictId}`, [
-    'conflictId',
-  ]);
-  if (!conflictId.ok) {
-    return storageFailure(new Error('Journal conflict IDs cannot be empty.'));
-  }
+  const conflictId = nextConflictId(runtime);
+  if (!conflictId.ok) return conflictId;
   const conflict: JournalFieldConflictRecord = {
     entityKind: 'meal',
     conflictId: conflictId.value,
@@ -556,43 +554,16 @@ export class LocalMealsWorkspace implements MealsWorkspace {
   async findLinkCandidates(
     input: FindMealLinkCandidatesInput,
   ): Promise<JournalResult<readonly MealExternalCandidate[]>> {
-    if (
-      !Number.isSafeInteger(input.nearMealStart) ||
-      input.nearMealStart <= 0 ||
-      (input.beforeMs !== undefined && input.beforeMs < 0) ||
-      (input.afterMs !== undefined && input.afterMs < 0)
-    ) {
-      return invalidInput([
-        validationIssue([], 'The candidate search window is invalid.'),
-      ]);
-    }
-    const reader = this.runtime.dependencies.externalRecords;
-    if (reader === undefined) {
-      return journalOk<readonly MealExternalCandidate[]>([]);
-    }
-    try {
-      const result = await reader.findMealCandidates(this.scope, input);
-      if (!result.ok) {
-        return result;
-      }
-      const sanitized = sanitizeMealCandidates(
-        result.value,
-        this.scope.nightscoutSourceId,
-      );
-      return sanitized.issues.length === 0
-        ? journalOk(sanitized.meals)
-        : journalError({
-            code: JOURNAL_ERROR_CODES.SYNC_FAILED,
-            message: 'Nightscout returned invalid link candidates.',
-            retryable: true,
-          });
-    } catch {
-      return journalError({
-        code: JOURNAL_ERROR_CODES.OFFLINE,
-        message: 'Nightscout link candidates are unavailable.',
-        retryable: true,
-      });
-    }
+    return readCandidates<MealExternalCandidate>(
+      this.runtime.dependencies.externalRecords,
+      input.nearMealStart,
+      input,
+      reader => reader.findMealCandidates(this.scope, input),
+      items => {
+        const result = sanitizeMealCandidates(items, this.scope.nightscoutSourceId);
+        return result.issues.length === 0 ? result.meals : undefined;
+      },
+    );
   }
 
   async linkExternalEvent(
@@ -612,26 +583,24 @@ export class LocalMealsWorkspace implements MealsWorkspace {
         return currentResult;
       }
       const current = currentResult.value;
-      if (linkInput.expectedRevision < current.revision) {
-        const conflicts = this.runtime.conflictingFieldsFor(
-          current.id,
+      const conflicts = conflictingLinkFields(
+        this.runtime,
+        current,
+        linkInput.expectedRevision,
+      );
+      if (conflicts.length > 0) {
+        return persistMealConflict(
+          this.runtime,
+          current,
           linkInput.expectedRevision,
-          ['externalLinks'],
+          conflicts,
+          {
+            kind: 'meal_link_external_event',
+            record: linkInput.record,
+            snapshot: linkInput.snapshot,
+            role: linkInput.role,
+          } as MealConflictProposal,
         );
-        if (conflicts.length > 0) {
-          return persistMealConflict(
-            this.runtime,
-            current,
-            linkInput.expectedRevision,
-            conflicts,
-            {
-              kind: 'meal_link_external_event',
-              record: linkInput.record,
-              snapshot: linkInput.snapshot,
-              role: linkInput.role,
-            } as MealConflictProposal,
-          );
-        }
       }
       const linkedEntryId = this.runtime.findLinkedMeal(linkInput.record);
       if (linkedEntryId !== undefined) {
@@ -643,51 +612,19 @@ export class LocalMealsWorkspace implements MealsWorkspace {
         });
       }
       const now = validNow(this.runtime);
-      const link: MealExternalEventLink = {
-        record: linkInput.record,
-        role: linkInput.role,
-        linkedAt: now,
-        external: {
-          kind: 'available',
-          checkedAt: now,
-          snapshot: linkInput.snapshot,
-        },
-      } as MealExternalEventLink;
-      const externalLinks = [...current.externalLinks, link];
-      const reportedCarbohydrates = deriveReportedCarbohydrates(externalLinks);
-      const snapshot: MealSnapshot = {
-        ...current,
-        revision: nextRevision(current.revision),
-        updatedAt: now,
-        externalLinks,
-        ...(reportedCarbohydrates === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates}),
-      } as MealSnapshot;
-      const issues = validateMealSnapshot(snapshot);
-      if (issues.length > 0) {
-        return invalidInput(issues);
-      }
-      try {
-        const committed = await this.runtime.commitMutations([
-          {
-            kind: 'meal',
-            snapshot,
-            baseRevision: current.revision,
-            changedFields: ['externalLinks'],
-          },
-        ]);
-        return journalOk(committedMeal(committed));
-      } catch (error) {
-        return storageFailure(error);
-      }
+      return commitMealLinks(
+        this.runtime,
+        current,
+        [...current.externalLinks, mealExternalLink(linkInput, now)],
+        now,
+      );
     });
   }
 
   async unlinkExternalEvent(
     input: UnlinkMealExternalEventInput,
   ): Promise<JournalResult<MealSnapshot>> {
-    const parsedRecord = parseConflictExternalReference(
+    const parsedRecord = parseExternalReference(
       input.record,
       this.scope.nightscoutSourceId,
       ['record'],
@@ -705,24 +642,22 @@ export class LocalMealsWorkspace implements MealsWorkspace {
         return currentResult;
       }
       const current = currentResult.value;
-      if (unlinkInput.expectedRevision < current.revision) {
-        const conflicts = this.runtime.conflictingFieldsFor(
-          current.id,
+      const conflicts = conflictingLinkFields(
+        this.runtime,
+        current,
+        unlinkInput.expectedRevision,
+      );
+      if (conflicts.length > 0) {
+        return persistMealConflict(
+          this.runtime,
+          current,
           unlinkInput.expectedRevision,
-          ['externalLinks'],
+          conflicts,
+          {
+            kind: 'meal_unlink_external_event',
+            record: unlinkInput.record,
+          },
         );
-        if (conflicts.length > 0) {
-          return persistMealConflict(
-            this.runtime,
-            current,
-            unlinkInput.expectedRevision,
-            conflicts,
-            {
-              kind: 'meal_unlink_external_event',
-              record: unlinkInput.record,
-            },
-          );
-        }
       }
       const externalLinks = current.externalLinks.filter(
         link => !areExactExternalDuplicates(link.record, unlinkInput.record),
@@ -735,37 +670,19 @@ export class LocalMealsWorkspace implements MealsWorkspace {
           entity: 'external_record',
         });
       }
-      const now = validNow(this.runtime);
-      const reportedCarbohydrates = deriveReportedCarbohydrates(externalLinks);
-      const snapshot: MealSnapshot = {
-        ...current,
-        revision: nextRevision(current.revision),
-        updatedAt: now,
+      return commitMealLinks(
+        this.runtime,
+        current,
         externalLinks,
-        ...(reportedCarbohydrates === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates}),
-      } as MealSnapshot;
-      try {
-        const committed = await this.runtime.commitMutations([
-          {
-            kind: 'meal',
-            snapshot,
-            baseRevision: current.revision,
-            changedFields: ['externalLinks'],
-          },
-        ]);
-        return journalOk(committedMeal(committed));
-      } catch (error) {
-        return storageFailure(error);
-      }
+        validNow(this.runtime),
+      );
     });
   }
 
   async refreshExternalEvent(
     input: RefreshMealExternalEventInput,
   ): Promise<JournalResult<MealSnapshot>> {
-    const parsedRecord = parseConflictExternalReference(
+    const parsedRecord = parseExternalReference(
       input.record,
       this.scope.nightscoutSourceId,
       ['record'],
@@ -785,32 +702,7 @@ export class LocalMealsWorkspace implements MealsWorkspace {
         entity: 'external_record',
       });
     }
-    const lastKnown = lastKnownSnapshot(initialLink);
-    if (lastKnown === undefined) {
-      return journalError({
-        code: JOURNAL_ERROR_CODES.EXTERNAL_RECORD_UNAVAILABLE,
-        message: 'The linked record has no last-known snapshot to refresh.',
-        retryable: true,
-      });
-    }
-    let read: ReadLinkedExternalRecordResult;
-    const reader = this.runtime.dependencies.externalRecords;
-    if (reader === undefined) {
-      read = {kind: 'unavailable', reason: 'source_unavailable'};
-    } else {
-      try {
-        const result = await reader.readLinkedRecord(this.scope, {
-          record: parsedRecord.value,
-          lastKnown,
-        });
-        read = result.ok
-          ? result.value
-          : {kind: 'unavailable', reason: 'source_unavailable'};
-      } catch {
-        read = {kind: 'unavailable', reason: 'source_unavailable'};
-      }
-    }
-    const validated = validateRefreshedMealSnapshot(initialLink, read);
+    const validated = await readExternalLink(this.runtime, initialLink, parsedRecord.value);
     if (!validated.ok) {
       return validated;
     }
@@ -821,14 +713,7 @@ export class LocalMealsWorkspace implements MealsWorkspace {
         return currentResult;
       }
       const current = currentResult.value;
-      if (
-        input.expectedRevision < current.revision &&
-        this.runtime.conflictingFieldsFor(
-          current.id,
-          input.expectedRevision,
-          ['externalLinks'],
-        ).length > 0
-      ) {
+      if (linkRevisionConflict(this.runtime, current, input.expectedRevision)) {
         return revisionConflict(this.runtime, current, input.expectedRevision);
       }
       const currentLink = current.externalLinks.find(link =>
@@ -843,54 +728,14 @@ export class LocalMealsWorkspace implements MealsWorkspace {
         });
       }
       const now = validNow(this.runtime);
-      const external =
-        validated.value.kind === 'available'
-          ? {
-              kind: 'available' as const,
-              checkedAt: now,
-              snapshot: validated.value.snapshot,
-            }
-          : {
-              kind: 'unavailable' as const,
-              checkedAt: now,
-              reason: validated.value.reason,
-              ...(lastKnownSnapshot(currentLink) === undefined
-                ? {}
-                : {lastKnown: lastKnownSnapshot(currentLink)}),
-            };
+      const external = refreshedAvailability(currentLink, validated.value, now);
       const refreshedLink = {...currentLink, external} as MealExternalEventLink;
       const externalLinks = current.externalLinks.map(link =>
         areExactExternalDuplicates(link.record, parsedRecord.value)
           ? refreshedLink
           : link,
       );
-      const reportedCarbohydrates = deriveReportedCarbohydrates(externalLinks);
-      const snapshot = {
-        ...current,
-        revision: nextRevision(current.revision),
-        updatedAt: now,
-        externalLinks,
-        ...(reportedCarbohydrates === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates}),
-      } as MealSnapshot;
-      const issues = validateMealSnapshot(snapshot);
-      if (issues.length > 0) {
-        return invalidInput(issues);
-      }
-      try {
-        const committed = await this.runtime.commitMutations([
-          {
-            kind: 'meal',
-            snapshot,
-            baseRevision: current.revision,
-            changedFields: ['externalLinks'],
-          },
-        ]);
-        return journalOk(committedMeal(committed));
-      } catch (error) {
-        return storageFailure(error);
-      }
+      return commitMealLinks(this.runtime, current, externalLinks, now);
     });
   }
 
@@ -942,31 +787,14 @@ export class LocalMealsWorkspace implements MealsWorkspace {
         return destinationResult;
       }
       const destination = destinationResult.value;
-      if (sourceRevision.value > source.revision) {
-        return revisionConflict(this.runtime, source, sourceRevision.value);
-      }
-      if (
-        (sourceRevision.value < source.revision &&
-          this.runtime.conflictingFieldsFor(
-            source.id,
-            sourceRevision.value,
-            ['externalLinks'],
-          ).length > 0) ||
-        (linkInput.expectedRevision < destination.revision &&
-          this.runtime.conflictingFieldsFor(
-            destination.id,
-            linkInput.expectedRevision,
-            ['externalLinks'],
-          ).length > 0)
-      ) {
-        return sourceRevision.value < source.revision
-          ? revisionConflict(this.runtime, source, sourceRevision.value)
-          : revisionConflict(
-              this.runtime,
-              destination,
-              linkInput.expectedRevision,
-            );
-      }
+      const revisionError = transferRevisionError(
+        this.runtime,
+        source,
+        sourceRevision.value,
+        destination,
+        linkInput.expectedRevision,
+      );
+      if (revisionError) return revisionError;
       const sourceLink = source.externalLinks.find(link =>
         areExactExternalDuplicates(link.record, linkInput.record),
       );
@@ -991,54 +819,23 @@ export class LocalMealsWorkspace implements MealsWorkspace {
       const sourceLinks = source.externalLinks.filter(
         link => !areExactExternalDuplicates(link.record, linkInput.record),
       );
-      const destinationLink = {
-        record: linkInput.record,
-        role: linkInput.role,
-        linkedAt: now,
-        external: {kind: 'available', checkedAt: now, snapshot: linkInput.snapshot},
-      } as MealExternalEventLink;
-      const destinationLinks = [...destination.externalLinks, destinationLink];
-      const sourceReported = deriveReportedCarbohydrates(sourceLinks);
-      const destinationReported = deriveReportedCarbohydrates(destinationLinks);
-      const nextSource = {
-        ...source,
-        revision: nextRevision(source.revision),
-        updatedAt: now,
-        externalLinks: sourceLinks,
-        ...(sourceReported === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates: sourceReported}),
-      } as MealSnapshot;
-      const nextDestination = {
-        ...destination,
-        revision: nextRevision(destination.revision),
-        updatedAt: now,
-        externalLinks: destinationLinks,
-        ...(destinationReported === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates: destinationReported}),
-      } as MealSnapshot;
+      const nextSource = mealLinkMutation(source, sourceLinks, now);
+      const nextDestination = mealLinkMutation(
+        destination,
+        [...destination.externalLinks, mealExternalLink(linkInput, now)],
+        now,
+      );
       const issues = [
-        ...validateMealSnapshot(nextSource),
-        ...validateMealSnapshot(nextDestination),
+        ...validateMealSnapshot(nextSource.snapshot),
+        ...validateMealSnapshot(nextDestination.snapshot),
       ];
       if (issues.length > 0) {
         return invalidInput(issues);
       }
       try {
         const committed = await this.runtime.commitMutations([
-          {
-            kind: 'meal',
-            snapshot: nextSource,
-            baseRevision: source.revision,
-            changedFields: ['externalLinks'],
-          },
-          {
-            kind: 'meal',
-            snapshot: nextDestination,
-            baseRevision: destination.revision,
-            changedFields: ['externalLinks'],
-          },
+          nextSource,
+          nextDestination,
         ]);
         const committedSource = committedMealById(committed, source.id);
         const committedDestination = committedMealById(
@@ -1075,145 +872,54 @@ export class LocalMealsWorkspace implements MealsWorkspace {
     const destinationId = parseMealEntryId(receipt.destinationMealId, [
       'destinationMealId',
     ]);
-    const sourceRevision = parseRevision(receipt.sourceRevisionAfterTransfer, [
-      'sourceRevisionAfterTransfer',
-    ]);
-    const destinationRevision = parseRevision(
-      receipt.destinationRevisionAfterTransfer,
-      ['destinationRevisionAfterTransfer'],
-    );
-    const parsedRecord = parseConflictExternalReference(
-      receipt.previousSourceLink.record,
-      this.scope.nightscoutSourceId,
-      ['previousSourceLink', 'record'],
-    );
-    if (
-      !sourceId.ok ||
-      !destinationId.ok ||
-      !sourceRevision.ok ||
-      !destinationRevision.ok ||
-      !parsedRecord.ok ||
-      (sourceId.ok && destinationId.ok && sourceId.value === destinationId.value)
-    ) {
-      return invalidInput([
-        ...(!sourceId.ok ? sourceId.issues : []),
-        ...(!destinationId.ok ? destinationId.issues : []),
-        ...(!sourceRevision.ok ? sourceRevision.issues : []),
-        ...(!destinationRevision.ok ? destinationRevision.issues : []),
-        ...(!parsedRecord.ok ? parsedRecord.issues : []),
-        ...(sourceId.ok &&
-        destinationId.ok &&
-        sourceId.value === destinationId.value
-          ? [validationIssue(['destinationMealId'], 'The receipt is invalid.')]
-          : []),
-      ]);
-    }
+    const parsed = parseTransferUndo(receipt, sourceId, destinationId, this.scope.nightscoutSourceId);
+    if (!parsed.ok) return parsed;
+    const {source, destination, sourceRevision, destinationRevision, record} = parsed.value;
     return this.runtime.runMutation(async () => {
-      const originalSource = this.runtime.getMealSnapshot(sourceId.value);
+      const originalSource = this.runtime.getMealSnapshot(source);
       const previousDestination = this.runtime.getMealSnapshot(
-        destinationId.value,
+        destination,
       );
       if (originalSource === undefined) {
-        return mealNotFound<MealExternalTransferUndoResult>(sourceId.value);
+        return mealNotFound<MealExternalTransferUndoResult>(source);
       }
       if (previousDestination === undefined) {
         return mealNotFound<MealExternalTransferUndoResult>(
-          destinationId.value,
+          destination,
         );
       }
-      if (
-        sourceRevision.value > originalSource.revision ||
-        (sourceRevision.value < originalSource.revision &&
-          this.runtime.conflictingFieldsFor(
-            originalSource.id,
-            sourceRevision.value,
-            ['externalLinks'],
-          ).length > 0)
-      ) {
-        return revisionConflict(
-          this.runtime,
-          originalSource,
-          sourceRevision.value,
-        );
+      if (linkRevisionConflict(this.runtime, originalSource, sourceRevision)) {
+        return revisionConflict(this.runtime, originalSource, sourceRevision);
       }
-      if (
-        destinationRevision.value > previousDestination.revision ||
-        (destinationRevision.value < previousDestination.revision &&
-          this.runtime.conflictingFieldsFor(
-            previousDestination.id,
-            destinationRevision.value,
-            ['externalLinks'],
-          ).length > 0)
-      ) {
-        return revisionConflict(
-          this.runtime,
-          previousDestination,
-          destinationRevision.value,
-        );
+      if (linkRevisionConflict(this.runtime, previousDestination, destinationRevision)) {
+        return revisionConflict(this.runtime, previousDestination, destinationRevision);
       }
-      if (
-        originalSource.externalLinks.some(link =>
-          areExactExternalDuplicates(link.record, parsedRecord.value),
-        ) ||
-        !previousDestination.externalLinks.some(link =>
-          areExactExternalDuplicates(link.record, parsedRecord.value),
-        )
-      ) {
-        return journalError({
-          code: JOURNAL_ERROR_CODES.EXTERNAL_RECORD_UNAVAILABLE,
-          message: 'The transferred link changed and cannot be undone safely.',
-          retryable: false,
-        });
-      }
+      const error = validateTransferOwnership(originalSource, previousDestination, record);
+      if (error) return error;
       const now = validNow(this.runtime);
-      const restoredSourceLinks = [
-        ...originalSource.externalLinks,
-        receipt.previousSourceLink,
-      ];
-      const destinationLinks = previousDestination.externalLinks.filter(
-        link => !areExactExternalDuplicates(link.record, parsedRecord.value),
+      const restoredSource = mealLinkMutation(
+        originalSource,
+        [...originalSource.externalLinks, receipt.previousSourceLink],
+        now,
       );
-      const sourceReported = deriveReportedCarbohydrates(restoredSourceLinks);
-      const destinationReported = deriveReportedCarbohydrates(destinationLinks);
-      const restoredSource = {
-        ...originalSource,
-        revision: nextRevision(originalSource.revision),
-        updatedAt: now,
-        externalLinks: restoredSourceLinks,
-        ...(sourceReported === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates: sourceReported}),
-      } as MealSnapshot;
-      const restoredDestination = {
-        ...previousDestination,
-        revision: nextRevision(previousDestination.revision),
-        updatedAt: now,
-        externalLinks: destinationLinks,
-        ...(destinationReported === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates: destinationReported}),
-      } as MealSnapshot;
+      const restoredDestination = mealLinkMutation(
+        previousDestination,
+        previousDestination.externalLinks.filter(
+          link => !areExactExternalDuplicates(link.record, record),
+        ),
+        now,
+      );
       const issues = [
-        ...validateMealSnapshot(restoredSource),
-        ...validateMealSnapshot(restoredDestination),
+        ...validateMealSnapshot(restoredSource.snapshot),
+        ...validateMealSnapshot(restoredDestination.snapshot),
       ];
       if (issues.length > 0) {
         return invalidInput(issues);
       }
       try {
         const committed = await this.runtime.commitMutations([
-          {
-            kind: 'meal',
-            snapshot: restoredDestination,
-            baseRevision: previousDestination.revision,
-            changedFields: ['externalLinks'],
-          },
-          {
-            kind: 'meal',
-            snapshot: restoredSource,
-            baseRevision: originalSource.revision,
-            changedFields: ['externalLinks'],
-          },
+          restoredDestination,
+          restoredSource,
         ]);
         return journalOk({
           source: committedMealById(committed, previousDestination.id),
@@ -1248,49 +954,25 @@ export class LocalMealsWorkspace implements MealsWorkspace {
     input: ResolveMealConflictInput,
   ): Promise<JournalResult<MealSnapshot>> {
     const parsedId = parseMealEntryId(input.mealId, ['mealId']);
-    const parsedConflictId = parseJournalConflictId(input.conflictId, [
-      'conflictId',
-    ]);
-    const parsedRevision = parseRevision(input.expectedRevision, [
-      'expectedRevision',
-    ]);
-    if (
-      !parsedId.ok ||
-      !parsedConflictId.ok ||
-      !parsedRevision.ok ||
-      (input.decision !== 'keep_current' && input.decision !== 'apply_proposed')
-    ) {
-      return invalidInput([
-        ...(!parsedId.ok ? parsedId.issues : []),
-        ...(!parsedConflictId.ok ? parsedConflictId.issues : []),
-        ...(!parsedRevision.ok ? parsedRevision.issues : []),
-        ...(input.decision !== 'keep_current' &&
-        input.decision !== 'apply_proposed'
-          ? [
-              validationIssue(
-                ['decision'],
-                'Expected keep_current or apply_proposed.',
-              ),
-            ]
-          : []),
-      ]);
-    }
+    const target = parseConflictTarget(parsedId, input);
+    if (!target.ok) return target;
+    const {id, revision, conflictId} = target.value;
     return this.runtime.runMutation(async () => {
-      const current = this.runtime.getMealSnapshot(parsedId.value);
+      const current = this.runtime.getMealSnapshot(id);
       if (current === undefined) {
-        return mealNotFound(parsedId.value);
+        return mealNotFound(id);
       }
-      if (parsedRevision.value !== current.revision) {
-        return revisionConflict(this.runtime, current, parsedRevision.value);
+      if (revision !== current.revision) {
+        return revisionConflict(this.runtime, current, revision);
       }
       const conflict = findMealConflictRecord(
         this.runtime.getMealConflicts(current.id),
-        parsedConflictId.value,
+        conflictId,
       );
       if (conflict === undefined) {
         return journalError({
           code: JOURNAL_ERROR_CODES.NOT_FOUND,
-          message: `Conflict ${parsedConflictId.value} was not found.`,
+          message: `Conflict ${conflictId} was not found.`,
           retryable: false,
           entity: 'conflict',
         });

@@ -103,9 +103,8 @@ internal object WidgetDailySummaryStore {
       }, fetch = fetch)
   }
 
-  private fun accountKey(configuration: WidgetSyncConfiguration.Ready): String = MessageDigest.getInstance("SHA-256")
-    .digest((configuration.baseUrl.trim().trimEnd('/') + "|" + configuration.apiSecretSha1.orEmpty()).toByteArray(Charsets.UTF_8))
-    .joinToString("") { "%02x".format(it.toInt() and 255) }
+  private fun accountKey(configuration: WidgetSyncConfiguration.Ready) =
+    widgetDailySourceKey(configuration.baseUrl, configuration.apiSecretSha1)
 }
 
 /** Transport seam shared by the real sync and deterministic Nightscout contract tests. */

@@ -1,17 +1,17 @@
-import React, {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
-import {
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+import React, {useMemo, useState} from 'react';
+import {StyleSheet, Text, View} from 'react-native';
 import type {ActivitiesWorkspace, ActivityEntryId} from '../../modules/journal';
 import type {DayGraphDataSource} from '../../modules/dayGraph';
 import {
   JournalButton,
   JournalFormActions,
+  JournalCardHeader,
+  JournalCardMetadata,
+  JournalScreen,
+  journalStyles,
+  JournalList,
   JournalNotice,
+  useJournalList,
   runPresentedJournalAction,
 } from '../journal';
 import {useRefreshingNow} from '../time';
@@ -29,17 +29,13 @@ const COPY = {
       'Record activity locally, including ongoing sessions, then add explicit read-only context.',
     add: 'Add activity',
     active: 'Activities',
-    trash: 'Trash',
     empty: 'No activities yet. You can start one without a connection.',
-    emptyTrash: 'Trash is empty.',
-    loadMore: 'Load more',
     open: 'Open details',
     finish: 'Finish now',
     finishing: 'Finishing…',
     saved: 'Activity saved locally. Sync can happen later.',
     finished: 'Activity finished.',
     createTitle: 'New activity',
-    syncingHint: 'Local changes stay available while sync is pending.',
     concurrentTitle: 'More than one activity is in progress',
     concurrentHelp:
       'This can happen when devices were offline. Choose the activity that should remain ongoing; the others will end now.',
@@ -52,17 +48,13 @@ const COPY = {
       'רושמים פעילות מקומית, גם כשהיא עדיין בתהליך, ואז מוסיפים הקשר מפורש לקריאה בלבד.',
     add: 'הוספת פעילות',
     active: 'פעילויות',
-    trash: 'סל מחזור',
     empty: 'עדיין אין פעילויות. אפשר להתחיל גם ללא חיבור.',
-    emptyTrash: 'סל המחזור ריק.',
-    loadMore: 'טעינת עוד',
     open: 'פתיחת פרטים',
     finish: 'סיום עכשיו',
     finishing: 'מסיים…',
     saved: 'הפעילות נשמרה מקומית. הסנכרון יכול להתבצע אחר כך.',
     finished: 'הפעילות הסתיימה.',
     createTitle: 'פעילות חדשה',
-    syncingHint: 'שינויים מקומיים נשארים זמינים גם כשהסנכרון ממתין.',
     concurrentTitle: 'יש יותר מפעילות אחת בתהליך',
     concurrentHelp:
       'זה יכול לקרות כשמכשירים היו ללא חיבור. בוחרים איזו פעילות תישאר בתהליך, והאחרות יסתיימו עכשיו.',
@@ -70,8 +62,6 @@ const COPY = {
     resolved: 'הפעילויות שבתהליך הוסדרו.',
   },
 } as const;
-
-const PAGE_SIZE = 40;
 
 export interface ActivitiesViewProps {
   readonly workspace: ActivitiesWorkspace;
@@ -84,16 +74,6 @@ export interface ActivitiesViewProps {
   readonly outcomeDataSource?: DayGraphDataSource;
   readonly outcomeExpectedSampleIntervalMs?: number;
 }
-
-const defaultFormatTime =
-  (locale: ActivitiesLocale) =>
-  (timestamp: number): string =>
-    new Intl.DateTimeFormat(locale === 'he' ? 'he-IL' : 'en-US', {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(timestamp));
 
 const ActivityCard = ({
   model,
@@ -117,48 +97,22 @@ const ActivityCard = ({
   const rtl = locale === 'he';
   return (
     <View style={styles.card} testID={`activity-card-${model.id}`}>
-      <View style={[styles.cardHeader, rtl && styles.rowReverse]}>
-        <View style={styles.cardTitleBlock}>
-          <Text style={[styles.cardTitle, rtl && styles.rtlText]}>
-            {model.title}
-          </Text>
-          <Text style={[styles.time, rtl && styles.rtlText]}>
-            {model.timeLabel} · {model.stateLabel}
-          </Text>
-        </View>
-        <View
-          style={[
-            styles.syncBadge,
-            model.syncTone === 'attention' && styles.syncAttention,
-            model.syncTone === 'warning' && styles.syncWarning,
-          ]}>
-          <Text style={styles.syncText}>{model.syncLabel}</Text>
-        </View>
-      </View>
+      <JournalCardHeader model={model} locale={locale} />
       {model.durationLabel ? (
-        <Text style={[styles.fact, rtl && styles.rtlText]}>
+        <Text style={[journalStyles.fact, rtl && journalStyles.rtlText]}>
           {model.durationLabel}
         </Text>
       ) : null}
       {model.intensityLabel ? (
-        <Text style={[styles.secondary, rtl && styles.rtlText]}>
+        <Text
+          style={[
+            journalStyles.activitySecondary,
+            rtl && journalStyles.rtlText,
+          ]}>
           {model.intensityLabel}
         </Text>
       ) : null}
-      {model.linkedRecordsLabel ? (
-        <Text style={[styles.secondary, rtl && styles.rtlText]}>
-          {model.linkedRecordsLabel}
-        </Text>
-      ) : null}
-      {model.tags.length > 0 ? (
-        <View style={[styles.tags, rtl && styles.rowReverse]}>
-          {model.tags.slice(0, 4).map(tag => (
-            <Text key={tag} style={styles.tag}>
-              {tag}
-            </Text>
-          ))}
-        </View>
-      ) : null}
+      <JournalCardMetadata model={model} locale={locale} />
       <JournalFormActions locale={locale}>
         {model.ongoing ? (
           <JournalButton
@@ -192,41 +146,19 @@ export const ActivitiesView = ({
 }: ActivitiesViewProps) => {
   const copy = COPY[locale];
   const rtl = locale === 'he';
-  const {width} = useWindowDimensions();
-  const columns = width >= 760 ? 2 : 1;
-  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
-  const [showTrash, setShowTrash] = useState(false);
-  const query = useMemo(
-    () => ({limit: visibleLimit, includeTrashed: true}),
-    [visibleLimit],
-  );
-  const page = useSyncExternalStore(
-    workspace.subscribe,
-    () => workspace.getListSnapshot(query),
-    () => workspace.getListSnapshot(query),
-  );
-  const formatter = useMemo(
-    () => formatTime ?? defaultFormatTime(locale),
-    [formatTime, locale],
-  );
-  const hasOngoing = page.items.some(
-    activity =>
-      activity.lifecycle.kind === 'active' && activity.endedAt === undefined,
-  );
-  const displayNow = useRefreshingNow({active: hasOngoing, now});
-  const visibleActivities = useMemo(
-    () =>
-      page.items.filter(activity =>
-        showTrash
-          ? activity.lifecycle.kind === 'trashed'
-          : activity.lifecycle.kind === 'active',
-      ),
-    [page.items, showTrash],
-  );
-  const cards = useMemo(
-    () => selectActivityCards(visibleActivities, locale, formatter, displayNow),
-    [displayNow, formatter, locale, visibleActivities],
-  );
+  const {
+    controls,
+    page,
+    visible: visibleActivities,
+    formatter,
+    selectedId,
+    selected,
+    setSelectedId,
+    creating,
+    setCreating,
+    notice,
+    setNotice,
+  } = useJournalList(workspace, locale, focusedActivityId, formatTime);
   const ongoing = useMemo(
     () =>
       page.items.filter(
@@ -236,29 +168,15 @@ export const ActivitiesView = ({
       ),
     [page.items],
   );
-  const [selectedId, setSelectedId] = useState<ActivityEntryId | undefined>(
-    focusedActivityId,
+  const displayNow = useRefreshingNow({active: ongoing.length > 0, now});
+  const cards = useMemo(
+    () => selectActivityCards(visibleActivities, locale, formatter, displayNow),
+    [displayNow, formatter, locale, visibleActivities],
   );
-  const selected =
-    selectedId === undefined ? undefined : workspace.getSnapshot(selectedId);
-  const [creating, setCreating] = useState(false);
   const [draft, setDraft] = useState<ActivityDraft>(() =>
     emptyActivityDraft(now()),
   );
   const [busy, setBusy] = useState<string | undefined>();
-  const [notice, setNotice] = useState<
-    {readonly tone: 'error' | 'success'; readonly message: string} | undefined
-  >();
-
-  useEffect(() => {
-    if (focusedActivityId !== undefined) {
-      setSelectedId(focusedActivityId);
-      const focused = workspace.getSnapshot(focusedActivityId);
-      if (focused?.lifecycle.kind === 'trashed') {
-        setShowTrash(true);
-      }
-    }
-  }, [focusedActivityId, workspace]);
 
   const openCreate = (): void => {
     setDraft(emptyActivityDraft(now()));
@@ -287,7 +205,7 @@ export const ActivitiesView = ({
         return;
       }
       setCreating(false);
-      setShowTrash(false);
+      controls.setShowTrash(false);
       setSelectedId(result.value.id);
       setNotice({tone: 'success', message: copy.saved});
     } finally {
@@ -349,50 +267,20 @@ export const ActivitiesView = ({
   };
 
   return (
-    <ScrollView
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled"
-      style={styles.screen}
-      testID="activities-view">
-      <View style={[styles.header, rtl && styles.rowReverse]}>
-        <View style={styles.headingBlock}>
-          <Text
-            accessibilityRole="header"
-            style={[styles.title, rtl && styles.rtlText]}>
-            {copy.title}
-          </Text>
-          <Text style={[styles.subtitle, rtl && styles.rtlText]}>
-            {copy.subtitle}
-          </Text>
-        </View>
-        <JournalButton
-          label={copy.add}
-          onPress={openCreate}
-          testID="activities-add-toggle"
-          tone="primary"
-        />
-      </View>
-
-      <Text style={[styles.offlineHint, rtl && styles.rtlText]}>
-        {copy.syncingHint}
-      </Text>
-      {notice ? (
-        <JournalNotice
-          locale={locale}
-          message={notice.message}
-          tone={notice.tone}
-          testID="activity-list-notice"
-        />
-      ) : null}
-
+    <JournalScreen
+      kind="activity"
+      locale={locale}
+      copy={copy}
+      notice={notice}
+      onAdd={openCreate}>
       {ongoing.length > 1 ? (
         <View style={styles.concurrent} testID="activity-ongoing-conflict">
           <Text
             accessibilityRole="header"
-            style={[styles.concurrentTitle, rtl && styles.rtlText]}>
+            style={[styles.concurrentTitle, rtl && journalStyles.rtlText]}>
             {copy.concurrentTitle}
           </Text>
-          <Text style={[styles.concurrentBody, rtl && styles.rtlText]}>
+          <Text style={[styles.concurrentBody, rtl && journalStyles.rtlText]}>
             {copy.concurrentHelp}
           </Text>
           <JournalFormActions locale={locale}>
@@ -422,7 +310,7 @@ export const ActivitiesView = ({
         <View style={styles.editorCard}>
           <Text
             accessibilityRole="header"
-            style={[styles.editorTitle, rtl && styles.rtlText]}>
+            style={[journalStyles.editorTitle, rtl && journalStyles.rtlText]}>
             {copy.createTitle}
           </Text>
           <ActivityEditor
@@ -448,9 +336,7 @@ export const ActivitiesView = ({
           now={now}
           onClose={() => setSelectedId(undefined)}
           workspace={workspace}
-          {...(outcomeDataSource === undefined
-            ? {}
-            : {outcomeDataSource})}
+          {...(outcomeDataSource === undefined ? {} : {outcomeDataSource})}
           {...(outcomeExpectedSampleIntervalMs === undefined
             ? {}
             : {outcomeExpectedSampleIntervalMs})}
@@ -467,87 +353,30 @@ export const ActivitiesView = ({
         />
       ) : null}
 
-      <JournalFormActions locale={locale}>
-        <JournalButton
-          label={copy.active}
-          onPress={() => setShowTrash(false)}
-          testID="activities-show-active"
-          tone={showTrash ? 'secondary' : 'primary'}
-        />
-        <JournalButton
-          label={copy.trash}
-          onPress={() => setShowTrash(true)}
-          testID="activities-show-trash"
-          tone={showTrash ? 'primary' : 'secondary'}
-        />
-      </JournalFormActions>
-
-      {cards.length === 0 ? (
-        <Text style={[styles.empty, rtl && styles.rtlText]}>
-          {showTrash ? copy.emptyTrash : copy.empty}
-        </Text>
-      ) : (
-        <View style={[styles.grid, rtl && styles.rowReverse]}>
-          {cards.map(card => (
-            <View
-              key={card.id}
-              style={columns === 2 ? styles.halfColumn : styles.fullColumn}>
-              <ActivityCard
-                finishLabel={copy.finish}
-                finishing={busy === `finish-${card.id}`}
-                finishingLabel={copy.finishing}
-                locale={locale}
-                model={card}
-                onFinish={() => finish(card)}
-                onOpen={() => openActivity(card.id)}
-                openLabel={copy.open}
-              />
-            </View>
-          ))}
-        </View>
-      )}
-
-      {page.nextCursor ? (
-        <JournalButton
-          label={copy.loadMore}
-          onPress={() => setVisibleLimit(current => current + PAGE_SIZE)}
-          testID="activities-load-more"
-          tone="quiet"
-        />
-      ) : null}
-    </ScrollView>
+      <JournalList
+        cards={cards}
+        controls={controls}
+        locale={locale}
+        copy={copy}
+        testID="activities"
+        renderCard={card => (
+          <ActivityCard
+            finishLabel={copy.finish}
+            finishing={busy === `finish-${card.id}`}
+            finishingLabel={copy.finishing}
+            locale={locale}
+            model={card}
+            onFinish={() => finish(card)}
+            onOpen={() => openActivity(card.id)}
+            openLabel={copy.open}
+          />
+        )}
+      />
+    </JournalScreen>
   );
 };
 
 const styles = StyleSheet.create({
-  screen: {flex: 1, backgroundColor: '#F4F7FA'},
-  content: {
-    width: '100%',
-    maxWidth: 1080,
-    alignSelf: 'center',
-    padding: 20,
-    paddingBottom: 64,
-  },
-  rowReverse: {flexDirection: 'row-reverse'},
-  rtlText: {textAlign: 'right', writingDirection: 'rtl'},
-  header: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-  headingBlock: {flex: 1, marginEnd: 14},
-  title: {color: '#17202A', fontSize: 30, fontWeight: '800', lineHeight: 38},
-  subtitle: {color: '#526170', fontSize: 15, lineHeight: 22, marginTop: 4},
-  offlineHint: {
-    color: '#35665B',
-    backgroundColor: '#E7F4EF',
-    borderRadius: 10,
-    fontSize: 13,
-    lineHeight: 19,
-    marginBottom: 18,
-    padding: 10,
-  },
   concurrent: {
     backgroundColor: '#FFF3E1',
     borderColor: '#E6B35A',
@@ -563,70 +392,6 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     marginVertical: 6,
   },
-  editorCard: {
-    backgroundColor: '#FFFFFF',
-    borderColor: '#D6E5DF',
-    borderWidth: 1,
-    borderRadius: 18,
-    padding: 18,
-    marginBottom: 20,
-  },
-  editorTitle: {
-    color: '#17202A',
-    fontSize: 20,
-    fontWeight: '800',
-    marginBottom: 14,
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-  },
-  fullColumn: {width: '100%'},
-  halfColumn: {width: '48.8%'},
-  card: {
-    minHeight: 205,
-    backgroundColor: '#FFFFFF',
-    borderColor: '#DCE5EC',
-    borderWidth: 1,
-    borderRadius: 17,
-    padding: 16,
-    marginBottom: 14,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  cardTitleBlock: {flex: 1, marginEnd: 10},
-  cardTitle: {
-    color: '#17202A',
-    fontSize: 19,
-    fontWeight: '800',
-    lineHeight: 25,
-  },
-  time: {color: '#657381', fontSize: 13, lineHeight: 19, marginTop: 2},
-  syncBadge: {
-    borderRadius: 10,
-    backgroundColor: '#E7F1FA',
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-  },
-  syncAttention: {backgroundColor: '#FFF1D6'},
-  syncWarning: {backgroundColor: '#FCE9E7'},
-  syncText: {color: '#4E6070', fontSize: 11, fontWeight: '700'},
-  fact: {color: '#17202A', fontSize: 15, lineHeight: 22, marginBottom: 4},
-  secondary: {color: '#556675', fontSize: 14, lineHeight: 20, marginTop: 3},
-  tags: {flexDirection: 'row', flexWrap: 'wrap', marginTop: 10},
-  tag: {
-    color: '#28715F',
-    backgroundColor: '#E7F4EF',
-    borderRadius: 10,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    marginEnd: 6,
-    marginBottom: 6,
-  },
-  empty: {color: '#5C6875', fontSize: 16, lineHeight: 24, paddingVertical: 30},
+  editorCard: {...journalStyles.editorCard, borderColor: '#D6E5DF'},
+  card: {...journalStyles.card, minHeight: 205},
 });

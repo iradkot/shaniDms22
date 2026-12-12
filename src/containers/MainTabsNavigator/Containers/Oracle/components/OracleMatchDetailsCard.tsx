@@ -1,6 +1,5 @@
 import React, {useMemo, useState} from 'react';
-import {Pressable, View} from 'react-native';
-import styled from 'styled-components/native';
+import {View} from 'react-native';
 
 import {OracleMatchTrace, OracleSeriesPoint} from 'app/services/oracle/oracleTypes';
 import OracleGhostGraph from 'app/components/charts/OracleGhostGraph/OracleGhostGraph';
@@ -9,38 +8,11 @@ import ActiveInsulinMiniGraph from 'app/components/charts/ActiveInsulinMiniGraph
 import CobMiniGraph from 'app/components/charts/CobMiniGraph/CobMiniGraph';
 import {formatDateToDateAndTimeString} from 'app/utils/datetime.utils';
 import {oracleLoadPointsToBgSamples, oracleMatchToCgmGraphData} from 'app/services/oracle/oracleCgmGraphAdapter';
-import {ThemeType} from 'app/types/theme';
-import {addOpacity} from 'app/style/styling.utils';
 import {BgSample} from 'app/types/day_bgs.types';
 import {useAppLanguage} from 'app/contexts/AppLanguageContext';
 import {t as tr} from 'app/i18n/translations';
 
-import {Card, CardSubtle, CardTitle, Spacer} from './OracleCards';
-
-const SegmentRow = styled.View<{theme: ThemeType}>`
-  margin-top: ${(p: {theme: ThemeType}) => p.theme.spacing.sm}px;
-  flex-direction: row;
-  border-width: 1px;
-  border-color: ${(p: {theme: ThemeType}) => addOpacity(p.theme.borderColor, 0.9)};
-  border-radius: ${(p: {theme: ThemeType}) => p.theme.borderRadius}px;
-  overflow: hidden;
-`;
-
-const SegmentButton = styled(Pressable)<{theme: ThemeType; $active?: boolean}>`
-  flex: 1;
-  padding-vertical: ${(p: {theme: ThemeType}) => p.theme.spacing.sm}px;
-  align-items: center;
-  justify-content: center;
-  background-color: ${(p: {theme: ThemeType; $active?: boolean}) =>
-    p.$active ? addOpacity(p.theme.accentColor, 0.12) : 'transparent'};
-`;
-
-const SegmentText = styled.Text<{theme: ThemeType; $active?: boolean}>`
-  font-size: ${(p: {theme: ThemeType}) => p.theme.typography.size.xs}px;
-  font-weight: 800;
-  color: ${(p: {theme: ThemeType; $active?: boolean}) =>
-    p.$active ? p.theme.accentColor : addOpacity(p.theme.textColor, 0.75)};
-`;
+import {Card, CardSubtle, CardTitle, Spacer, SegmentButton, SegmentText, SegmentRow} from './OracleCards';
 
 const CHART_HEIGHT_PX = 240;
 const IOB_CHART_HEIGHT_PX = 120;

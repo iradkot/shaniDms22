@@ -5,7 +5,6 @@ import org.json.JSONObject
 import java.util.Calendar
 import java.util.TimeZone
 import kotlin.math.floor
-import kotlin.math.roundToLong
 
 private data class BasalSchedule(val zone: TimeZone, val rates: List<Pair<Int, Double>>)
 private data class EffectiveBasalSchedule(val start: Long, val schedule: BasalSchedule)
@@ -14,7 +13,6 @@ private data class BasalControl(
   val programmedRate: Double? = null,
   val percentDelta: Double? = null,
 )
-private data class ActualBasal(val start: Long, val end: Long, val units: Double)
 
 /**
  * Loop can upload whole-second starts alongside fractional-minute durations.
@@ -22,7 +20,7 @@ private data class ActualBasal(val start: Long, val end: Long, val units: Double
  * overrun to the next start. Keep the amount intact before clipping to the
  * requested period. This correction applies only to the estimate.
  */
-private fun alignedBasalIntervals(intervals: Map<ActualBasal, String?>, endMs: Long): List<ActualBasal>? {
+private fun alignedBasalIntervals(intervals: Map<WidgetBasalInterval, String?>, endMs: Long): List<WidgetBasalInterval>? {
   val sorted = intervals.keys.sortedBy { it.start }
   return sorted.takeWhile { it.start < endMs }.mapIndexed { index, current ->
     val next = sorted.getOrNull(index + 1)
@@ -46,7 +44,15 @@ internal fun withWidgetBasalEstimate(
   treatmentObservedAtMs: (JSONObject) -> Long = { observedAtMs },
 ): WidgetInsulinStats? {
   if (recorded == null) return null
-  val basal = estimateWidgetBasal(treatments, profile, startMs, endMs, observedAtMs, zone, treatmentObservedAtMs)
+  if (treatments == null) return recorded.copy(estimatedBasalUnits = null, estimatedTotalUnits = null)
+  return WidgetTreatments(treatments, observedAtMs, treatmentObservedAtMs)
+    .withBasalEstimate(recorded, profile, startMs, endMs, zone)
+}
+
+internal fun WidgetTreatments.withBasalEstimate(
+  recorded: WidgetInsulinStats, profile: JSONObject?, startMs: Long, endMs: Long, zone: TimeZone,
+): WidgetInsulinStats {
+  val basal = estimateWidgetBasal(profile, startMs, endMs, zone)
   val total = if (basal != null && recorded.totalBolus != null) (basal + recorded.totalBolus).takeIf { it.isFinite() } else null
   return recorded.copy(estimatedBasalUnits = basal, estimatedTotalUnits = total)
 }
@@ -99,7 +105,7 @@ private fun parseBasalSchedule(profile: JSONObject?, asOfMs: Long, fallbackZone:
   val rates = mutableListOf<Pair<Int, Double>>()
   for (index in 0 until rows.length()) {
     val row = rows.optJSONObject(index) ?: return null
-    val rate = numeric(row.opt("value"))?.takeIf { it >= 0 } ?: return null
+    val rate = widgetNonnegative(row.opt("value")) ?: return null
     fun textualSeconds(): Int? {
       val parts = Regex("^(\\d{2}):(\\d{2})(?::(\\d{2}))?$").matchEntire(row.optString("time", ""))?.groupValues ?: return null
       val hours = parts[1].toInt(); val minutes = parts[2].toInt(); val seconds = parts[3].ifEmpty { "0" }.toInt()
@@ -108,7 +114,7 @@ private fun parseBasalSchedule(profile: JSONObject?, asOfMs: Long, fallbackZone:
     }
     val textual = if (!row.isNull("time")) textualSeconds() ?: return null else null
     val seconds = if (!row.isNull("timeAsSeconds")) {
-      val numericSeconds = numeric(row.opt("timeAsSeconds"))?.takeIf { it == floor(it) }?.toInt() ?: return null
+      val numericSeconds = widgetNumeric(row.opt("timeAsSeconds"))?.takeIf { it == floor(it) }?.toInt() ?: return null
       if (textual != null && textual != numericSeconds) return null
       numericSeconds
     } else textual ?: return null
@@ -120,90 +126,66 @@ private fun parseBasalSchedule(profile: JSONObject?, asOfMs: Long, fallbackZone:
   return BasalSchedule(zone, sorted)
 }
 
-private fun estimateWidgetBasal(
-  treatments: JSONArray?, profile: JSONObject?, startMs: Long, endMs: Long,
-  observedAtMs: Long, zone: TimeZone,
-  treatmentObservedAtMs: (JSONObject) -> Long,
+private fun WidgetTreatments.estimateWidgetBasal(
+  profile: JSONObject?, startMs: Long, endMs: Long, zone: TimeZone,
 ): Double? {
-  if (treatments == null || endMs <= startMs || endMs > observedAtMs) return null
+  if (malformed || endMs <= startMs || endMs > observedAtMs) return null
   val schedule = parseBasalSchedules(profile, startMs, endMs, zone) ?: return null
-  val byIdentity = linkedMapOf<String, JSONObject>()
-  for (index in 0 until treatments.length()) {
-    val row = treatments.optJSONObject(index) ?: return null
-    val identity = sequenceOf("syncIdentifier", "identifier", "_id").mapNotNull { (row.opt(it) as? String)?.trim() }
-      .firstOrNull { it.isNotEmpty() } ?: "row:$index"
-    val previous = byIdentity[identity]
-    fun revision(item: JSONObject) = widgetParseTimestamp(item.opt("srvModified")) ?: widgetParseTimestamp(item.opt("modified_at")) ?: 0L
-    if (previous == null || revision(row) >= revision(previous)) byIdentity[identity] = row
-  }
   val controls = mutableListOf<BasalControl>()
-  val recordedIntervals = linkedMapOf<ActualBasal, String?>()
+  val recordedIntervals = linkedMapOf<WidgetBasalInterval, String?>()
   val fingerprints = mutableSetOf<String>()
-  for (row in byIdentity.values) {
-    if (row.opt("isValid") == false || row.opt("deleted") == true) continue
-    val type = row.optString("eventType", "")
+  for (treatment in rows) {
+    val row = treatment.row
+    val type = treatment.type
     if (Regex("^Profile\\s*(Switch|Change)$", RegexOption.IGNORE_CASE).matches(type)) {
-      val changedAt = widgetTreatmentTimestamp(row) ?: widgetParseTimestamp(row.opt("date")) ?: return null
+      val changedAt = treatment.start ?: return null
       if (changedAt >= endMs) continue
-      val explicitLifetime = !row.isNull("endDate") || !row.isNull("endTime") || !row.isNull("duration")
-      val switchEnd = if (explicitLifetime) basalControlEnd(row, changedAt) ?: return null else changedAt
+      val switchEnd = treatment.end ?: return null
       // defaultProfile does not prove which profile/percentage an active switch selected.
       if (switchEnd <= changedAt || switchEnd > startMs) return null
       continue
     }
-    val isBasal = type.equals("Temp Basal", true) || type.equals("Basal", true)
+    val isBasal = treatment.isBasal
     val suspended = Regex("^(Suspend\\s*Pump|Pump\\s*Suspend)$", RegexOption.IGNORE_CASE).matches(type)
     val resumed = Regex("^(Resume\\s*Pump|Pump\\s*Resume)$", RegexOption.IGNORE_CASE).matches(type)
     val unknownBasalControl = !isBasal && !suspended && !resumed &&
       Regex("basal|suspend.*pump|pump.*suspend|resume.*pump|pump.*resume", RegexOption.IGNORE_CASE).containsMatchIn(type)
     if (!isBasal && !suspended && !resumed && !unknownBasalControl) continue
-    val start = widgetTreatmentTimestamp(row) ?: widgetParseTimestamp(row.opt("date")) ?: return null
+    val start = treatment.start ?: return null
     // For historical windows a completed successor can establish the exact
     // boundary. Its command and amount never enter the requested period.
     if (start >= endMs && (!isBasal || start - endMs >= 1_000L)) continue
     if (unknownBasalControl) { controls.add(BasalControl(start, null)); continue }
     if (resumed) { controls.add(BasalControl(start, start, restore = true)); continue }
-    val end = basalControlEnd(row, start)
+    val end = treatment.end
     if (start >= endMs && (end == null || end <= start)) continue
     if (suspended) {
-      val explicitLifetime = !row.isNull("endDate") || !row.isNull("endTime") || !row.isNull("duration")
-      if (explicitLifetime && (end == null || end < start)) return null
+      if (treatment.hasLifetime && (end == null || end < start)) return null
       controls.add(BasalControl(start, end?.takeIf { it > start }, programmedRate = 0.0)); continue
     }
     if (end == null || end < start) { controls.add(BasalControl(start, null)); continue }
     if (end == start) { controls.add(BasalControl(start, start, restore = true)); continue }
-    val completed = row.opt("isMutable") != true && row.opt("mutable") != true &&
-      end <= minOf(observedAtMs, treatmentObservedAtMs(row))
-    val source = row.optString("enteredBy", "")
-    val loop = source.startsWith("loop://", true)
-    val hasRecorded = !row.isNull("deliveredUnits") || (loop && !row.isNull("amount"))
-    val recordedAmount = if (!row.isNull("deliveredUnits")) numeric(row.opt("deliveredUnits")) else if (loop) numeric(row.opt("amount")) else null
-    val units = recordedAmount?.takeIf { completed && it >= 0 }
-    // An invalid explicit completed amount must not silently become its programmed rate.
-    val invalidRecorded = completed && hasRecorded && units == null
+    val interval = treatment.basalInterval
+    val invalidRecorded = treatment.invalidBasalAmount
     // Completed amount evidence is independent of commands which may have superseded it.
     if (invalidRecorded && start < endMs && end > startMs) return null
-    if (units != null && end > startMs) {
-      val interval = ActualBasal(start, end, units)
-      val uploader = source.takeIf {
-        loop && type.equals("Temp Basal", true) && start % 1_000L == 0L &&
-          row.isNull("endDate") && row.isNull("endTime")
-      }
+    if (interval != null && end > startMs) {
+      val uploader = treatment.loopDurationSource
       // Duplicates count once. Conflicting provenance cannot justify alignment.
       recordedIntervals[interval] = if (interval in recordedIntervals &&
         recordedIntervals[interval] != uploader) null else uploader
     }
     if (start >= endMs) continue
-    val absolute = if (!row.isNull("absolute")) numeric(row.opt("absolute"))?.takeIf { it >= 0 } else null
+    val absolute = if (!row.isNull("absolute")) widgetNonnegative(row.opt("absolute")) else null
     val invalidAbsolute = !row.isNull("absolute") && absolute == null
     val mode = (row.opt("temp") as? String)?.trim()?.lowercase()
     val hasPercent = !row.isNull("percent") || mode == "percentage"
-    val percent = if (hasPercent) numeric(row.opt("percent"))?.takeIf { it >= -100 } else null
+    val percent = if (hasPercent) widgetNumeric(row.opt("percent"))?.takeIf { it >= -100 } else null
     val rate = if (!hasPercent && !row.isNull("rate") && (row.isNull("temp") || mode == "absolute"))
-      numeric(row.opt("rate"))?.takeIf { it >= 0 } else null
+      widgetNonnegative(row.opt("rate")) else null
     val control = BasalControl(start, end,
-      programmedRate = if (units != null || invalidRecorded || invalidAbsolute) null else absolute ?: rate,
-      percentDelta = if (units != null || invalidRecorded || invalidAbsolute || absolute != null) null else percent)
+      programmedRate = if (interval != null || invalidRecorded || invalidAbsolute) null else absolute ?: rate,
+      percentDelta = if (interval != null || invalidRecorded || invalidAbsolute || absolute != null) null else percent)
     if (fingerprints.add(control.toString())) controls.add(control)
   }
   val actuals = alignedBasalIntervals(recordedIntervals, endMs) ?: return null
@@ -232,7 +214,7 @@ private fun estimateWidgetBasal(
     val until = minOf(endMs, sorted.getOrNull(index)?.start ?: endMs, command?.end ?: endMs,
       actual?.end ?: nextActual?.start ?: endMs)
     val value = when {
-      actual != null -> actual.units * ((until - cursor).toDouble() / (actual.end - actual.start))
+      actual != null -> actual.unitsBetween(cursor, until)
       command?.programmedRate != null -> command.programmedRate * (until - cursor) / HOUR_MS
       command?.percentDelta != null -> integrateSchedule(schedule, cursor, until)?.let { it * (100 + command.percentDelta) / 100 }
       command != null -> null
@@ -278,22 +260,6 @@ private fun integrateSingleSchedule(schedule: BasalSchedule, start: Long, end: L
   }
   return total.takeIf { it.isFinite() }
 }
-
-private fun basalControlEnd(row: JSONObject, start: Long): Long? {
-  widgetParseTimestamp(row.opt("endDate"))?.let { return it }
-  widgetParseTimestamp(row.opt("endTime"))?.let { return it }
-  if (!row.isNull("endDate") || !row.isNull("endTime")) return null
-  if (row.isNull("duration")) return null
-  val duration = numeric(row.opt("duration"))?.takeIf { it >= 0 } ?: return null
-  val end = start.toDouble() + duration * MINUTE_MS
-  return end.takeIf { it.isFinite() && it <= 8_640_000_000_000_000.0 }?.roundToLong()
-}
-
-private fun numeric(value: Any?): Double? = when (value) {
-  is Number -> value.toDouble()
-  is String -> value.trim().takeIf { Regex("[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?", RegexOption.IGNORE_CASE).matches(it) }?.toDoubleOrNull()
-  else -> null
-}?.takeIf { it.isFinite() }
 
 private const val MINUTE_MS = 60_000L
 private const val HOUR_MS = 3_600_000.0

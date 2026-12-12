@@ -42,6 +42,21 @@ type OracleInsightsStatus =
 
 const ORACLE_DIRECTION_NOT_COMPUTABLE: TrendDirectionString = 'NOT COMPUTABLE';
 
+function oracleSample(
+  {date, sgv}: OracleCachedBgEntry,
+  device: 'oracle-cache' | 'oracle-anchor',
+): BgSample {
+  return {
+    sgv,
+    date,
+    dateString: new Date(date).toISOString(),
+    trend: 0,
+    direction: ORACLE_DIRECTION_NOT_COMPUTABLE,
+    device,
+    type: 'sgv',
+  };
+}
+
 const BEST_EFFORT_SLOPE_LOOKBACK_MINUTES = 30;
 const BEST_EFFORT_SLOPE_MIN_GAP_MINUTES = 5;
 
@@ -271,15 +286,7 @@ export function useOracleInsights(params?: {
     if (history.length) {
       const last = history[history.length - 1];
       if (!last) return null;
-      return {
-        sgv: last.sgv,
-        date: last.date,
-        dateString: new Date(last.date).toISOString(),
-        trend: 0,
-        direction: ORACLE_DIRECTION_NOT_COMPUTABLE,
-        device: 'oracle-cache',
-        type: 'sgv',
-      } as BgSample;
+      return oracleSample(last, 'oracle-cache');
     }
 
     return null;
@@ -295,52 +302,20 @@ export function useOracleInsights(params?: {
     (async () => {
       setIsLoadingRecent(true);
       setRecentError(null);
+      const startMs = now.date - ORACLE_RECENT_WINDOW_HOURS * ORACLE_HOUR_MS;
+      const cachedRecent = () =>
+        history
+          .filter(h => h.date >= startMs && h.date <= now.date)
+          .map(h => oracleSample(h, 'oracle-cache'));
       try {
-        const windowMs = ORACLE_RECENT_WINDOW_HOURS * ORACLE_HOUR_MS;
-        const start = new Date(now.date - windowMs);
-        const end = new Date(now.date);
-
-        // If we don't have a live snapshot, assume offline and derive from cache.
-        if (!snapshot?.bg) {
-          const derived = history
-            .filter(h => h.date >= now.date - windowMs && h.date <= now.date)
-            .map(h => ({
-              sgv: h.sgv,
-              date: h.date,
-              dateString: new Date(h.date).toISOString(),
-              trend: 0,
-              direction: ORACLE_DIRECTION_NOT_COMPUTABLE,
-              device: 'oracle-cache',
-              type: 'sgv',
-            })) as BgSample[];
-
-          if (!active) return;
-          setRecentBg(derived);
-          return;
-        }
-
-        const data = await fetchBgDataForDateRange(start, end);
-        if (!active) return;
-        setRecentBg(data);
+        const data = snapshot?.bg
+          ? await fetchBgDataForDateRange(new Date(startMs), new Date(now.date))
+          : cachedRecent();
+        if (active) setRecentBg(data);
       } catch (e) {
         if (!active) return;
         setRecentError(e);
-
-        // Offline fallback: derive recent from cached history (best-effort).
-        const windowMs = ORACLE_RECENT_WINDOW_HOURS * ORACLE_HOUR_MS;
-        const derived = history
-          .filter(h => h.date >= now.date - windowMs && h.date <= now.date)
-          .map(h => ({
-            sgv: h.sgv,
-            date: h.date,
-            dateString: new Date(h.date).toISOString(),
-            trend: 0,
-            direction: ORACLE_DIRECTION_NOT_COMPUTABLE,
-            device: 'oracle-cache',
-            type: 'sgv',
-          })) as BgSample[];
-
-        setRecentBg(derived);
+        setRecentBg(cachedRecent());
       } finally {
         if (active) setIsLoadingRecent(false);
       }
@@ -563,15 +538,7 @@ export function useOracleInsights(params?: {
           throw new Error('Unable to resolve selected event for analysis');
         }
 
-        const anchor: BgSample = {
-          sgv: anchorEvent.sgv,
-          date: anchorEvent.date,
-          dateString: new Date(anchorEvent.date).toISOString(),
-          trend: 0,
-          direction: ORACLE_DIRECTION_NOT_COMPUTABLE,
-          device: 'oracle-anchor',
-          type: 'sgv',
-        } as BgSample;
+        const anchor = oracleSample(anchorEvent, 'oracle-anchor');
 
         const startMs = Date.now();
         const useProgressive = Array.isArray(nextHistory) && nextHistory.length >= 2000;

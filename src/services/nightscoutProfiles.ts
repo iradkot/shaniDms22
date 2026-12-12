@@ -1,3 +1,4 @@
+import {isRecord} from '../modules/shared/values';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {sha1} from 'js-sha1';
 import {nativeSecureCredentialStore} from './secureCredentialStore';
@@ -180,9 +181,6 @@ type StoredNightscoutProfile = Omit<
 type DecodedNightscoutProfile = StoredNightscoutProfile & {
   readonly legacySecret?: string;
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const decodeStoredProfile = (
   value: unknown,

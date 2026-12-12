@@ -1,8 +1,13 @@
 import React from 'react';
 import {StyleSheet, View} from 'react-native';
-import {JournalButton, JournalField, JournalFormActions} from '../journal';
+import {
+  JournalEditorFooter,
+  JournalField,
+  journalDraftUpdater,
+  type JournalEditorProps,
+  journalStyles,
+} from '../journal';
 import type {MealDraft} from './formModel';
-import type {MealsLocale} from './selectors';
 import type {MealImageSnapshot} from '../../modules/journal';
 import type {MealImagesRuntime} from '../../modules/mealMedia';
 import {MealImageField} from './MealImageField';
@@ -12,21 +17,13 @@ const COPY = {
     name: 'Meal name',
     carbohydrates: 'Meal carbohydrates (g)',
     start: 'Meal start (YYYY-MM-DD HH:mm)',
-    notes: 'Notes',
-    tags: 'Tags, separated by commas',
     save: 'Save meal',
-    saving: 'Saving…',
-    cancel: 'Cancel',
   },
   he: {
     name: 'שם הארוחה',
     carbohydrates: 'פחמימות בארוחה (גרם)',
     start: 'תחילת הארוחה (YYYY-MM-DD HH:mm)',
-    notes: 'הערות',
-    tags: 'תגיות, מופרדות בפסיקים',
     save: 'שמירת הארוחה',
-    saving: 'שומר…',
-    cancel: 'ביטול',
   },
 } as const;
 
@@ -41,28 +38,22 @@ export const MealEditor = ({
   imagesRuntime,
   existingImage,
   additionalFields,
-}: {
-  readonly draft: MealDraft;
-  readonly locale: MealsLocale;
-  readonly mode: 'create' | 'edit';
-  readonly busy: boolean;
-  readonly onChange: React.Dispatch<React.SetStateAction<MealDraft>>;
-  readonly onSave: () => void;
-  readonly onCancel: () => void;
+}: JournalEditorProps<MealDraft> & {
   readonly imagesRuntime?: MealImagesRuntime;
   readonly existingImage?: MealImageSnapshot;
   readonly additionalFields?: React.ReactNode;
 }) => {
   const copy = COPY[locale];
-  const prefix = mode === 'create' ? 'meal-create' : 'meal-edit';
-  const update = <TKey extends keyof MealDraft>(
-    key: TKey,
-    value: MealDraft[TKey],
-  ): void => onChange(current => ({...current, [key]: value}));
+  const prefix = 'meal-' + mode;
+  const update = journalDraftUpdater(onChange);
 
   return (
     <View style={styles.form} testID={`${prefix}-form`}>
-      <View style={[styles.columns, locale === 'he' && styles.rowReverse]}>
+      <View
+        style={[
+          journalStyles.editorColumns,
+          locale === 'he' && journalStyles.rowReverse,
+        ]}>
         <View style={styles.flexField}>
           <JournalField
             label={copy.name}
@@ -90,55 +81,32 @@ export const MealEditor = ({
         testID={`${prefix}-start`}
         value={draft.mealStart}
       />
-      <JournalField
-        label={copy.notes}
+      <JournalEditorFooter
+        prefix={prefix}
         locale={locale}
-        multiline
-        onChangeText={value => update('notes', value)}
-        testID={`${prefix}-notes`}
-        value={draft.notes}
-      />
-      <JournalField
-        label={copy.tags}
-        locale={locale}
-        onChangeText={value => update('tags', value)}
-        testID={`${prefix}-tags`}
-        value={draft.tags}
-      />
-      <MealImageField
-        disabled={busy}
-        locale={locale}
-        onChange={value => update('image', value)}
-        testIDPrefix={prefix}
-        value={draft.image}
-        {...(existingImage === undefined ? {} : {existing: existingImage})}
-        {...(imagesRuntime === undefined ? {} : {runtime: imagesRuntime})}
-      />
-      {additionalFields}
-      <JournalFormActions locale={locale}>
-        <JournalButton
+        draft={draft}
+        update={update}
+        busy={busy}
+        saveLabel={copy.save}
+        onSave={onSave}
+        onCancel={onCancel}>
+        <MealImageField
           disabled={busy}
-          label={busy ? copy.saving : copy.save}
-          onPress={onSave}
-          testID={`${prefix}-save`}
-          tone="primary"
+          locale={locale}
+          onChange={value => update('image', value)}
+          testIDPrefix={prefix}
+          value={draft.image}
+          {...(existingImage === undefined ? {} : {existing: existingImage})}
+          {...(imagesRuntime === undefined ? {} : {runtime: imagesRuntime})}
         />
-        <JournalButton
-          disabled={busy}
-          label={copy.cancel}
-          onPress={onCancel}
-          testID={`${prefix}-cancel`}
-          tone="quiet"
-        />
-      </JournalFormActions>
+        {additionalFields}
+      </JournalEditorFooter>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
   form: {width: '100%'},
-  rowReverse: {flexDirection: 'row-reverse'},
-  columns: {flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5},
   flexField: {flexGrow: 2, flexBasis: 240, paddingHorizontal: 5},
   compactField: {flexGrow: 1, flexBasis: 180, paddingHorizontal: 5},
 });

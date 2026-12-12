@@ -1,3 +1,4 @@
+import {glucoseDirection} from '../utils/glucose/direction';
 import {useEffect, useRef} from 'react';
 import notifee, {AndroidImportance} from '@notifee/react-native';
 
@@ -8,7 +9,7 @@ import {
 import {isRuleSnoozed} from 'app/services/notifications/snoozeStore';
 import type {NotificationStoreScope} from 'app/services/notifications/localNotificationsStore';
 import {evaluateAlertRule} from 'app/modules/alerts';
-import type {AlertRule, AlertRuleTrend} from 'app/modules/alerts';
+import type {AlertRule} from 'app/modules/alerts';
 import type {AlertDeliveryMode} from 'app/modules/alerts';
 import {
   decodeLegacyAlertRule,
@@ -51,26 +52,6 @@ const extractNotificationSample = (
       ? {direction: candidate.direction}
       : {}),
   };
-};
-
-const OBSERVATION_TRENDS: Readonly<Record<string, AlertRuleTrend | undefined>> =
-  {
-    DoubleDown: 'double-down',
-    SingleDown: 'single-down',
-    FortyFiveDown: 'forty-five-down',
-    FortyFiveUp: 'forty-five-up',
-    SingleUp: 'single-up',
-    DoubleUp: 'double-up',
-  };
-
-const DIRECTION_SYMBOLS: Readonly<Record<string, string>> = {
-  DoubleDown: '↓↓',
-  SingleDown: '↓',
-  FortyFiveDown: '↘',
-  Flat: '→',
-  FortyFiveUp: '↗',
-  SingleUp: '↑',
-  DoubleUp: '↑↑',
 };
 
 const NOTIFICATION_COPY = {
@@ -200,10 +181,8 @@ export function useGlucoseRuleNotifications(
         if (!active) {
           return;
         }
-        const observationTrend =
-          sample.direction === undefined
-            ? undefined
-            : OBSERVATION_TRENDS[sample.direction];
+        const directionInfo = glucoseDirection(sample.direction);
+        const observationTrend = directionInfo?.alert;
         const decision = evaluateAlertRule(
           rule,
           {
@@ -274,7 +253,7 @@ export function useGlucoseRuleNotifications(
         const direction =
           sample.direction === undefined
             ? '—'
-            : DIRECTION_SYMBOLS[sample.direction] ?? sample.direction;
+            : directionInfo?.symbol ?? sample.direction;
         const body = `${Math.round(sample.sgv)} mg/dL • ${direction} • ${
           rule.name
         }`;

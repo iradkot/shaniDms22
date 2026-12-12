@@ -96,6 +96,31 @@ describe('native read-only Nightscout Journal candidate reader', () => {
     });
   });
 
+  it('uses delivered insulin consistently in meal and activity links', () => {
+    const date = 1_700_000_000_000;
+    const bolus = {date, insulin: 2.5, eventType: 'Correction Bolus'};
+    for (const project of [
+      projectNightscoutMealCandidates,
+      projectNightscoutActivityCandidates,
+    ]) {
+      const candidates = project(
+        [
+          {...bolus, _id: 'interrupted', deliveredUnits: '0.3'},
+          {...bolus, _id: 'invalid', deliveredUnits: 'unknown'},
+          {_id: 'basal', date, eventType: 'Temp Basal', deliveredUnits: 0.2},
+        ],
+        sourceId,
+        {startMs: date - 60_000, endMs: date + 60_000},
+        date,
+      );
+      expect(candidates).toHaveLength(1);
+      expect(candidates[0]).toMatchObject({
+        kind: 'treatment',
+        snapshot: {insulinUnits: 0.3},
+      });
+    }
+  });
+
   it('projects explicit activity records independently from supporting treatments', () => {
     const timestamp = 1_700_000_000_000;
     const candidates = projectNightscoutActivityCandidates(

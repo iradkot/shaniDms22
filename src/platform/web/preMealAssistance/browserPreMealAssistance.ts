@@ -1,7 +1,8 @@
+import {isRecord} from '../../../modules/shared/values';
+import {glucoseDirection} from '../../../utils/glucose/direction';
 import type {
   PreMealAssistanceDataSource,
   PreMealAssistanceSettings,
-  PreMealTrend,
 } from '../../../modules/preMealAssistance';
 import type {JournalWorkspaceScope} from '../../../modules/journal';
 import type {BrowserNightscoutClient} from '../nightscout';
@@ -29,19 +30,6 @@ const DEFAULT_SETTINGS: PreMealAssistanceSettings = {
   enabled: false,
   notificationsEnabled: false,
 };
-
-const NIGHTSCOUT_TRENDS: Readonly<Record<string, PreMealTrend>> = {
-  DoubleUp: 'double-up',
-  SingleUp: 'up',
-  FortyFiveUp: 'forty-five-up',
-  Flat: 'flat',
-  FortyFiveDown: 'forty-five-down',
-  SingleDown: 'down',
-  DoubleDown: 'double-down',
-};
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const safePart = (value: string, label: string): string => {
   const normalized = value.trim();
@@ -153,10 +141,7 @@ export class BrowserPreMealAssistanceController {
         const current = reobserveCurrentData(loaded, this.input.now?.() ?? Date.now());
         const latest = current.glucoseReading;
         const observedAtMs = current.glucose.sourceTimestampMs;
-        const trend =
-          latest?.direction === undefined
-            ? undefined
-            : NIGHTSCOUT_TRENDS[latest.direction];
+        const trend = glucoseDirection(latest?.direction)?.preMeal;
         const facts =
           observedAtMs === null || current.glucose.value === null
             ? undefined

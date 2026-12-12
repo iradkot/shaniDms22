@@ -1,4 +1,9 @@
-import React, {useMemo} from 'react';
+import React from 'react';
+import {
+  glucoseDirection,
+  glucoseDirections,
+  unavailableDirection,
+} from '../utils/glucose/direction';
 import styled, {useTheme} from 'styled-components/native';
 import DropShadow from 'react-native-drop-shadow';
 import Icon from 'react-native-vector-icons/Ionicons';
@@ -6,23 +11,10 @@ import PropTypes from 'prop-types';
 import {TrendDirectionString} from 'app/types/notifications';
 import {ThemeType} from 'app/types/theme';
 
-const TrendDirectionRotations: {[key in TrendDirectionString]: number} = {
-  DoubleUp: 0,
-  SingleUp: 0,
-  FortyFiveUp: 45,
-  Flat: 90,
-  FortyFiveDown: 135,
-  SingleDown: 180,
-  DoubleDown: 180,
-  'NOT COMPUTABLE': 270,
-  'RATE OUT OF RANGE': 270,
-};
-
 const IconTypes = {
   ARROW: 'arrow-up',
   HEART: 'heart',
 };
-
 
 // ArrowIcon only handles rotation; shadow is applied via DropShadow wrapper
 const ArrowIcon = styled(Icon)<{rotation: number}>`
@@ -35,19 +27,6 @@ const ArrowsContainer = styled.View`
   align-items: center;
   width: 55px;
 `;
-
-const getIconName = (trendDirection: TrendDirectionString) =>
-  ['NOT COMPUTABLE', 'RATE OUT OF RANGE'].includes(trendDirection)
-    ? IconTypes.HEART
-    : IconTypes.ARROW;
-
-const getIconCount = (trendDirection: TrendDirectionString) =>
-  ['DoubleUp', 'DoubleDown'].includes(trendDirection) ? 2 : 1;
-
-const getRotation = (trendDirection: TrendDirectionString) =>
-  TrendDirectionRotations[trendDirection] !== undefined
-    ? TrendDirectionRotations[trendDirection]
-    : 0;
 
 interface DirectionArrowsProps {
   trendDirection: TrendDirectionString;
@@ -62,12 +41,11 @@ const DirectionArrows: React.FC<DirectionArrowsProps> = ({
 }) => {
   const theme = useTheme() as ThemeType;
   const effectiveColor = color || theme.textColor;
-  const iconName = useMemo(() => getIconName(trendDirection), [trendDirection]);
-  const iconCount = useMemo(
-    () => getIconCount(trendDirection),
-    [trendDirection],
-  );
-  const rotation = useMemo(() => getRotation(trendDirection), [trendDirection]);
+  const direction = glucoseDirection(trendDirection);
+  const unavailable = unavailableDirection(trendDirection);
+  const iconName = unavailable ? IconTypes.HEART : IconTypes.ARROW;
+  const iconCount = direction?.symbol.length ?? 1;
+  const rotation = direction?.rotation ?? (unavailable ? 270 : 0);
 
   return (
     <ArrowsContainer>
@@ -76,7 +54,7 @@ const DirectionArrows: React.FC<DirectionArrowsProps> = ({
           key={index}
           style={{
             shadowColor: effectiveColor,
-            shadowOffset: { width: 0, height: 0 },
+            shadowOffset: {width: 0, height: 0},
             shadowOpacity: 0.5,
             shadowRadius: 3,
           }}>
@@ -93,9 +71,11 @@ const DirectionArrows: React.FC<DirectionArrowsProps> = ({
 };
 
 DirectionArrows.propTypes = {
-  trendDirection: PropTypes.oneOf(
-    Object.keys(TrendDirectionRotations) as TrendDirectionString[],
-  ).isRequired,
+  trendDirection: PropTypes.oneOf([
+    ...glucoseDirections,
+    'NOT COMPUTABLE',
+    'RATE OUT OF RANGE',
+  ] as TrendDirectionString[]).isRequired,
   size: PropTypes.number,
   color: PropTypes.string,
 };

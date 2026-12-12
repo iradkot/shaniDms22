@@ -1,13 +1,11 @@
 package com.shanidms22.glucose
 
 import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.ComponentName
 import android.content.Intent
-import android.os.Bundle
 
-class GlucoseWidgetProvider : AppWidgetProvider() {
+class GlucoseWidgetProvider : BaseGlucoseWidgetProvider() {
   companion object {
     const val ACTION_SHOW_PAGE = "com.shanidms22.glucose.SHOW_SUMMARY_PAGE"
     const val ACTION_CYCLE_COMPARISON = "com.shanidms22.glucose.CYCLE_SUMMARY_COMPARISON"
@@ -40,35 +38,5 @@ class GlucoseWidgetProvider : AppWidgetProvider() {
     GlucoseSummaryWidgetPreferences.restore(context, oldWidgetIds, newWidgetIds)
     super.onRestored(context, oldWidgetIds, newWidgetIds)
     GlucoseWidgetUpdater.updateWidgets(context)
-  }
-
-  override fun onAppWidgetOptionsChanged(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) {
-    super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
-    GlucoseWidgetUpdater.updateWidgets(context)
-  }
-
-  override fun onUpdate(
-    context: Context,
-    appWidgetManager: AppWidgetManager,
-    appWidgetIds: IntArray,
-  ) {
-    super.onUpdate(context, appWidgetManager, appWidgetIds)
-    GlucoseSyncScheduler.scheduleFromPrefs(context)
-    GlucoseSyncScheduler.requestImmediateRefresh(context)
-    GlucoseWidgetUpdater.updateWidgets(context)
-  }
-
-  override fun onEnabled(context: Context) {
-    super.onEnabled(context)
-    GlucoseSyncScheduler.scheduleFromPrefs(context)
-    GlucoseSyncScheduler.requestImmediateRefresh(context)
-    GlucoseWidgetUpdater.updateWidgets(context)
-  }
-
-  override fun onDisabled(context: Context) {
-    super.onDisabled(context)
-    if (!GlucoseWidgetUpdater.hasActiveWidgets(context)) {
-      GlucoseSyncScheduler.cancel(context)
-    }
   }
 }

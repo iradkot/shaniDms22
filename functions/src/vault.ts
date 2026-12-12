@@ -1,4 +1,5 @@
-export type SupportedProvider = 'openai';
+import type {SupportedProvider} from './contracts';
+export type {SupportedProvider} from './contracts';
 
 export interface EncryptedEnvelope {
   readonly version: 1;
@@ -15,11 +16,40 @@ export interface EnvelopeCipher {
   decrypt(envelope: EncryptedEnvelope, associatedData: string): Promise<string>;
 }
 
-export interface VaultDocument {
+export interface EncryptedCredentialDocument {
   readonly version: 1;
-  readonly provider: SupportedProvider;
   readonly envelope: EncryptedEnvelope;
   readonly updatedAtIso: string;
+}
+
+/** Each repository must also check its own provider or kind before returning a document. */
+export const isEncryptedCredentialDocument = (
+  value: unknown,
+): value is EncryptedCredentialDocument & Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const document = value as Record<string, unknown>;
+  const envelope = document.envelope;
+  if (typeof envelope !== 'object' || envelope === null || Array.isArray(envelope)) {
+    return false;
+  }
+  const encrypted = envelope as Record<string, unknown>;
+  return (
+    document.version === 1 &&
+    typeof document.updatedAtIso === 'string' &&
+    encrypted.version === 1 &&
+    encrypted.algorithm === 'AES-256-GCM+KMS' &&
+    typeof encrypted.kmsKeyName === 'string' &&
+    typeof encrypted.encryptedDekBase64 === 'string' &&
+    typeof encrypted.ivBase64 === 'string' &&
+    typeof encrypted.ciphertextBase64 === 'string' &&
+    typeof encrypted.authTagBase64 === 'string'
+  );
+};
+
+export interface VaultDocument extends EncryptedCredentialDocument {
+  readonly provider: SupportedProvider;
 }
 
 export interface VaultRepository {

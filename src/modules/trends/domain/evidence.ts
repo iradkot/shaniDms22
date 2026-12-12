@@ -1,5 +1,9 @@
 import type {TrendsCoverageQuality, TrendsPeriod} from './overview';
-import {TrendsOverviewInputError, assertTrendsPeriod} from './sampleSet';
+import {
+  TrendsOverviewInputError,
+  assertTrendsPeriod,
+  assertTrendsTimeZoneOffset,
+} from './sampleSet';
 
 export type TrendsEvidenceFreshness =
   | 'current'
@@ -56,14 +60,7 @@ export const buildTrendsEvidenceMetadata = (
       'Trends evidence days with data must be a non-negative integer.',
     );
   }
-  if (
-    !Number.isInteger(input.timeZoneOffsetMinutes) ||
-    Math.abs(input.timeZoneOffsetMinutes) > 14 * 60
-  ) {
-    throw new TrendsOverviewInputError(
-      'The Trends evidence time-zone offset must be a whole number of minutes between -840 and 840.',
-    );
-  }
+  assertTrendsTimeZoneOffset(input.timeZoneOffsetMinutes);
   if (
     !Number.isFinite(input.targetRange.minMgDl) ||
     !Number.isFinite(input.targetRange.maxMgDl) ||

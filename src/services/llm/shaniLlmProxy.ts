@@ -2,7 +2,7 @@ import {getApp} from '@react-native-firebase/app';
 import {getAuth} from '@react-native-firebase/auth';
 import {capturePrivacyAuthorization} from '../../modules/privacy';
 
-import {NATIVE_RUNTIME_CONFIG} from 'app/platform/native/runtimeConfig';
+import {defaultBackendBaseUrl, normalizeBackendBaseUrl} from '../backend/backendBaseUrl';
 import {isE2E} from 'app/utils/e2e';
 import {utf8ByteLength} from 'app/utils/utf8ByteLength';
 import {
@@ -25,11 +25,6 @@ export interface ShaniLlmProxyRuntime {
   readonly getCurrentUserId?: () => string | null;
   readonly fetch: FetchLike;
 }
-
-type RuntimeGlobals = typeof globalThis & {
-  __SHANIDMS_BACKEND_URL__?: string;
-  process?: {env?: Readonly<Record<string, string | undefined>>};
-};
 
 const MAX_CHAT_REQUEST_BYTES = 512 * 1024;
 const MAX_PROXY_RESPONSE_BYTES = 160 * 1024;
@@ -92,53 +87,14 @@ export const serverVaultCredentialMarker = VAULT_MARKER;
 export const isServerVaultCredentialMarker = (value: unknown): boolean =>
   value === VAULT_MARKER;
 
-const firebaseFunctionsBaseUrl = (): string | undefined => {
-  try {
-    const projectId = getApp().options.projectId?.trim();
-    if (!projectId || !/^[a-z][a-z0-9-]{4,61}[a-z0-9]$/.test(projectId)) {
-      return undefined;
-    }
-    return `https://us-central1-${projectId}.cloudfunctions.net/shaniApi`;
-  } catch {
-    return undefined;
-  }
-};
-
-const configuredBaseUrl = (): string => {
-  const globals = globalThis as RuntimeGlobals;
-  const value =
-    runtimeOverride?.baseUrl ??
-    NATIVE_RUNTIME_CONFIG.backendBaseUrl ??
-    globals.__SHANIDMS_BACKEND_URL__ ??
-    globals.process?.env?.SHANIDMS_BACKEND_URL ??
-    firebaseFunctionsBaseUrl() ??
-    '';
-  const trimmed = value.trim().replace(/\/+$/, '');
-  if (!trimmed) {
-    throw new ShaniLlmProxyError(
+const configuredBaseUrl = (): string =>
+  normalizeBackendBaseUrl(
+    runtimeOverride?.baseUrl ?? defaultBackendBaseUrl(),
+    reason => new ShaniLlmProxyError(
       'backend_unconfigured',
-      'ShaniDms AI backend is not configured',
-    );
-  }
-  let url: URL;
-  try {
-    url = new URL(trimmed);
-  } catch {
-    throw new ShaniLlmProxyError(
-      'backend_unconfigured',
-      'ShaniDms AI backend URL is invalid',
-    );
-  }
-  const localDevelopmentHost =
-    url.hostname === 'localhost' || url.hostname === '127.0.0.1';
-  if (url.protocol !== 'https:' && !localDevelopmentHost) {
-    throw new ShaniLlmProxyError(
-      'backend_unconfigured',
-      'ShaniDms AI backend must use HTTPS',
-    );
-  }
-  return trimmed;
-};
+      'ShaniDms AI backend ' + reason,
+    ),
+  );
 
 const defaultIdToken = async (): Promise<string | null> => {
   const currentUser = getAuth(getApp()).currentUser;

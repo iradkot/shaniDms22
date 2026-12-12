@@ -1,3 +1,4 @@
+import {isRecord} from '../../../modules/shared/values';
 import {basalScheduleSeconds} from '../../../services/insulin/estimatedBasalProfile';
 import {WebApiError, type AuthenticatedWebApiClient} from '../api';
 import {
@@ -203,9 +204,6 @@ export const activateBrowserNightscoutStatusMonitor = (
     deactivateRechecks();
   };
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const validSourceId = (value: unknown): value is string =>
   typeof value === 'string' && /^[A-Za-z0-9._-]{1,160}$/.test(value);

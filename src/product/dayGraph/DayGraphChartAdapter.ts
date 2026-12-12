@@ -1,3 +1,7 @@
+import {
+  glucoseDirection,
+  unavailableDirection,
+} from '../../utils/glucose/direction';
 import type {
   DayGraphDataAvailability,
   DayGraphModel,
@@ -12,18 +16,6 @@ import {
 } from '../../utils/chartLoadSeries.utils';
 
 const MINUTE_MS = 60 * 1000;
-
-const TREND_DIRECTIONS = new Set<TrendDirectionString>([
-  'FortyFiveDown',
-  'FortyFiveUp',
-  'SingleDown',
-  'SingleUp',
-  'DoubleDown',
-  'DoubleUp',
-  'Flat',
-  'NOT COMPUTABLE',
-  'RATE OUT OF RANGE',
-]);
 
 export interface DayGraphChartAvailability {
   readonly activeInsulin: boolean;
@@ -51,9 +43,9 @@ const identityKey = (sourceId: string, recordId: string): string =>
   `${sourceId.length}:${sourceId}${recordId.length}:${recordId}`;
 
 const direction = (value: string | undefined): TrendDirectionString =>
-  value !== undefined && TREND_DIRECTIONS.has(value as TrendDirectionString)
-    ? (value as TrendDirectionString)
-    : 'NOT COMPUTABLE';
+  unavailableDirection(value)
+    ? value
+    : glucoseDirection(value)?.name ?? 'NOT COMPUTABLE';
 
 const toBgSamples = (model: DayGraphModel): BgSample[] =>
   model.glucoseSamples.map(sample => ({

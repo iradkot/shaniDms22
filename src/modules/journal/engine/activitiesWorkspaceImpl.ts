@@ -19,19 +19,25 @@ import {
   journalOk,
 } from '../contracts/result';
 import type {JournalResult} from '../contracts/result';
+import {areExactExternalDuplicates} from '../domain/externalRecords';
 import {
-  areExactExternalDuplicates,
-  parseExternalActivityRecordSnapshot,
-  parseExternalTreatmentRecordSnapshot,
-} from '../domain/externalRecords';
-import type {
-  ExternalRecordAvailability,
-  ExternalRecordSnapshot,
-  ReadLinkedExternalRecordResult,
-} from '../domain/externalRecords';
+  validNow,
+  nextConflictId,
+  parseConflictTarget,
+  parseTransferUndo,
+  revisionConflict,
+} from './workspaceValidation';
+import {
+  readCandidates,
+  readExternalLink,
+  refreshedAvailability,
+  linkRevisionConflict,
+  validateTransferOwnership,
+  conflictingLinkFields,
+  transferRevisionError,
+} from './linkedRecords';
 import {
   parseActivityEntryId,
-  parseJournalConflictId,
   parseRevision,
 } from '../domain/identifiers';
 import type {ActivityEntryId} from '../domain/identifiers';
@@ -65,6 +71,7 @@ import {
   validateJournalListQuery,
 } from './operationHelpers';
 import {
+  parseExternalReference,
   parseActivityLinkInput,
   sanitizeActivityCandidates,
 } from './externalValidation';
@@ -75,7 +82,6 @@ import {
   findActivityConflictRecord,
   inspectActivityConflictRecords,
   prepareActivityConflictProposal,
-  parseConflictExternalReference,
 } from './conflictResolution';
 
 const activityNotFound = <T>(activityId: ActivityEntryId): JournalResult<T> =>
@@ -84,20 +90,6 @@ const activityNotFound = <T>(activityId: ActivityEntryId): JournalResult<T> =>
     message: `Activity ${activityId} was not found.`,
     retryable: false,
     entity: 'activity',
-  });
-
-const revisionConflict = <T>(
-  runtime: JournalWorkspaceRuntime,
-  activity: ActivitySnapshot,
-  expectedRevision: ActivitySnapshot['revision'],
-): JournalResult<T> =>
-  journalError({
-    code: JOURNAL_ERROR_CODES.REVISION_CONFLICT,
-    message: 'This activity changed after it was opened.',
-    retryable: false,
-    expected: expectedRevision,
-    actual: activity.revision,
-    conflictingFields: runtime.conflictingFields(activity.id, expectedRevision),
   });
 
 const currentActivity = (
@@ -122,14 +114,6 @@ const currentActivity = (
     return revisionConflict(runtime, activity, parsedRevision.value);
   }
   return journalOk(activity);
-};
-
-const validNow = (runtime: JournalWorkspaceRuntime): number => {
-  const now = runtime.dependencies.clock.now();
-  if (!Number.isSafeInteger(now) || now <= 0) {
-    throw new Error('Journal clock returned an invalid timestamp.');
-  }
-  return now;
 };
 
 const committedActivities = (
@@ -166,45 +150,57 @@ const committedActivityById = (
   return activity;
 };
 
-const lastKnownSnapshot = (
-  link: ActivityExternalEventLink,
-): ExternalRecordSnapshot | undefined =>
-  link.external.kind === 'available'
-    ? link.external.snapshot
-    : link.external.lastKnown;
+const activityExternalLink = (
+  input: LinkActivityExternalEventInput,
+  now: number,
+): ActivityExternalEventLink =>
+  ({
+    record: input.record,
+    role: input.role,
+    linkedAt: now,
+    external: {
+      kind: 'available',
+      checkedAt: now,
+      snapshot: input.snapshot,
+    },
+  } as ActivityExternalEventLink);
 
-const validateRefreshedActivitySnapshot = (
-  link: ActivityExternalEventLink,
-  result: ReadLinkedExternalRecordResult,
-): JournalResult<ExternalRecordAvailability<ExternalRecordSnapshot>> => {
-  if (result.kind === 'unavailable') {
-    const lastKnown = lastKnownSnapshot(link);
-    return journalOk({
-      kind: 'unavailable',
-      checkedAt: 0,
-      reason: result.reason,
-      ...(lastKnown === undefined ? {} : {lastKnown}),
-    });
+const activityLinkMutation = (
+  current: ActivitySnapshot,
+  externalLinks: ActivitySnapshot['externalLinks'],
+  now: number,
+) => {
+  const snapshot: ActivitySnapshot = {
+    ...current,
+    revision: nextRevision(current.revision),
+    updatedAt: now,
+    externalLinks,
+  };
+  return {
+    kind: 'activity',
+    snapshot,
+    baseRevision: current.revision,
+    changedFields: ['externalLinks'],
+  } as const;
+};
+
+const commitActivityLinks = async (
+  runtime: JournalWorkspaceRuntime,
+  current: ActivitySnapshot,
+  externalLinks: ActivitySnapshot['externalLinks'],
+  now: number,
+): Promise<JournalResult<ActivitySnapshot>> => {
+  const mutation = activityLinkMutation(current, externalLinks, now);
+  const issues = validateActivitySnapshot(mutation.snapshot);
+  if (issues.length > 0) {
+    return invalidInput(issues);
   }
-  if (!areExactExternalDuplicates(result.record, link.record)) {
-    return journalError({
-      code: JOURNAL_ERROR_CODES.SYNC_FAILED,
-      message: 'Nightscout returned a different external record identity.',
-      retryable: true,
-    });
+  try {
+    const committed = await runtime.commitMutations([mutation]);
+    return journalOk(committedActivity(committed));
+  } catch (error) {
+    return storageFailure(error);
   }
-  const parsed =
-    link.role.kind === 'activity'
-      ? parseExternalActivityRecordSnapshot(result.snapshot)
-      : parseExternalTreatmentRecordSnapshot(result.snapshot);
-  if (!parsed.ok) {
-    return journalError({
-      code: JOURNAL_ERROR_CODES.SYNC_FAILED,
-      message: 'Nightscout returned an invalid linked record.',
-      retryable: true,
-    });
-  }
-  return journalOk({kind: 'available', checkedAt: 0, snapshot: parsed.value});
 };
 
 const activityRevisionProposal = (
@@ -270,16 +266,8 @@ const persistActivityConflict = async (
   proposal: ActivityConflictProposal,
 ): Promise<JournalResult<ActivitySnapshot>> => {
   const now = validNow(runtime);
-  const rawConflictId = runtime.dependencies.ids.nextOperationId().trim();
-  if (rawConflictId.length === 0) {
-    return storageFailure(new Error('Journal conflict IDs cannot be empty.'));
-  }
-  const conflictId = parseJournalConflictId(`conflict_${rawConflictId}`, [
-    'conflictId',
-  ]);
-  if (!conflictId.ok) {
-    return storageFailure(new Error('Journal conflict IDs cannot be empty.'));
-  }
+  const conflictId = nextConflictId(runtime);
+  if (!conflictId.ok) return conflictId;
   const conflict: JournalFieldConflictRecord = {
     entityKind: 'activity',
     conflictId: conflictId.value,
@@ -550,43 +538,16 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
   async findLinkCandidates(
     input: FindActivityLinkCandidatesInput,
   ): Promise<JournalResult<readonly ActivityExternalCandidate[]>> {
-    if (
-      !Number.isSafeInteger(input.nearStartedAt) ||
-      input.nearStartedAt <= 0 ||
-      (input.beforeMs !== undefined && input.beforeMs < 0) ||
-      (input.afterMs !== undefined && input.afterMs < 0)
-    ) {
-      return invalidInput([
-        validationIssue([], 'The candidate search window is invalid.'),
-      ]);
-    }
-    const reader = this.runtime.dependencies.externalRecords;
-    if (reader === undefined) {
-      return journalOk<readonly ActivityExternalCandidate[]>([]);
-    }
-    try {
-      const result = await reader.findActivityCandidates(this.scope, input);
-      if (!result.ok) {
-        return result;
-      }
-      const sanitized = sanitizeActivityCandidates(
-        result.value,
-        this.scope.nightscoutSourceId,
-      );
-      return sanitized.issues.length === 0
-        ? journalOk(sanitized.activities)
-        : journalError({
-            code: JOURNAL_ERROR_CODES.SYNC_FAILED,
-            message: 'Nightscout returned invalid link candidates.',
-            retryable: true,
-          });
-    } catch {
-      return journalError({
-        code: JOURNAL_ERROR_CODES.OFFLINE,
-        message: 'Nightscout link candidates are unavailable.',
-        retryable: true,
-      });
-    }
+    return readCandidates<ActivityExternalCandidate>(
+      this.runtime.dependencies.externalRecords,
+      input.nearStartedAt,
+      input,
+      reader => reader.findActivityCandidates(this.scope, input),
+      items => {
+        const result = sanitizeActivityCandidates(items, this.scope.nightscoutSourceId);
+        return result.issues.length === 0 ? result.activities : undefined;
+      },
+    );
   }
 
   async linkExternalEvent(
@@ -606,26 +567,24 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
         return currentResult;
       }
       const current = currentResult.value;
-      if (linkInput.expectedRevision < current.revision) {
-        const conflicts = this.runtime.conflictingFieldsFor(
-          current.id,
+      const conflicts = conflictingLinkFields(
+        this.runtime,
+        current,
+        linkInput.expectedRevision,
+      );
+      if (conflicts.length > 0) {
+        return persistActivityConflict(
+          this.runtime,
+          current,
           linkInput.expectedRevision,
-          ['externalLinks'],
+          conflicts,
+          {
+            kind: 'activity_link_external_event',
+            record: linkInput.record,
+            snapshot: linkInput.snapshot,
+            role: linkInput.role,
+          } as ActivityConflictProposal,
         );
-        if (conflicts.length > 0) {
-          return persistActivityConflict(
-            this.runtime,
-            current,
-            linkInput.expectedRevision,
-            conflicts,
-            {
-              kind: 'activity_link_external_event',
-              record: linkInput.record,
-              snapshot: linkInput.snapshot,
-              role: linkInput.role,
-            } as ActivityConflictProposal,
-          );
-        }
       }
       const linkedEntryId = this.runtime.findLinkedActivity(linkInput.record);
       if (linkedEntryId !== undefined) {
@@ -637,46 +596,19 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
         });
       }
       const now = validNow(this.runtime);
-      const link: ActivityExternalEventLink = {
-        record: linkInput.record,
-        role: linkInput.role,
-        linkedAt: now,
-        external: {
-          kind: 'available',
-          checkedAt: now,
-          snapshot: linkInput.snapshot,
-        },
-      } as ActivityExternalEventLink;
-      const snapshot: ActivitySnapshot = {
-        ...current,
-        revision: nextRevision(current.revision),
-        updatedAt: now,
-        externalLinks: [...current.externalLinks, link],
-      };
-      const issues = validateActivitySnapshot(snapshot);
-      if (issues.length > 0) {
-        return invalidInput(issues);
-      }
-      try {
-        const committed = await this.runtime.commitMutations([
-          {
-            kind: 'activity',
-            snapshot,
-            baseRevision: current.revision,
-            changedFields: ['externalLinks'],
-          },
-        ]);
-        return journalOk(committedActivity(committed));
-      } catch (error) {
-        return storageFailure(error);
-      }
+      return commitActivityLinks(
+        this.runtime,
+        current,
+        [...current.externalLinks, activityExternalLink(linkInput, now)],
+        now,
+      );
     });
   }
 
   async unlinkExternalEvent(
     input: UnlinkActivityExternalEventInput,
   ): Promise<JournalResult<ActivitySnapshot>> {
-    const parsedRecord = parseConflictExternalReference(
+    const parsedRecord = parseExternalReference(
       input.record,
       this.scope.nightscoutSourceId,
       ['record'],
@@ -694,24 +626,22 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
         return currentResult;
       }
       const current = currentResult.value;
-      if (unlinkInput.expectedRevision < current.revision) {
-        const conflicts = this.runtime.conflictingFieldsFor(
-          current.id,
+      const conflicts = conflictingLinkFields(
+        this.runtime,
+        current,
+        unlinkInput.expectedRevision,
+      );
+      if (conflicts.length > 0) {
+        return persistActivityConflict(
+          this.runtime,
+          current,
           unlinkInput.expectedRevision,
-          ['externalLinks'],
+          conflicts,
+          {
+            kind: 'activity_unlink_external_event',
+            record: unlinkInput.record,
+          },
         );
-        if (conflicts.length > 0) {
-          return persistActivityConflict(
-            this.runtime,
-            current,
-            unlinkInput.expectedRevision,
-            conflicts,
-            {
-              kind: 'activity_unlink_external_event',
-              record: unlinkInput.record,
-            },
-          );
-        }
       }
       const externalLinks = current.externalLinks.filter(
         link => !areExactExternalDuplicates(link.record, unlinkInput.record),
@@ -724,33 +654,19 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
           entity: 'external_record',
         });
       }
-      const now = validNow(this.runtime);
-      const snapshot: ActivitySnapshot = {
-        ...current,
-        revision: nextRevision(current.revision),
-        updatedAt: now,
+      return commitActivityLinks(
+        this.runtime,
+        current,
         externalLinks,
-      };
-      try {
-        const committed = await this.runtime.commitMutations([
-          {
-            kind: 'activity',
-            snapshot,
-            baseRevision: current.revision,
-            changedFields: ['externalLinks'],
-          },
-        ]);
-        return journalOk(committedActivity(committed));
-      } catch (error) {
-        return storageFailure(error);
-      }
+        validNow(this.runtime),
+      );
     });
   }
 
   async refreshExternalEvent(
     input: RefreshActivityExternalEventInput,
   ): Promise<JournalResult<ActivitySnapshot>> {
-    const parsedRecord = parseConflictExternalReference(
+    const parsedRecord = parseExternalReference(
       input.record,
       this.scope.nightscoutSourceId,
       ['record'],
@@ -770,32 +686,7 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
         entity: 'external_record',
       });
     }
-    const lastKnown = lastKnownSnapshot(initialLink);
-    if (lastKnown === undefined) {
-      return journalError({
-        code: JOURNAL_ERROR_CODES.EXTERNAL_RECORD_UNAVAILABLE,
-        message: 'The linked record has no last-known snapshot to refresh.',
-        retryable: true,
-      });
-    }
-    let read: ReadLinkedExternalRecordResult;
-    const reader = this.runtime.dependencies.externalRecords;
-    if (reader === undefined) {
-      read = {kind: 'unavailable', reason: 'source_unavailable'};
-    } else {
-      try {
-        const result = await reader.readLinkedRecord(this.scope, {
-          record: parsedRecord.value,
-          lastKnown,
-        });
-        read = result.ok
-          ? result.value
-          : {kind: 'unavailable', reason: 'source_unavailable'};
-      } catch {
-        read = {kind: 'unavailable', reason: 'source_unavailable'};
-      }
-    }
-    const validated = validateRefreshedActivitySnapshot(initialLink, read);
+    const validated = await readExternalLink(this.runtime, initialLink, parsedRecord.value);
     if (!validated.ok) {
       return validated;
     }
@@ -806,14 +697,7 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
         return currentResult;
       }
       const current = currentResult.value;
-      if (
-        input.expectedRevision < current.revision &&
-        this.runtime.conflictingFieldsFor(
-          current.id,
-          input.expectedRevision,
-          ['externalLinks'],
-        ).length > 0
-      ) {
+      if (linkRevisionConflict(this.runtime, current, input.expectedRevision)) {
         return revisionConflict(this.runtime, current, input.expectedRevision);
       }
       const currentLink = current.externalLinks.find(link =>
@@ -828,21 +712,7 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
         });
       }
       const now = validNow(this.runtime);
-      const external =
-        validated.value.kind === 'available'
-          ? {
-              kind: 'available' as const,
-              checkedAt: now,
-              snapshot: validated.value.snapshot,
-            }
-          : {
-              kind: 'unavailable' as const,
-              checkedAt: now,
-              reason: validated.value.reason,
-              ...(lastKnownSnapshot(currentLink) === undefined
-                ? {}
-                : {lastKnown: lastKnownSnapshot(currentLink)}),
-            };
+      const external = refreshedAvailability(currentLink, validated.value, now);
       const refreshedLink = {
         ...currentLink,
         external,
@@ -852,29 +722,7 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
           ? refreshedLink
           : link,
       );
-      const snapshot = {
-        ...current,
-        revision: nextRevision(current.revision),
-        updatedAt: now,
-        externalLinks,
-      } as ActivitySnapshot;
-      const issues = validateActivitySnapshot(snapshot);
-      if (issues.length > 0) {
-        return invalidInput(issues);
-      }
-      try {
-        const committed = await this.runtime.commitMutations([
-          {
-            kind: 'activity',
-            snapshot,
-            baseRevision: current.revision,
-            changedFields: ['externalLinks'],
-          },
-        ]);
-        return journalOk(committedActivity(committed));
-      } catch (error) {
-        return storageFailure(error);
-      }
+      return commitActivityLinks(this.runtime, current, externalLinks, now);
     });
   }
 
@@ -930,31 +778,14 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
         return destinationResult;
       }
       const destination = destinationResult.value;
-      if (sourceRevision.value > source.revision) {
-        return revisionConflict(this.runtime, source, sourceRevision.value);
-      }
-      if (
-        (sourceRevision.value < source.revision &&
-          this.runtime.conflictingFieldsFor(
-            source.id,
-            sourceRevision.value,
-            ['externalLinks'],
-          ).length > 0) ||
-        (linkInput.expectedRevision < destination.revision &&
-          this.runtime.conflictingFieldsFor(
-            destination.id,
-            linkInput.expectedRevision,
-            ['externalLinks'],
-          ).length > 0)
-      ) {
-        return sourceRevision.value < source.revision
-          ? revisionConflict(this.runtime, source, sourceRevision.value)
-          : revisionConflict(
-              this.runtime,
-              destination,
-              linkInput.expectedRevision,
-            );
-      }
+      const revisionError = transferRevisionError(
+        this.runtime,
+        source,
+        sourceRevision.value,
+        destination,
+        linkInput.expectedRevision,
+      );
+      if (revisionError) return revisionError;
       const sourceLink = source.externalLinks.find(link =>
         areExactExternalDuplicates(link.record, linkInput.record),
       );
@@ -979,49 +810,23 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
       const sourceLinks = source.externalLinks.filter(
         link => !areExactExternalDuplicates(link.record, linkInput.record),
       );
-      const destinationLink = {
-        record: linkInput.record,
-        role: linkInput.role,
-        linkedAt: now,
-        external: {
-          kind: 'available',
-          checkedAt: now,
-          snapshot: linkInput.snapshot,
-        },
-      } as ActivityExternalEventLink;
-      const nextSource = {
-        ...source,
-        revision: nextRevision(source.revision),
-        updatedAt: now,
-        externalLinks: sourceLinks,
-      } as ActivitySnapshot;
-      const nextDestination = {
-        ...destination,
-        revision: nextRevision(destination.revision),
-        updatedAt: now,
-        externalLinks: [...destination.externalLinks, destinationLink],
-      } as ActivitySnapshot;
+      const nextSource = activityLinkMutation(source, sourceLinks, now);
+      const nextDestination = activityLinkMutation(
+        destination,
+        [...destination.externalLinks, activityExternalLink(linkInput, now)],
+        now,
+      );
       const issues = [
-        ...validateActivitySnapshot(nextSource),
-        ...validateActivitySnapshot(nextDestination),
+        ...validateActivitySnapshot(nextSource.snapshot),
+        ...validateActivitySnapshot(nextDestination.snapshot),
       ];
       if (issues.length > 0) {
         return invalidInput(issues);
       }
       try {
         const committed = await this.runtime.commitMutations([
-          {
-            kind: 'activity',
-            snapshot: nextSource,
-            baseRevision: source.revision,
-            changedFields: ['externalLinks'],
-          },
-          {
-            kind: 'activity',
-            snapshot: nextDestination,
-            baseRevision: destination.revision,
-            changedFields: ['externalLinks'],
-          },
+          nextSource,
+          nextDestination,
         ]);
         const committedSource = committedActivityById(committed, source.id);
         const committedDestination = committedActivityById(
@@ -1061,142 +866,56 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
       receipt.destinationActivityId,
       ['destinationActivityId'],
     );
-    const sourceRevision = parseRevision(receipt.sourceRevisionAfterTransfer, [
-      'sourceRevisionAfterTransfer',
-    ]);
-    const destinationRevision = parseRevision(
-      receipt.destinationRevisionAfterTransfer,
-      ['destinationRevisionAfterTransfer'],
-    );
-    const parsedRecord = parseConflictExternalReference(
-      receipt.previousSourceLink.record,
-      this.scope.nightscoutSourceId,
-      ['previousSourceLink', 'record'],
-    );
-    if (
-      !sourceId.ok ||
-      !destinationId.ok ||
-      !sourceRevision.ok ||
-      !destinationRevision.ok ||
-      !parsedRecord.ok ||
-      (sourceId.ok && destinationId.ok && sourceId.value === destinationId.value)
-    ) {
-      return invalidInput([
-        ...(!sourceId.ok ? sourceId.issues : []),
-        ...(!destinationId.ok ? destinationId.issues : []),
-        ...(!sourceRevision.ok ? sourceRevision.issues : []),
-        ...(!destinationRevision.ok ? destinationRevision.issues : []),
-        ...(!parsedRecord.ok ? parsedRecord.issues : []),
-        ...(sourceId.ok &&
-        destinationId.ok &&
-        sourceId.value === destinationId.value
-          ? [
-              validationIssue(
-                ['destinationActivityId'],
-                'The receipt is invalid.',
-              ),
-            ]
-          : []),
-      ]);
-    }
+    const parsed = parseTransferUndo(receipt, sourceId, destinationId, this.scope.nightscoutSourceId);
+    if (!parsed.ok) return parsed;
+    const {source, destination, sourceRevision, destinationRevision, record} = parsed.value;
     return this.runtime.runMutation(async () => {
-      const originalSource = this.runtime.getActivitySnapshot(sourceId.value);
+      const originalSource = this.runtime.getActivitySnapshot(source);
       const previousDestination = this.runtime.getActivitySnapshot(
-        destinationId.value,
+        destination,
       );
       if (originalSource === undefined) {
         return activityNotFound<ActivityExternalTransferUndoResult>(
-          sourceId.value,
+          source,
         );
       }
       if (previousDestination === undefined) {
         return activityNotFound<ActivityExternalTransferUndoResult>(
-          destinationId.value,
+          destination,
         );
       }
-      if (
-        sourceRevision.value > originalSource.revision ||
-        (sourceRevision.value < originalSource.revision &&
-          this.runtime.conflictingFieldsFor(
-            originalSource.id,
-            sourceRevision.value,
-            ['externalLinks'],
-          ).length > 0)
-      ) {
-        return revisionConflict(
-          this.runtime,
-          originalSource,
-          sourceRevision.value,
-        );
+      if (linkRevisionConflict(this.runtime, originalSource, sourceRevision)) {
+        return revisionConflict(this.runtime, originalSource, sourceRevision);
       }
-      if (
-        destinationRevision.value > previousDestination.revision ||
-        (destinationRevision.value < previousDestination.revision &&
-          this.runtime.conflictingFieldsFor(
-            previousDestination.id,
-            destinationRevision.value,
-            ['externalLinks'],
-          ).length > 0)
-      ) {
-        return revisionConflict(
-          this.runtime,
-          previousDestination,
-          destinationRevision.value,
-        );
+      if (linkRevisionConflict(this.runtime, previousDestination, destinationRevision)) {
+        return revisionConflict(this.runtime, previousDestination, destinationRevision);
       }
-      if (
-        originalSource.externalLinks.some(link =>
-          areExactExternalDuplicates(link.record, parsedRecord.value),
-        ) ||
-        !previousDestination.externalLinks.some(link =>
-          areExactExternalDuplicates(link.record, parsedRecord.value),
-        )
-      ) {
-        return journalError({
-          code: JOURNAL_ERROR_CODES.EXTERNAL_RECORD_UNAVAILABLE,
-          message: 'The transferred link changed and cannot be undone safely.',
-          retryable: false,
-        });
-      }
+      const error = validateTransferOwnership(originalSource, previousDestination, record);
+      if (error) return error;
       const now = validNow(this.runtime);
-      const restoredSource = {
-        ...originalSource,
-        revision: nextRevision(originalSource.revision),
-        updatedAt: now,
-        externalLinks: [
-          ...originalSource.externalLinks,
-          receipt.previousSourceLink,
-        ],
-      } as ActivitySnapshot;
-      const restoredDestination = {
-        ...previousDestination,
-        revision: nextRevision(previousDestination.revision),
-        updatedAt: now,
-        externalLinks: previousDestination.externalLinks.filter(
-          link => !areExactExternalDuplicates(link.record, parsedRecord.value),
+      const restoredSource = activityLinkMutation(
+        originalSource,
+        [...originalSource.externalLinks, receipt.previousSourceLink],
+        now,
+      );
+      const restoredDestination = activityLinkMutation(
+        previousDestination,
+        previousDestination.externalLinks.filter(
+          link => !areExactExternalDuplicates(link.record, record),
         ),
-      } as ActivitySnapshot;
+        now,
+      );
       const issues = [
-        ...validateActivitySnapshot(restoredSource),
-        ...validateActivitySnapshot(restoredDestination),
+        ...validateActivitySnapshot(restoredSource.snapshot),
+        ...validateActivitySnapshot(restoredDestination.snapshot),
       ];
       if (issues.length > 0) {
         return invalidInput(issues);
       }
       try {
         const committed = await this.runtime.commitMutations([
-          {
-            kind: 'activity',
-            snapshot: restoredDestination,
-            baseRevision: previousDestination.revision,
-            changedFields: ['externalLinks'],
-          },
-          {
-            kind: 'activity',
-            snapshot: restoredSource,
-            baseRevision: originalSource.revision,
-            changedFields: ['externalLinks'],
-          },
+          restoredDestination,
+          restoredSource,
         ]);
         return journalOk({
           source: committedActivityById(committed, previousDestination.id),
@@ -1233,49 +952,25 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
     input: ResolveActivityConflictInput,
   ): Promise<JournalResult<ActivitySnapshot>> {
     const parsedId = parseActivityEntryId(input.activityId, ['activityId']);
-    const parsedConflictId = parseJournalConflictId(input.conflictId, [
-      'conflictId',
-    ]);
-    const parsedRevision = parseRevision(input.expectedRevision, [
-      'expectedRevision',
-    ]);
-    if (
-      !parsedId.ok ||
-      !parsedConflictId.ok ||
-      !parsedRevision.ok ||
-      (input.decision !== 'keep_current' && input.decision !== 'apply_proposed')
-    ) {
-      return invalidInput([
-        ...(!parsedId.ok ? parsedId.issues : []),
-        ...(!parsedConflictId.ok ? parsedConflictId.issues : []),
-        ...(!parsedRevision.ok ? parsedRevision.issues : []),
-        ...(input.decision !== 'keep_current' &&
-        input.decision !== 'apply_proposed'
-          ? [
-              validationIssue(
-                ['decision'],
-                'Expected keep_current or apply_proposed.',
-              ),
-            ]
-          : []),
-      ]);
-    }
+    const target = parseConflictTarget(parsedId, input);
+    if (!target.ok) return target;
+    const {id, revision, conflictId} = target.value;
     return this.runtime.runMutation(async () => {
-      const current = this.runtime.getActivitySnapshot(parsedId.value);
+      const current = this.runtime.getActivitySnapshot(id);
       if (current === undefined) {
-        return activityNotFound(parsedId.value);
+        return activityNotFound(id);
       }
-      if (parsedRevision.value !== current.revision) {
-        return revisionConflict(this.runtime, current, parsedRevision.value);
+      if (revision !== current.revision) {
+        return revisionConflict(this.runtime, current, revision);
       }
       const conflict = findActivityConflictRecord(
         this.runtime.getActivityConflicts(current.id),
-        parsedConflictId.value,
+        conflictId,
       );
       if (conflict === undefined) {
         return journalError({
           code: JOURNAL_ERROR_CODES.NOT_FOUND,
-          message: `Conflict ${parsedConflictId.value} was not found.`,
+          message: `Conflict ${conflictId} was not found.`,
           retryable: false,
           entity: 'conflict',
         });

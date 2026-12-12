@@ -219,6 +219,61 @@ describe('External Event live-link lifecycle', () => {
     });
   });
 
+  it('recomputes reported carbs on unlink and omits the last derived value after reopening', async () => {
+    const store = new AtomicStore();
+    const workspace = await openWorkspace({store});
+    const mealStart = 1_800_000_100_000;
+    const captured = await workspace.meals.capture({
+      mealStart,
+      mealCarbohydrates: {kind: 'meal_carbohydrates', grams: 45},
+    });
+    if (!captured.ok) throw new Error(captured.error.message);
+    const mealId = captured.value.id;
+    const first = record('first-carb');
+    const last = record('last-carb');
+    let current = captured.value;
+    for (const linkedRecord of [first, last]) {
+      const linked = await workspace.meals.linkExternalEvent({
+        mealId,
+        expectedRevision: current.revision,
+        record: linkedRecord,
+        snapshot: {
+          kind: 'carbohydrate',
+          externalCarbTime: mealStart,
+          carbohydratesGrams: 12,
+        },
+        role: {kind: 'reported_carbohydrate', purpose: 'meal'},
+      });
+      if (!linked.ok) throw new Error(linked.error.message);
+      current = linked.value;
+    }
+    expect(current.reportedCarbohydrates?.totalGrams).toBe(24);
+
+    const partial = await workspace.meals.unlinkExternalEvent({
+      mealId,
+      expectedRevision: current.revision,
+      record: first,
+    });
+    if (!partial.ok) throw new Error(partial.error.message);
+    expect(partial.value.reportedCarbohydrates).toMatchObject({
+      componentCount: 1,
+      totalGrams: 12,
+    });
+
+    const removed = await workspace.meals.unlinkExternalEvent({
+      mealId,
+      expectedRevision: partial.value.revision,
+      record: last,
+    });
+    if (!removed.ok) throw new Error(removed.error.message);
+    expect(removed.value).not.toHaveProperty('reportedCarbohydrates');
+    expect(removed.value.mealCarbohydrates).toEqual(captured.value.mealCarbohydrates);
+    expect(removed.value.externalLinks).toEqual([]);
+
+    const reopened = await openWorkspace({store});
+    expect(reopened.meals.getSnapshot(mealId)).toEqual(removed.value);
+  });
+
   it('transfers a stable meal link only after confirmation and can undo the atomic transfer', async () => {
     const store = new AtomicStore();
     const workspace = await openWorkspace({store});

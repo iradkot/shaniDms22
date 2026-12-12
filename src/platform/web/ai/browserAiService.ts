@@ -1,3 +1,4 @@
+import {isRecord} from '../../../modules/shared/values';
 import type {AiConversationMessage} from '../../../modules/ai';
 import {WebApiError, type AuthenticatedWebApiClient} from '../api';
 
@@ -8,9 +9,6 @@ const invalidResponse = () =>
     'invalid_response',
     'The AI server returned an invalid response.',
   );
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export class BrowserAiService {
   constructor(

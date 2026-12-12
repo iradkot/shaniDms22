@@ -4,13 +4,11 @@ import {
 } from '../../../api/apiRequests';
 import type {JournalWorkspace} from '../../../modules/journal';
 import {
-  buildTherapyContextSnapshot,
   type TherapyContextDataSource,
   type TrendsDataSource,
   type TrendsRangeThresholds,
 } from '../../../modules/trends';
-import {projectNightscoutTherapyContext} from '../../nightscout/therapyContextProjection';
-import {buildRecordedInsulinSummary} from '../../../services/insulin/recordedInsulin';
+import {buildNightscoutTherapyContext} from '../../nightscout/therapyContextProjection';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -49,50 +47,14 @@ export const createNativeTherapyContextDataSource = (
           new Date(period.endMs - 1),
         ),
       ]);
-      if (
-        treatmentRange.freshness.kind !== 'fresh' ||
-        treatmentRange.complete === false
-      ) {
-        throw new Error(
-          'Therapy Context requires fresh, complete treatment history.',
-        );
-      }
-      const projected = projectNightscoutTherapyContext(treatmentRange.records);
-      const timeRange = {
-        fromInclusive: period.startMs,
-        toExclusive: period.endMs,
-      };
-      const meals =
-        dependencies.journal?.meals.getListSnapshot({timeRange}).items ?? [];
-      const activities =
-        dependencies.journal?.activities.getListSnapshot({timeRange}).items ??
-        [];
-      return buildTherapyContextSnapshot({
+      return buildNightscoutTherapyContext({
         period,
+        treatmentRange,
         glucoseSamples: glucose.samples,
         sourceReliability:
           glucose.freshness.kind === 'fresh' ? 'reliable' : 'unverified',
-        treatments: projected.treatments,
-        recordedInsulin: buildRecordedInsulinSummary(
-          treatmentRange.records,
-          period,
-          treatmentRange.freshness.fetchedAtMs,
-        ),
-        mealStartedAtMs: meals.map(meal => meal.mealStart),
-        activities: activities.map(activity => ({
-          startedAtMs: activity.startedAt,
-          ...(activity.endedAt === undefined
-            ? {}
-            : {endedAtMs: activity.endedAt}),
-        })),
-        modeChanges: projected.modeChanges,
-        timeZoneOffsetMinutes: -new Date().getTimezoneOffset(),
-        ...(dependencies.thresholds === undefined
-          ? {}
-          : {
-              targetMinMgDl: dependencies.thresholds.targetMinMgDl,
-              targetMaxMgDl: dependencies.thresholds.targetMaxMgDl,
-            }),
+        journal: dependencies.journal,
+        thresholds: dependencies.thresholds,
       });
     },
   };

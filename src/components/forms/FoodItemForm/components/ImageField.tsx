@@ -1,4 +1,3 @@
-import * as S from 'app/components/forms/FoodItemForm/FoodItemForm.styles';
 import React, {useMemo} from 'react';
 import {NavigationProp} from '@react-navigation/native';
 import {PhotoFile} from 'react-native-vision-camera';

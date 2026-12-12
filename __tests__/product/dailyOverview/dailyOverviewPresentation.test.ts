@@ -2,8 +2,19 @@ import {
   formatBasalCoverage,
   formatDailyPeriodLabel,
   formatDailyWindow,
+  formatInsulinChange,
+  formatInsulinUnits,
   recordedInsulinDisplay,
 } from 'app/product/dailyOverview/dailyOverviewPresentation';
+
+describe('insulin presentation', () => {
+  it('uses the same precision for doses and signed comparisons', () => {
+    expect(formatInsulinUnits(20.25)).toBe('20.25 U');
+    expect(formatInsulinChange(1.1)).toBe('+1.1 U');
+    expect(formatInsulinChange(-1.1)).toBe('−1.1 U');
+    expect(formatInsulinChange(-0.004)).toBe('0 U');
+  });
+});
 
 describe('daily period labels', () => {
   it('labels a complete historical day through24:00, not the next day00:00', () => {

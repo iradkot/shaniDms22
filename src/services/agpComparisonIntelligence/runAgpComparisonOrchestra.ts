@@ -1,6 +1,7 @@
 import type {LlmChatMessage, LlmProvider} from 'app/services/llm/llmTypes';
 
 import {analyzeAgpSegments} from './agpSegmentAnalyzer';
+import {hasEnoughCoverage} from './comparisonMetrics';
 import {analyzeCorrections} from './correctionAnalyzer';
 import {analyzeLoopContext} from './loopContextAnalyzer';
 import {analyzeMealComparisons} from './mealComparisonAnalyzer';
@@ -190,9 +191,6 @@ function buildSummary(
   evidence: AgpComparisonEvidence,
   language: 'he' | 'en',
 ) {
-  const limitedCoverage =
-    evidence.dataQuality.currentCoveragePct < 70 ||
-    evidence.dataQuality.previousCoveragePct < 70;
   if (!insights.length) {
     return language === 'he'
       ? 'לא נמצאו הבדלים משמעותיים מספיק להסבר אוטומטי בין התקופות.'
@@ -204,7 +202,7 @@ function buildSummary(
     language === 'he'
       ? `נמצאו ${count} הבדלים שווים בדיקה בין התקופות. כל ממצא מוצג עם ראיות ורמת ביטחון.`
       : `Found ${count} period differences worth checking. Each finding includes evidence and confidence.`;
-  if (!limitedCoverage) {
+  if (hasEnoughCoverage(evidence.dataQuality)) {
     return base;
   }
   return language === 'he'

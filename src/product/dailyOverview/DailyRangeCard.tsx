@@ -12,6 +12,8 @@ import {
   RangeGraphic,
 } from './DailyRangeGraphic';
 import {
+  dailyAsOfTime,
+  dailyValueWithUnit,
   formatDailyValue,
   formatDailyClock,
   formatDailyDate,
@@ -34,12 +36,7 @@ export const DailyRangeCard = ({
   const rtl = locale === 'he';
   const align = rtl && styles.rtlText;
   const row = [styles.row, rtl && styles.reverse];
-  const asOfTime =
-    overview.isPartialDay && overview.observedPeriod
-      ? formatDailyClock(overview.observedPeriod.endMs)
-      : undefined;
-  const value = (n: number | undefined, unit = '') =>
-    n === undefined ? '—' : formatDailyValue(n) + unit;
+  const asOfTime = dailyAsOfTime(overview);
   const ranges = overview.ranges;
   const freshness = overview.glucoseFreshness;
   const freshnessLabel =
@@ -110,7 +107,7 @@ export const DailyRangeCard = ({
                       adjustsFontSizeToFit
                       minimumFontScale={0.75}
                       testID="daily-overview-tir-hero"
-                      accessibilityLabel={`${copy.ranges}: ${value(
+                      accessibilityLabel={`${copy.ranges}: ${dailyValueWithUnit(
                         ranges.targetPercent,
                       )}%`}>
                       {Math.round(ranges.targetPercent)}%
@@ -122,7 +119,7 @@ export const DailyRangeCard = ({
                 <Text
                   style={styles.heroPercent}
                   testID="daily-overview-tir-hero"
-                  accessibilityLabel={`${copy.ranges}: ${value(
+                  accessibilityLabel={`${copy.ranges}: ${dailyValueWithUnit(
                     ranges.targetPercent,
                   )}%`}>
                   {Math.round(ranges.targetPercent)}%
@@ -185,7 +182,7 @@ export const DailyRangeCard = ({
                   <View key={item.label} style={styles.rangeSummaryCell}>
                     <Text
                       style={[styles.rangeSummaryPercent, {color: item.color}]}>
-                      {value(item.percent)}%
+                      {dailyValueWithUnit(item.percent)}%
                     </Text>
                     <Text style={styles.rangeSummaryLabel}>{item.label}</Text>
                   </View>
@@ -237,7 +234,7 @@ export const DailyRangeCard = ({
                         styles.legendValue,
                         {color: RANGE_COLORS[index]},
                       ]}>
-                      {value(ranges[key])}%
+                      {dailyValueWithUnit(ranges[key])}%
                     </Text>
                   </View>
                 ))}

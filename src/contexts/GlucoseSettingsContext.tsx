@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import {useAccountSettingsStorage} from './useAccountSettingsStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import {cgmRange, CGM_STATUS_CODES} from 'app/constants/PLAN_CONFIG';
@@ -47,9 +48,6 @@ type GlucoseSettingsContextValue = {
 };
 
 const STORAGE_KEY = 'glucose.settings.v1';
-
-const scopedStorageKey = (userId: string | null): string =>
-  `${STORAGE_KEY}:${encodeURIComponent(userId?.trim() || 'signed-out')}`;
 
 const DEFAULT_SETTINGS: GlucoseSettings = {
   severeHypo: DEFAULT_GLUCOSE_RANGE_THRESHOLDS.veryLowMaxMgDl,
@@ -161,15 +159,7 @@ export const GlucoseSettingsProvider = ({
   authSession?: NightscoutVaultAuthSession;
 }) => {
   const [settings, setSettings] = useState<GlucoseSettings>(DEFAULT_SETTINGS);
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [ownerUserId, setOwnerUserId] = useState<string | null>(() =>
-    authSession.getCurrentUserId()?.trim() || null,
-  );
-  const ownerUserIdRef = useRef(ownerUserId);
-  const ownerRevision = useRef(0);
-  const [ownerVersion, setOwnerVersion] = useState(0);
   const settingsRef = useRef(settings);
-  const loadedRef = useRef(false);
   const writeTail = useRef<Promise<void>>(Promise.resolve());
   const mountedRef = useRef(true);
 
@@ -178,95 +168,45 @@ export const GlucoseSettingsProvider = ({
     return () => { mountedRef.current = false; };
   }, []);
 
-  useEffect(
-    () =>
-      authSession.subscribe(userId => {
-        const nextOwner = userId?.trim() || null;
-        if (nextOwner === ownerUserIdRef.current) {
-          return;
-        }
-        ownerUserIdRef.current = nextOwner;
-        ownerRevision.current += 1;
-        setOwnerVersion(ownerRevision.current);
-        settingsRef.current = DEFAULT_SETTINGS;
-        loadedRef.current = false;
-        setSettings(DEFAULT_SETTINGS);
-        applyToGlobals(DEFAULT_SETTINGS);
-        setAndroidWidgetThresholds(DEFAULT_SETTINGS.hypo, DEFAULT_SETTINGS.hyper);
-        setIsLoaded(false);
-        setOwnerUserId(nextOwner);
-      }),
-    [authSession],
+  const resetOwner = useCallback(() => {
+    settingsRef.current = DEFAULT_SETTINGS;
+    setSettings(DEFAULT_SETTINGS);
+    applyToGlobals(DEFAULT_SETTINGS);
+    setAndroidWidgetThresholds(DEFAULT_SETTINGS.hypo, DEFAULT_SETTINGS.hyper);
+  }, []);
+  const onLoadError = useCallback(() => applyToGlobals(DEFAULT_SETTINGS), []);
+  const onLoad = useCallback((stored: string | null) => {
+    if (!stored) {
+      applyToGlobals(DEFAULT_SETTINGS);
+      return;
+    }
+    const next = sanitize(JSON.parse(stored));
+    settingsRef.current = next;
+    setSettings(next);
+    applyToGlobals(next);
+  }, []);
+  const {isLoaded, loadedRef, isCurrent, storageKey} = useAccountSettingsStorage(
+    authSession,
+    STORAGE_KEY,
+    resetOwner,
+    onLoad,
+    onLoadError,
   );
-
-  useEffect(() => {
-    let isMounted = true;
-
-    const load = async () => {
-      try {
-        const scopedKey = scopedStorageKey(ownerUserId);
-        let stored = await AsyncStorage.getItem(scopedKey);
-        if (stored === null && ownerUserId === null) {
-          stored = await AsyncStorage.getItem(STORAGE_KEY);
-          if (stored !== null) {
-            await AsyncStorage.setItem(scopedKey, stored);
-            await AsyncStorage.removeItem(STORAGE_KEY);
-          }
-        }
-        if (!isMounted || ownerUserIdRef.current !== ownerUserId || ownerRevision.current !== ownerVersion) {
-          return;
-        }
-
-        if (!stored) {
-          applyToGlobals(DEFAULT_SETTINGS);
-          return;
-        }
-
-        const parsed = JSON.parse(stored) as Partial<GlucoseSettings>;
-        const next = sanitize(parsed);
-        settingsRef.current = next;
-        setSettings(next);
-        applyToGlobals(next);
-      } catch {
-        // Best-effort: keep defaults.
-        if (isMounted && ownerUserIdRef.current === ownerUserId && ownerRevision.current === ownerVersion) {
-          applyToGlobals(DEFAULT_SETTINGS);
-        }
-      } finally {
-        if (isMounted && ownerUserIdRef.current === ownerUserId && ownerRevision.current === ownerVersion) {
-          loadedRef.current = true;
-          setIsLoaded(true);
-        }
-      }
-    };
-
-    load();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [ownerUserId, ownerVersion]);
 
   // One ordered, atomic write publishes the new ranges only after persistence.
   // A stale editor cannot modify a newly selected account (including A -> B -> A).
   const updateSettings = useCallback((
     change: (current: GlucoseSettings) => GlucoseSettings,
   ): Promise<void> => {
-    const expectedOwnerUserId = ownerUserId;
-    const expectedRevision = ownerVersion;
     const assertCurrent = () => {
-      if (!mountedRef.current || !loadedRef.current || ownerUserIdRef.current !== expectedOwnerUserId ||
-          ownerRevision.current !== expectedRevision) {
+      if (!mountedRef.current || !loadedRef.current || !isCurrent()) {
         throw new Error('Glucose settings changed. Open Settings again.');
       }
     };
     const run = writeTail.current.then(async () => {
       assertCurrent();
       const next = change(settingsRef.current);
-      await AsyncStorage.setItem(
-        scopedStorageKey(expectedOwnerUserId),
-        JSON.stringify(next),
-      );
+      await AsyncStorage.setItem(storageKey(), JSON.stringify(next));
       assertCurrent();
       settingsRef.current = next;
       applyToGlobals(next);
@@ -274,7 +214,7 @@ export const GlucoseSettingsProvider = ({
     });
     writeTail.current = run.catch(() => {});
     return run;
-  }, [ownerUserId, ownerVersion]);
+  }, [isCurrent, loadedRef, storageKey]);
 
   const setSetting = useCallback(
     <K extends keyof GlucoseSettings>(key: K, value: GlucoseSettings[K]) => {

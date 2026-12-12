@@ -8,11 +8,11 @@ import {
   decodeNightscoutRangeRequest,
   decodeProviderRequest,
 } from './contracts';
-import type {CredentialVault} from './vault';
+import type {CredentialVault, SupportedProvider} from './vault';
 import {decodeAccountConsent, requireAccountConsent, type AccountPrivacyRepository} from './accountPrivacy';
 import type {LlmUpstream} from './openAiUpstream';
 import {UpstreamError} from './openAiUpstream';
-import type {NightscoutCredentialVault} from './nightscoutVault';
+import type {NightscoutCredential, NightscoutCredentialVault} from './nightscoutVault';
 import {normalizeNightscoutAccessToken} from './nightscoutTokenPermissions';
 import {
   createNightscoutSourceId,
@@ -223,9 +223,27 @@ const sendError = (response: ApiResponse, error: unknown): void => {
   });
 };
 
+// Keep public account metadata and the range identity check in sync.
+const nightscoutMetadata = (uid: string, credential: NightscoutCredential) => ({
+  sourceId: createNightscoutSourceId(credential.url),
+  workspaceId: createNightscoutWorkspaceId(uid, credential.url),
+  authType: credential.accessToken ? 'access-token' : 'legacy-api-secret',
+});
+
 export const createShaniApiHandler = (dependencies: ShaniApiDependencies) => {
   const limiter = dependencies.rateLimiter ?? new FixedWindowApiRateLimiter();
   const now = dependencies.now ?? Date.now;
+  const requireLlmCredential = async (uid: string, provider: SupportedProvider) => {
+    const credential = await dependencies.vault.get(uid, provider);
+    if (credential === null) {
+      throw new ApiContractError(
+        409,
+        'credential_missing',
+        'Configure an AI credential first',
+      );
+    }
+    return credential;
+  };
 
   return async (request: ApiRequest, response: ApiResponse): Promise<void> => {
     setResponseSecurityHeaders(response);
@@ -238,7 +256,8 @@ export const createShaniApiHandler = (dependencies: ShaniApiDependencies) => {
       if (jsonBytes(request.body) > MAX_BODY_BYTES) {
         throw new ApiContractError(413, 'request_too_large', 'Request is too large');
       }
-      if (requestPath(request) === '/v1/account/delete/finish') {
+      const path = requestPath(request);
+      if (path === '/v1/account/delete/finish') {
         requireMethod(request, 'POST');
         // Receipt strings are attacker-controlled until the repository verifies
         // them. Share one instance budget before validation or storage lookup.
@@ -261,7 +280,7 @@ export const createShaniApiHandler = (dependencies: ShaniApiDependencies) => {
       try {
         identity = await dependencies.auth.verify(token);
       } catch {
-        if (requestPath(request) !== '/v1/account/delete' || !dependencies.auth.verifyDeletionRetry || !dependencies.privacy) {
+        if (path !== '/v1/account/delete' || !dependencies.auth.verifyDeletionRetry || !dependencies.privacy) {
           throw new ApiContractError(401, 'unauthenticated', 'Authentication required');
         }
         try {
@@ -272,7 +291,6 @@ export const createShaniApiHandler = (dependencies: ShaniApiDependencies) => {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(identity.uid)) {
         throw new ApiContractError(401, 'unauthenticated', 'Invalid identity');
       }
-      const path = requestPath(request);
       const rateLimitRoute = KNOWN_API_PATHS.has(path) ? path : '/unknown';
       if (!limiter.consume(identity.uid, rateLimitRoute, now())) {
         throw new ApiContractError(429, 'rate_limited', 'Too many requests');
@@ -393,14 +411,7 @@ export const createShaniApiHandler = (dependencies: ShaniApiDependencies) => {
       if (path === '/v1/vault/llm/test') {
         requireMethod(request, 'POST');
         const input = decodeConnectionTestRequest(request.body, dependencies.allowedModels);
-        const credential = await dependencies.vault.get(identity.uid, input.provider);
-        if (credential === null) {
-          throw new ApiContractError(
-            409,
-            'credential_missing',
-            'Configure an AI credential first',
-          );
-        }
+        const credential = await requireLlmCredential(identity.uid, input.provider);
         await requireAccountConsent(dependencies.privacy, identity.uid, 'cloud');
         await dependencies.upstream.testConnection(credential, input.model);
         response.status(200).json({
@@ -427,12 +438,7 @@ export const createShaniApiHandler = (dependencies: ShaniApiDependencies) => {
         response.status(200).json({
           version: 1,
           configured: true,
-          authType: credential.accessToken ? 'access-token' : 'legacy-api-secret',
-          sourceId: createNightscoutSourceId(credential.url),
-          workspaceId: createNightscoutWorkspaceId(
-            identity.uid,
-            credential.url,
-          ),
+          ...nightscoutMetadata(identity.uid, credential),
         });
         return;
       }
@@ -443,16 +449,7 @@ export const createShaniApiHandler = (dependencies: ShaniApiDependencies) => {
         response.status(200).json({
           version: 1,
           configured: credential !== null,
-          ...(credential === null
-            ? {}
-            : {
-                sourceId: createNightscoutSourceId(credential.url),
-                workspaceId: createNightscoutWorkspaceId(
-                  identity.uid,
-                  credential.url,
-                ),
-                authType: credential.accessToken ? 'access-token' : 'legacy-api-secret',
-              }),
+          ...(credential === null ? {} : nightscoutMetadata(identity.uid, credential)),
         });
         return;
       }
@@ -485,14 +482,10 @@ export const createShaniApiHandler = (dependencies: ShaniApiDependencies) => {
             'Configure Nightscout first',
           );
         }
-        const currentSourceId = createNightscoutSourceId(credential.url);
-        const currentWorkspaceId = createNightscoutWorkspaceId(
-          identity.uid,
-          credential.url,
-        );
+        const current = nightscoutMetadata(identity.uid, credential);
         if (
-          input.sourceId !== currentSourceId ||
-          input.workspaceId !== currentWorkspaceId
+          input.sourceId !== current.sourceId ||
+          input.workspaceId !== current.workspaceId
         ) {
           throw new ApiContractError(
             409,
@@ -515,48 +508,22 @@ export const createShaniApiHandler = (dependencies: ShaniApiDependencies) => {
         return;
       }
 
-      if (path === '/v1/llm/chat') {
+      if (path === '/v1/llm/chat' || path === '/v1/llm/meal-image') {
         requireMethod(request, 'POST');
-        const input = decodeChatRequest(request.body, dependencies.allowedModels);
-        const credential = await dependencies.vault.get(identity.uid, input.provider);
-        if (credential === null) {
-          throw new ApiContractError(
-            409,
-            'credential_missing',
-            'Configure an AI credential first',
-          );
-        }
+        const {route, input} = path === '/v1/llm/chat'
+          ? {
+              route: 'chat' as const,
+              input: decodeChatRequest(request.body, dependencies.allowedModels),
+            }
+          : {
+              route: 'meal-image' as const,
+              input: decodeMealImageRequest(request.body, dependencies.allowedModels),
+            };
+        const credential = await requireLlmCredential(identity.uid, input.provider);
         await requireAccountConsent(dependencies.privacy, identity.uid, 'ai');
-        const content = await dependencies.upstream.chat(credential, input);
-        await requireAccountConsent(dependencies.privacy, identity.uid, 'ai');
-        response.status(200).json({
-          version: 1,
-          provider: input.provider,
-          model: input.model,
-          content,
-        });
-        return;
-      }
-
-      if (path === '/v1/llm/meal-image') {
-        requireMethod(request, 'POST');
-        const input = decodeMealImageRequest(
-          request.body,
-          dependencies.allowedModels,
-        );
-        const credential = await dependencies.vault.get(identity.uid, input.provider);
-        if (credential === null) {
-          throw new ApiContractError(
-            409,
-            'credential_missing',
-            'Configure an AI credential first',
-          );
-        }
-        await requireAccountConsent(dependencies.privacy, identity.uid, 'ai');
-        const content = await dependencies.upstream.analyzeMealImage(
-          credential,
-          input,
-        );
+        const content = route === 'chat'
+          ? await dependencies.upstream.chat(credential, input)
+          : await dependencies.upstream.analyzeMealImage(credential, input);
         await requireAccountConsent(dependencies.privacy, identity.uid, 'ai');
         response.status(200).json({
           version: 1,

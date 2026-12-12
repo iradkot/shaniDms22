@@ -1,3 +1,13 @@
+import {
+  formatNumberChangeHe,
+  formatPercentChangeHe,
+  formatSigned,
+} from './comparisonFormatters';
+import {
+  diffNullable,
+  hasCompleteBolusEvidenceInBothPeriods,
+  hasEnoughCoverage,
+} from './comparisonMetrics';
 import {hasMeaningfulCorrectionSignal} from './buildComparisonEvidence';
 import {AgpComparisonEvidence, AgpComparisonInsight} from './types';
 
@@ -6,24 +16,20 @@ export function analyzeCorrections(
 ): AgpComparisonInsight[] {
   const corrections = evidence.corrections;
   if (
-    !evidence.dataQuality.currentBolusEvidenceComplete ||
-    !evidence.dataQuality.previousBolusEvidenceComplete ||
+    !hasCompleteBolusEvidenceInBothPeriods(evidence.dataQuality) ||
     !hasMeaningfulCorrectionSignal(corrections)
   ) {
     return [];
   }
 
-  const dropDelta =
-    corrections.currentAvgDrop3h != null &&
-    corrections.previousAvgDrop3h != null
-      ? corrections.currentAvgDrop3h - corrections.previousAvgDrop3h
-      : null;
-  const lowDelta =
-    corrections.currentLowAfterCorrectionPct != null &&
-    corrections.previousLowAfterCorrectionPct != null
-      ? corrections.currentLowAfterCorrectionPct -
-        corrections.previousLowAfterCorrectionPct
-      : null;
+  const dropDelta = diffNullable(
+    corrections.currentAvgDrop3h,
+    corrections.previousAvgDrop3h,
+  );
+  const lowDelta = diffNullable(
+    corrections.currentLowAfterCorrectionPct,
+    corrections.previousLowAfterCorrectionPct,
+  );
 
   const currentStr = correctionSummary(
     corrections.currentAvgDrop3h,
@@ -59,6 +65,7 @@ export function analyzeCorrections(
               corrections.currentAvgDrop3h,
               dropDelta,
               'מ״ג/ד״ל',
+              'feminine',
             )}`
           : null,
         lowDelta != null
@@ -113,9 +120,7 @@ function correctionConfidence(evidence: AgpComparisonEvidence) {
   const enoughCorrections =
     (evidence.corrections.currentCount ?? 0) >= 5 &&
     (evidence.corrections.previousCount ?? 0) >= 5;
-  const enoughCoverage =
-    evidence.dataQuality.currentCoveragePct >= 70 &&
-    evidence.dataQuality.previousCoveragePct >= 70;
+  const enoughCoverage = hasEnoughCoverage(evidence.dataQuality);
   return enoughCorrections && enoughCoverage ? 'medium' : 'low';
 }
 
@@ -135,36 +140,4 @@ function correctionSummaryHe(drop: number | null, lowPct: number | null) {
   ]
     .filter(Boolean)
     .join(', ');
-}
-
-function formatSigned(value: number) {
-  const rounded = Math.abs(value) >= 10 ? value.toFixed(0) : value.toFixed(1);
-  return `${value > 0 ? '+' : ''}${rounded}`;
-}
-
-function formatPercentChangeHe(
-  previous: number | null,
-  current: number | null,
-  delta: number,
-) {
-  if (previous == null || current == null) {
-    return `השתנה ב־${formatSigned(delta)} נקודות אחוז`;
-  }
-  return `${delta >= 0 ? 'עלה' : 'ירד'} מ־${previous.toFixed(
-    0,
-  )}% ל־${current.toFixed(0)}% (${Math.abs(delta).toFixed(0)} נקודות אחוז)`;
-}
-
-function formatNumberChangeHe(
-  previous: number | null,
-  current: number | null,
-  delta: number,
-  unit: string,
-) {
-  if (previous == null || current == null) {
-    return `השתנתה ב־${formatSigned(delta)} ${unit}`;
-  }
-  return `${delta >= 0 ? 'עלתה' : 'ירדה'} מ־${previous.toFixed(
-    0,
-  )} ל־${current.toFixed(0)} ${unit}`;
 }
