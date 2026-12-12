@@ -47,7 +47,7 @@
   <string name="summary_trend_unknown">לא זמינה</string>
   <string name="summary_bolus_compact">בולוס %1$s</string>
   <string name="summary_bolus_until">בולוס היום · %1$s</string>
-  <string name="summary_insulin_until">אינסולין היום · %1$s</string>
+  <string name="summary_recorded_total">סך הכול מתועד</string>
   <string name="summary_basal_missing">בזאל — אין תיעוד</string>
   <string name="summary_basal_partial">בזאל %1$s · חלקי</string>
   <string name="summary_basal_amount">בזאל %1$s</string>
@@ -61,16 +61,16 @@
   <string name="summary_estimated_compact">הערכה %1$s</string>
   <string name="summary_partial_compact">מתועד %1$s</string>
   <string name="summary_total_unavailable_compact">סך הכול —</string>
-  <string name="summary_recorded_coverage">מתועד %1$s · כיסוי בזאל %2$s</string>
-  <string name="summary_recorded_basal_coverage">בזאל מתועד %1$s · כיסוי %2$s</string>
+  <string name="summary_recorded_coverage">מתועד %1$s · כיסוי בזאל %2$s מהזמן</string>
+  <string name="summary_recorded_basal_coverage">בזאל מתועד %1$s · כיסוי %2$s מהזמן</string>
   <string name="summary_estimated_label">%1$s · הערכה</string>
   <string name="summary_partial_label">%1$s · תיעוד חלקי</string>
   <string name="summary_bolus_label">%1$s · בולוס</string>
-  <string name="summary_insulin_estimated_until">הערכת אינסולין · %1$s</string>
-  <string name="summary_insulin_partial_until">הסך אינו זמין · %1$s</string>
+  <string name="summary_estimate_total">סך הכול משוער</string>
+  <string name="summary_missing_total">הסך אינו זמין</string>
   <string name="summary_basal_estimated">בזאל %1$s</string>
-  <string name="summary_compare_estimated_week">↔ הערכת הסך מול ממוצע שבוע</string>
-  <string name="summary_compare_estimated_yesterday">↔ הערכת הסך מול אתמול</string>
+  <string name="summary_compare_estimated_week">↔ אומדן מול ממוצע שבוע</string>
+  <string name="summary_compare_estimated_yesterday">↔ אומדן מול אתמול</string>
   <string name="summary_compare_partial_week">↔ סכום מתועד חלקי מול ממוצע שבוע</string>
   <string name="summary_compare_partial_yesterday">↔ סכום מתועד חלקי מול אתמול</string>
   <string name="summary_insulin_estimated_description">הערכת אינסולין היום: %1$s יחידות בסך הכול, כולל הערכת בזאל %2$s יחידות ובולוס מתועד %3$s יחידות. בזאל מתועד חלקית %4$s יחידות מכסה %5$s מהזמן שחלף.</string>
@@ -95,4 +95,9 @@
   <string name="summary_no_comparison">אין נתוני השוואה</string>
   <string name="summary_old_reading">מדידה ישנה</string>
   <string name="summary_no_basal">אין תיעוד בזאל</string>
+  <string name="summary_basal_title">בזאל</string>
+  <string name="summary_bolus_title">בולוס</string>
+  <string name="summary_basal_incomplete">בזאל · חלקי</string>
+  <string name="summary_basal_only_estimate">בזאל משוער</string>
+  <string name="summary_basal_estimate_description">בזאל משוער %1$s. בזאל מתועד %2$s בכיסוי של %3$s מהזמן. הסך אינו זמין.</string>
 </resources>

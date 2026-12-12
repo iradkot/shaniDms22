@@ -18,8 +18,11 @@ details. Close the detail view to return to the overview.
   at most five minutes. Gaps do not count as time in range.
 - **Insulin.** The footer shows bolus and basal amounts with partial basal
   coverage flagged. Details distinguish recorded totals, labeled estimates and
-  partial records. A basal/bolus split requires a complete total on the same
-  basis. Recorded basal time coverage stays separate from the split.
+  partial records. The leading value is the daily total. The two columns show
+  basal and bolus, with shares only when a valid total is available. A separate
+  line shows recorded coverage. A 3% label here means that explicit completed
+  basal amounts cover 3% of elapsed time. The schedule and temporary rates can
+  still support a full-day estimate through the displayed cutoff.
 
 In insulin details, tap the comparison to switch between yesterday and the
 previous seven days, up to the same local time as today's summary. Each widget
@@ -37,8 +40,10 @@ Foreground glucose updates and threshold changes request a missing/stale daily
 summary, throttled to one attempt per minute for the same source and thresholds.
 
 CGM is published before optional insulin requests. Today's recorded insulin is
-published before profile reconstruction and comparison history. Each day uses an
-effective profile verified unchanged through its checked interval. Past profiles
+published before profile reconstruction and comparison history. Each day uses
+the profile effective at midnight and any validated changes through the cutoff.
+Repeated uploads of the same profile can use whole-second or millisecond
+timestamps. Conflicting uploads leave the estimate unavailable. Past profiles
 are cached by source, date and timezone; profile failure does not erase recorded
 amounts. Unresolved profile changes keep the estimate unavailable.
 Nightscout v1 history uses bounded increasing `count` requests because its list

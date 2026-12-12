@@ -13,6 +13,52 @@ class WidgetProfileFetchingTest {
   private val start = widgetParseTimestamp("2026-09-27T00:00:00Z")!!
   private val hour = 3_600_000L
 
+  @Test fun `Loop whole second uploads retain every tied profile during a string comparison`() {
+    for (intraday in listOf(false, true)) {
+      val rows = carryInDuplicates(conflicting = false, intraday = intraday).map { it.wholeSeconds() }
+      val loaded = loadStringSortedProfiles(rows)
+      assertNotNull("Both Loop uploads must be found, intraday=$intraday", loaded)
+      val treatments = JSONArray()
+        .put(event(start, "Temp Basal").put("duration", 5).put("enteredBy", "loop://test").put("amount", 0.1))
+        .put(event(start, "Correction Bolus").put("insulin", 2.0))
+      val through = start + 3 * hour
+      val stats = calculateWidgetInsulinComparison(treatments, through, zone, includeHistory = false,
+        profilesByDayStart = mapOf(start to loaded))!!.today!!
+      assertEquals(0.1, stats.totalBasal!!, 0.000001)
+      assertEquals(5.0 / 180 * 100, stats.basalCoveragePercent, 0.000001)
+      assertNull(stats.totalInsulin)
+      assertEquals(0.1 + 175.0 / 60 + 2.0, stats.estimatedTotalUnits!!, 0.000001)
+
+      // A third conflicting upload can be hidden behind two identical rows in the probe.
+      val conflict = carryInDuplicates(conflicting = true).last().put("_id", "third")
+      assertNull(loadStringSortedProfiles(rows + conflict))
+    }
+  }
+
+  @Test fun `a whole second midnight profile supplies carry in before a later change`() {
+    val midnight = profile(start).wholeSeconds()
+    val change = profile(start + hour).wholeSeconds().apply {
+      getJSONObject("store").getJSONObject("Default").getJSONArray("basal").getJSONObject(0).put("value", 2.0)
+    }
+    val loaded = loadStringSortedProfiles(listOf(midnight, change))
+    assertNotNull("A profile effective at midnight covers the first hour", loaded)
+    val treatments = JSONArray()
+    val through = start + 3 * hour
+    val stats = calculateWidgetInsulinComparison(treatments, through, zone, includeHistory = false,
+      profilesByDayStart = mapOf(start to loaded))!!.today!!
+    assertEquals(5.0, stats.estimatedBasalUnits!!, 0.000001)
+    assertNull(loadStringSortedProfiles(listOf(change)))
+  }
+
+  @Test fun `a tied probe cannot be resolved by a truncated follow up`() {
+    val rows = carryInDuplicates(conflicting = false).map { it.wholeSeconds() }
+    val loaded = fetchWidgetBasalProfile("https://example.test", "secret", start, zone,
+      fetch = { url, _ ->
+        if (query(url).containsKey("find[startDate][\$gte]")) JSONArray().put(rows.first()) else JSONArray(rows)
+      })
+    assertNull(loaded)
+  }
+
   @Test fun `identical carry in profiles are resolved with and without an intraday update`() {
     for (intraday in listOf(false, true)) {
       val requests = mutableListOf<Map<String, String>>()
@@ -200,6 +246,19 @@ class WidgetProfileFetchingTest {
   }
 
   private fun event(at: Long, type: String) = JSONObject().put("created_at", widgetIsoUtc(at)).put("eventType", type)
+
+  private fun JSONObject.wholeSeconds() = put("startDate", getString("startDate").replace(".000Z", "Z"))
+
+  // Nightscout v1 can compare stored ISO strings directly, not parsed instants.
+  private fun loadStringSortedProfiles(rows: List<JSONObject>): JSONObject? =
+    fetchWidgetBasalProfile("https://example.test", "secret", start, zone, throughMs = start + 3 * hour,
+      fetch = { url, _ ->
+        val parameters = query(url)
+        val first = parameters["find[startDate][\$gte]"].orEmpty()
+        val last = parameters.getValue("find[startDate][\$lte]")
+        JSONArray(rows.filter { it.getString("startDate") in first..last }
+          .sortedByDescending { it.getString("startDate") }.take(parameters.getValue("count").toInt()))
+      })
   private fun snapshotResponse(url: String, historicalDose: JSONObject, freshDose: JSONObject?): JSONArray {
     val uri = URI(url)
     return when {

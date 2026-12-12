@@ -2,36 +2,54 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/glucose_widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
     android:orientation="vertical" android:paddingStart="14dp" android:paddingEnd="14dp"
-    android:background="@drawable/glucose_summary_background">
+    android:paddingBottom="12dp" android:background="@drawable/glucose_summary_background">
   <include layout="@layout/glucose_widget_detail_header"/>
   <TextView style="@style/SummaryDivider"/>
-  <ImageView android:id="@+id/summary_detail_bar" android:layout_width="match_parent" android:layout_height="8dp"
-      android:layout_marginTop="12dp" android:scaleType="fitXY" android:importantForAccessibility="no"/>
-  <LinearLayout android:id="@+id/summary_row_1" android:layout_width="match_parent" android:layout_height="0dp"
-      android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal">
-    <TextView android:id="@+id/summary_label_1" style="@style/SummaryCaption"
-        android:layout_width="0dp" android:layout_weight="1" android:textAlignment="viewStart" android:textSize="13sp"/>
-    <TextView android:id="@+id/summary_value_1" style="@style/SummaryDose" android:layout_width="wrap_content"/>
+
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="52"
+      android:orientation="horizontal" android:gravity="center_vertical" android:baselineAligned="false">
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+        android:orientation="vertical">
+      <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+          android:layoutDirection="ltr" android:orientation="horizontal">
+        <TextView android:id="@+id/summary_value_1" style="@style/SummaryMetric"
+            android:layout_width="wrap_content" android:letterSpacing="-0.04" />
+        <TextView android:id="@+id/summary_detail_units" style="@style/SummaryCaption"
+            android:layout_width="wrap_content" android:layout_marginStart="4dp" android:text="mg/dL"/>
+      </LinearLayout>
+      <TextView android:id="@+id/summary_label_1" style="@style/SummaryCaption" android:textAlignment="viewStart"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+        android:orientation="vertical">
+      <TextView android:id="@+id/summary_detail_context" style="@style/SummaryCaption" android:textAlignment="viewEnd"/>
+      <TextView android:id="@+id/summary_detail_status" style="@style/SummaryMetric" android:textAlignment="viewEnd"
+          android:layout_marginTop="2dp" android:layout_marginBottom="2dp"/>
+      <TextView android:id="@+id/summary_detail_footer" style="@style/SummaryCaption" android:textAlignment="viewEnd"/>
+    </LinearLayout>
   </LinearLayout>
-  <LinearLayout android:id="@+id/summary_row_2" android:layout_width="match_parent" android:layout_height="0dp"
-      android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal">
-    <TextView android:id="@+id/summary_label_2" style="@style/SummaryCaption"
-        android:layout_width="0dp" android:layout_weight="1" android:textAlignment="viewStart" android:textSize="13sp"/>
-    <TextView android:id="@+id/summary_value_2" style="@style/SummaryDose" android:layout_width="wrap_content"/>
+
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="48"
+      android:gravity="center_vertical" android:orientation="vertical" android:background="@drawable/glucose_summary_panel">
+    <ImageView android:id="@+id/summary_detail_bar" android:layout_width="match_parent" android:layout_height="8dp"
+        android:layout_marginStart="12dp" android:layout_marginEnd="12dp" android:layout_marginBottom="4dp"
+        android:scaleType="fitXY" android:importantForAccessibility="no"/>
+    <TextView android:id="@+id/summary_detail_forecast" style="@style/SummaryCaption"
+        android:fontFamily="sans-serif-medium" android:gravity="center"/>
+    <LinearLayout android:id="@+id/summary_detail_pair" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical"
+        android:baselineAligned="false" android:layout_marginTop="3dp">
+      <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+          android:orientation="vertical">
+        <TextView android:id="@+id/summary_value_2" style="@style/SummaryMetric" android:gravity="center"/>
+        <TextView android:id="@+id/summary_label_2" style="@style/SummaryCaption" android:gravity="center"/>
+      </LinearLayout>
+      <TextView style="@style/SummaryDivider" android:layout_width="1dp" android:layout_height="match_parent"
+          android:layout_marginTop="3dp" android:layout_marginBottom="3dp"/>
+      <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+          android:orientation="vertical">
+        <TextView android:id="@+id/summary_value_3" style="@style/SummaryMetric" android:gravity="center"/>
+        <TextView android:id="@+id/summary_label_3" style="@style/SummaryCaption" android:gravity="center"/>
+      </LinearLayout>
+    </LinearLayout>
   </LinearLayout>
-  <LinearLayout android:id="@+id/summary_row_3" android:layout_width="match_parent" android:layout_height="0dp"
-      android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal">
-    <TextView android:id="@+id/summary_label_3" style="@style/SummaryCaption"
-        android:layout_width="0dp" android:layout_weight="1" android:textAlignment="viewStart" android:textSize="13sp"/>
-    <TextView android:id="@+id/summary_value_3" style="@style/SummaryDose" android:layout_width="wrap_content"/>
-  </LinearLayout>
-  <LinearLayout android:id="@+id/summary_row_4" android:layout_width="match_parent" android:layout_height="0dp"
-      android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal">
-    <TextView android:id="@+id/summary_label_4" style="@style/SummaryCaption"
-        android:layout_width="0dp" android:layout_weight="1" android:textAlignment="viewStart" android:textSize="13sp"/>
-    <TextView android:id="@+id/summary_value_4" style="@style/SummaryDose" android:layout_width="wrap_content"/>
-  </LinearLayout>
-  <TextView style="@style/SummaryDivider"/>
-  <TextView android:id="@+id/summary_detail_footer" style="@style/SummaryCaption"
-      android:layout_height="36dp" android:gravity="center_vertical"/>
 </LinearLayout>

@@ -47,7 +47,7 @@
   <string name="summary_trend_unknown">unavailable</string>
   <string name="summary_bolus_compact">Bolus %1$s</string>
   <string name="summary_bolus_until">Bolus today · %1$s</string>
-  <string name="summary_insulin_until">Insulin today · %1$s</string>
+  <string name="summary_recorded_total">Recorded total</string>
   <string name="summary_basal_missing">Basal — no records</string>
   <string name="summary_basal_partial">Basal %1$s · partial</string>
   <string name="summary_basal_amount">Basal %1$s</string>
@@ -61,16 +61,16 @@
   <string name="summary_estimated_compact">Est. %1$s</string>
   <string name="summary_partial_compact">Recorded %1$s</string>
   <string name="summary_total_unavailable_compact">Total —</string>
-  <string name="summary_recorded_coverage">Recorded %1$s · basal time %2$s</string>
-  <string name="summary_recorded_basal_coverage">Recorded basal %1$s · time %2$s</string>
+  <string name="summary_recorded_coverage">Recorded %1$s · %2$s basal time coverage</string>
+  <string name="summary_recorded_basal_coverage">Recorded basal %1$s · %2$s time coverage</string>
   <string name="summary_estimated_label">%1$s · estimate</string>
   <string name="summary_partial_label">%1$s · partial records</string>
   <string name="summary_bolus_label">%1$s · bolus</string>
-  <string name="summary_insulin_estimated_until">Insulin estimate · %1$s</string>
-  <string name="summary_insulin_partial_until">Total unavailable · %1$s</string>
+  <string name="summary_estimate_total">Estimated total</string>
+  <string name="summary_missing_total">Total unavailable</string>
   <string name="summary_basal_estimated">Basal %1$s</string>
-  <string name="summary_compare_estimated_week">↔ Total estimate vs 7-day avg</string>
-  <string name="summary_compare_estimated_yesterday">↔ Total estimate vs yesterday</string>
+  <string name="summary_compare_estimated_week">↔ Estimate vs 7-day avg</string>
+  <string name="summary_compare_estimated_yesterday">↔ Estimate vs yesterday</string>
   <string name="summary_compare_partial_week">↔ Recorded subtotal vs 7-day avg</string>
   <string name="summary_compare_partial_yesterday">↔ Recorded subtotal vs yesterday</string>
   <string name="summary_insulin_estimated_description">Estimated insulin today: %1$s units total, including estimated basal %2$s units and recorded bolus %3$s units. Recorded basal subtotal %4$s units covers %5$s of elapsed time.</string>
@@ -95,4 +95,9 @@
   <string name="summary_no_comparison">No comparison</string>
   <string name="summary_old_reading">Old CGM</string>
   <string name="summary_no_basal">No basal records</string>
+  <string name="summary_basal_title">Basal</string>
+  <string name="summary_bolus_title">Bolus</string>
+  <string name="summary_basal_incomplete">Basal · partial</string>
+  <string name="summary_basal_only_estimate">Estimated basal</string>
+  <string name="summary_basal_estimate_description">Estimated basal %1$s. Recorded basal %2$s with %3$s time coverage. Total unavailable.</string>
 </resources>

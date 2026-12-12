@@ -139,14 +139,19 @@ export interface RecordedBasalSegment {
   units: number | undefined;
 }
 
+interface BasalEvidence {
+  interval: RecordedBasalInterval;
+  /** Only second-aligned Loop temps whose end derives from a duration. */
+  loopUploader: string | undefined;
+}
+
 /** Completed, explicit recorded amounts only; no programmed-rate inference. */
-export const getRecordedBasalIntervals = (
+export const getRecordedBasalEvidence = (
   records: readonly Treatment[],
   period: Pick<DailyOverviewPeriod, 'startMs' | 'endMs'>,
   observedAtMs: number,
-): RecordedBasalInterval[] => {
-  const intervals: RecordedBasalInterval[] = [];
-  const fingerprints = new Set<string>();
+): BasalEvidence[] => {
+  const evidence = new Map<string, BasalEvidence>();
   for (const record of deduplicateInsulinRecords(records)) {
     if (record.isValid === false || record.deleted === true) {
       continue;
@@ -167,9 +172,10 @@ export const getRecordedBasalIntervals = (
     ) {
       continue;
     }
+    const {enteredBy} = record;
     const loop =
-      typeof record.enteredBy === 'string' &&
-      record.enteredBy.toLowerCase().startsWith('loop://');
+      typeof enteredBy === 'string' &&
+      enteredBy.toLowerCase().startsWith('loop://');
     const units =
       record.deliveredUnits != null
         ? parseInsulinNumber(record.deliveredUnits)
@@ -180,13 +186,36 @@ export const getRecordedBasalIntervals = (
       continue;
     }
     const fingerprint = `${startMs}:${endMs}:${units}`;
-    if (!fingerprints.has(fingerprint)) {
-      fingerprints.add(fingerprint);
-      intervals.push({startMs, endMs, units});
+    const loopUploader =
+      loop &&
+      /^Temp Basal$/i.test(type) &&
+      startMs % 1000 === 0 &&
+      record.endDate == null &&
+      record.endTime == null
+        ? enteredBy
+        : undefined;
+    const previous = evidence.get(fingerprint);
+    if (!previous) {
+      evidence.set(fingerprint, {
+        interval: {startMs, endMs, units},
+        loopUploader,
+      });
+    } else if (previous.loopUploader !== loopUploader) {
+      // Duplicate amounts count once. Ambiguous provenance precludes alignment.
+      previous.loopUploader = undefined;
     }
   }
-  return intervals;
+  return [...evidence.values()];
 };
+
+export const getRecordedBasalIntervals = (
+  records: readonly Treatment[],
+  period: Pick<DailyOverviewPeriod, 'startMs' | 'endMs'>,
+  observedAtMs: number,
+): RecordedBasalInterval[] =>
+  getRecordedBasalEvidence(records, period, observedAtMs).map(
+    item => item.interval,
+  );
 
 /** Returns recorded spans, including explicit unknown spans for overlaps. */
 export const buildRecordedBasalSegments = (

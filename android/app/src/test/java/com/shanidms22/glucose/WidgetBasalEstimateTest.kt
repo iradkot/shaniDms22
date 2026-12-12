@@ -101,6 +101,41 @@ class WidgetBasalEstimateTest {
     }
   }
 
+  @Test fun `Loop precision correction survives a profile change at the same boundary`() {
+    val first = temp(start, 60, 1.0).put("duration", 60.01).put("enteredBy", "loop://phone").put("amount", 0.7)
+    val next = temp(start + hour, 60, 1.0).put("enteredBy", "loop://phone").put("amount", 0.8)
+    val schedules = JSONObject().put("basalProfileHistoryThroughMs", start + 3 * hour)
+      .put("basalProfileHistory", JSONArray().put(profile(1.0)).put(profile(2.0).put("startDate", start + hour)))
+    val result = estimate(JSONArray().put(next).put(first).put(JSONObject(first.toString())), schedules)
+    assertEquals(3.5, result.estimatedBasalUnits!!, 0.000001)
+    val other = JSONObject(first.toString()).put("enteredBy", "loop://other")
+    assertNull(estimate(JSONArray().put(first).put(other).put(next), schedules).estimatedBasalUnits)
+    assertNull(estimate(JSONArray().put(other).put(first).put(next), schedules).estimatedBasalUnits)
+  }
+
+  @Test fun `partial recorded time retains an estimated total through fetch and cache`() {
+    val now = start + 22 * hour + 20 * 60_000L
+    val rows = JSONArray().put(bolus(start + hour, 20.2))
+      .put(temp(start + 12 * hour, 20, 0.3).put("duration", 20.01).put("enteredBy", "loop://phone").put("amount", 0.1))
+      .put(temp(start + 12 * hour + 20 * 60_000L, 20, 0.0).put("enteredBy", "loop://phone").put("amount", 0.0))
+    val result = fetchWidgetDailySummary("https://example.test", null, 70, 140, now, utc,
+      lastHistoryAttemptMs = now, fetch = { url, _ ->
+        when {
+          url.contains("/profiles?") -> JSONArray().put(profile(1.0))
+          url.contains("/treatments?") -> rows
+          else -> JSONArray()
+        }
+      })
+    val cached = parseWidgetDailySummary(widgetDailySummaryJson(result.summary), now, utc)!!.insulin!!.today!!
+    assertEquals(3.0, cached.basalCoveragePercent, 0.02)
+    assertEquals(0.1, cached.totalBasal!!, 0.001)
+    assertEquals(20.2, cached.totalBolus!!, 0.000001)
+    assertNull(cached.totalInsulin)
+    val expectedBasal = 0.1 + (22 * 60 + 20 - 40) / 60.0
+    assertEquals(expectedBasal, cached.estimatedBasalUnits!!, 0.000001)
+    assertEquals(expectedBasal + 20.2, cached.estimatedTotalUnits!!, 0.000001)
+  }
+
   @Test fun `same bolus with different temp basal changes both estimated total and recorded subtotal`() {
     val previous = start - 24 * hour
     val treatments = JSONArray().put(temp(start + hour, 60, 2.0).put("enteredBy", "loop://test").put("amount", 1.8))

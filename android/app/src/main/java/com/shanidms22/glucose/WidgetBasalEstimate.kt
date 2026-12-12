@@ -14,7 +14,30 @@ private data class BasalControl(
   val programmedRate: Double? = null,
   val percentDelta: Double? = null,
 )
-private data class ActualBasal(val start: Long, val end: Long, val rate: Double)
+private data class ActualBasal(val start: Long, val end: Long, val units: Double)
+
+/**
+ * Loop can upload whole-second starts alongside fractional-minute durations.
+ * For adjacent completed temps from that same uploader, align a subsecond
+ * overrun to the next start. Keep the amount intact before clipping to the
+ * requested period. This correction applies only to the estimate.
+ */
+private fun alignedBasalIntervals(intervals: Map<ActualBasal, String?>, endMs: Long): List<ActualBasal>? {
+  val sorted = intervals.keys.sortedBy { it.start }
+  return sorted.takeWhile { it.start < endMs }.mapIndexed { index, current ->
+    val next = sorted.getOrNull(index + 1)
+    if (next == null || current.end <= next.start) return@mapIndexed current
+    val source = intervals[current]
+    if (source == null || source != intervals[next] || current.start >= next.start ||
+      current.end >= next.end || current.end - next.start >= 1_000L ||
+      sorted.getOrNull(index + 2)?.start == next.start) {
+      // Conflicts beyond the cutoff cannot invalidate an earlier window.
+      if (next.start >= endMs) return@mapIndexed current
+      return null
+    }
+    current.copy(end = next.start)
+  }
+}
 
 /** Completed delivered amounts win; the schedule fills only uncovered time. */
 internal fun withWidgetBasalEstimate(
@@ -114,7 +137,7 @@ private fun estimateWidgetBasal(
     if (previous == null || revision(row) >= revision(previous)) byIdentity[identity] = row
   }
   val controls = mutableListOf<BasalControl>()
-  val recordedIntervals = linkedSetOf<ActualBasal>()
+  val recordedIntervals = linkedMapOf<ActualBasal, String?>()
   val fingerprints = mutableSetOf<String>()
   for (row in byIdentity.values) {
     if (row.opt("isValid") == false || row.opt("deleted") == true) continue
@@ -135,10 +158,13 @@ private fun estimateWidgetBasal(
       Regex("basal|suspend.*pump|pump.*suspend|resume.*pump|pump.*resume", RegexOption.IGNORE_CASE).containsMatchIn(type)
     if (!isBasal && !suspended && !resumed && !unknownBasalControl) continue
     val start = widgetTreatmentTimestamp(row) ?: widgetParseTimestamp(row.opt("date")) ?: return null
-    if (start >= endMs) continue
+    // For historical windows a completed successor can establish the exact
+    // boundary. Its command and amount never enter the requested period.
+    if (start >= endMs && (!isBasal || start - endMs >= 1_000L)) continue
     if (unknownBasalControl) { controls.add(BasalControl(start, null)); continue }
     if (resumed) { controls.add(BasalControl(start, start, restore = true)); continue }
     val end = basalControlEnd(row, start)
+    if (start >= endMs && (end == null || end <= start)) continue
     if (suspended) {
       val explicitLifetime = !row.isNull("endDate") || !row.isNull("endTime") || !row.isNull("duration")
       if (explicitLifetime && (end == null || end < start)) return null
@@ -148,16 +174,26 @@ private fun estimateWidgetBasal(
     if (end == start) { controls.add(BasalControl(start, start, restore = true)); continue }
     val completed = row.opt("isMutable") != true && row.opt("mutable") != true &&
       end <= minOf(observedAtMs, treatmentObservedAtMs(row))
-    val loop = row.optString("enteredBy", "").startsWith("loop://", true)
+    val source = row.optString("enteredBy", "")
+    val loop = source.startsWith("loop://", true)
     val hasRecorded = !row.isNull("deliveredUnits") || (loop && !row.isNull("amount"))
     val recordedAmount = if (!row.isNull("deliveredUnits")) numeric(row.opt("deliveredUnits")) else if (loop) numeric(row.opt("amount")) else null
-    val recordedRate = if (completed && hasRecorded) recordedAmount?.takeIf { it >= 0 }?.let { it / (end - start) * HOUR_MS }?.takeIf { it.isFinite() } else null
+    val units = recordedAmount?.takeIf { completed && it >= 0 }
     // An invalid explicit completed amount must not silently become its programmed rate.
-    val invalidRecorded = completed && hasRecorded && recordedRate == null
+    val invalidRecorded = completed && hasRecorded && units == null
     // Completed amount evidence is independent of commands which may have superseded it.
     if (invalidRecorded && start < endMs && end > startMs) return null
-    if (recordedRate != null && start < endMs && end > startMs)
-      recordedIntervals.add(ActualBasal(start, end, recordedRate))
+    if (units != null && end > startMs) {
+      val interval = ActualBasal(start, end, units)
+      val uploader = source.takeIf {
+        loop && type.equals("Temp Basal", true) && start % 1_000L == 0L &&
+          row.isNull("endDate") && row.isNull("endTime")
+      }
+      // Duplicates count once. Conflicting provenance cannot justify alignment.
+      recordedIntervals[interval] = if (interval in recordedIntervals &&
+        recordedIntervals[interval] != uploader) null else uploader
+    }
+    if (start >= endMs) continue
     val absolute = if (!row.isNull("absolute")) numeric(row.opt("absolute"))?.takeIf { it >= 0 } else null
     val invalidAbsolute = !row.isNull("absolute") && absolute == null
     val mode = (row.opt("temp") as? String)?.trim()?.lowercase()
@@ -166,12 +202,11 @@ private fun estimateWidgetBasal(
     val rate = if (!hasPercent && !row.isNull("rate") && (row.isNull("temp") || mode == "absolute"))
       numeric(row.opt("rate"))?.takeIf { it >= 0 } else null
     val control = BasalControl(start, end,
-      programmedRate = if (recordedRate != null || invalidRecorded || invalidAbsolute) null else absolute ?: rate,
-      percentDelta = if (recordedRate != null || invalidRecorded || invalidAbsolute || absolute != null) null else percent)
+      programmedRate = if (units != null || invalidRecorded || invalidAbsolute) null else absolute ?: rate,
+      percentDelta = if (units != null || invalidRecorded || invalidAbsolute || absolute != null) null else percent)
     if (fingerprints.add(control.toString())) controls.add(control)
   }
-  val actuals = recordedIntervals.sortedBy { it.start }
-  if (actuals.zipWithNext().any { (a, b) -> a.end > b.start }) return null
+  val actuals = alignedBasalIntervals(recordedIntervals, endMs) ?: return null
   val sorted = mutableListOf<BasalControl>()
   for (control in controls.sortedBy { it.start }) {
     val previous = sorted.lastOrNull()
@@ -197,7 +232,7 @@ private fun estimateWidgetBasal(
     val until = minOf(endMs, sorted.getOrNull(index)?.start ?: endMs, command?.end ?: endMs,
       actual?.end ?: nextActual?.start ?: endMs)
     val value = when {
-      actual != null -> actual.rate * (until - cursor) / HOUR_MS
+      actual != null -> actual.units * ((until - cursor).toDouble() / (actual.end - actual.start))
       command?.programmedRate != null -> command.programmedRate * (until - cursor) / HOUR_MS
       command?.percentDelta != null -> integrateSchedule(schedule, cursor, until)?.let { it * (100 + command.percentDelta) / 100 }
       command != null -> null
