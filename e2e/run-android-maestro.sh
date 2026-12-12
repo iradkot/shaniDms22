@@ -9,10 +9,10 @@ if (( ${#apks[@]} != 1 )); then
 fi
 adb install -r "${apks[0]}"
 
-if [[ ${RUN_PREDICTED_LOW:-false} = true ]]; then
-  results=e2e/results/predicted-low
+if [[ ${RUN_FORECAST_ALERTS:-false} = true ]]; then
+  results=e2e/results/glucose-forecast
   mkdir -p "$results"
-  if maestro test e2e/maestro/development/predicted-low-alert.yaml \
+  if maestro test e2e/maestro/development/glucose-forecast-alert.yaml \
     --test-output-dir="$results" --format JUNIT --output "$results/report.xml"; then
     exit 0
   fi

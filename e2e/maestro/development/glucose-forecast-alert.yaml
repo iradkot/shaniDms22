@@ -43,27 +43,44 @@ tags:
     id: alert-rule-add
 - scrollUntilVisible:
     element:
-      id: alert-rule-condition-predicted-low
+      id: alert-rule-source-5
     direction: DOWN
     timeout: 15000
-- assertVisible: 'תחזית סוכר נמוך'
-- takeScreenshot: predicted-low-alert-choice-he
-- tapOn:
-    id: alert-rule-condition-predicted-low
+- assertVisible:
+    id: alert-rule-source-5
+- assertVisible:
+    id: alert-rule-source-10
 - scrollUntilVisible:
     element:
-      id: alert-rule-predicted-low-minutes-5
+      id: alert-rule-source-15
     direction: DOWN
     timeout: 15000
-- assertVisible:
-    id: alert-rule-predicted-low-minutes-5
-    selected: true
 - tapOn:
-    id: alert-rule-predicted-low-minutes-10
+    id: alert-rule-source-15
 - assertVisible:
-    id: alert-rule-predicted-low-minutes-10
+    id: alert-rule-source-15
     selected: true
-- takeScreenshot: predicted-low-alert-lead-time
+- scrollUntilVisible:
+    element:
+      id: alert-rule-condition-outside-range
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: alert-rule-condition-outside-range
+- assertVisible:
+    id: alert-rule-condition-outside-range
+    selected: true
+- takeScreenshot: glucose-forecast-outside-range-he
+- scrollUntilVisible:
+    element:
+      id: alert-rule-form-upper
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: alert-rule-form-upper
+- eraseText
+- inputText: '160'
+- hideKeyboard
 
 - scrollUntilVisible:
     element:
@@ -85,9 +102,23 @@ tags:
     id: alert-rule-edit-forecast_rule_.*
 - scrollUntilVisible:
     element:
-      id: alert-rule-predicted-low-minutes-10
+      id: alert-rule-source-15
     direction: UP
     timeout: 15000
 - assertVisible:
-    id: alert-rule-predicted-low-minutes-10
+    id: alert-rule-source-15
     selected: true
+- scrollUntilVisible:
+    element:
+      id: alert-rule-condition-outside-range
+    direction: DOWN
+    timeout: 15000
+- assertVisible:
+    id: alert-rule-condition-outside-range
+    selected: true
+- scrollUntilVisible:
+    element:
+      id: alert-rule-form-upper
+    direction: DOWN
+    timeout: 15000
+- assertVisible: '160'

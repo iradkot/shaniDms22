@@ -104,10 +104,12 @@ class GlucoseAlertRulesTest {
   private fun forecastRule(
     id: String = "forecast_rule_five",
     minutes: Int = 5,
+    lower: Int = 70,
+    upper: Int = 1000,
     from: Int = 0,
     to: Int = 1439,
     enabled: Boolean = true,
-  ) = NativeForecastAlertRule(rule(id = id, from = from, to = to, enabled = enabled), minutes)
+  ) = NativeForecastAlertRule(rule(id = id, lower = lower, upper = upper, from = from, to = to, enabled = enabled), minutes)
 
   @Test fun `published forecasts use raw values and separate inclusive horizons`() {
     val five = forecastRule()
@@ -130,6 +132,47 @@ class GlucoseAlertRulesTest {
     assertEquals(nowMs, plan.nextState.lastEvaluatedSampleMs)
     assertTrue(plan.triggered.isEmpty())
     assertNull(planNativeAlerts(config, source, plan.nextState, null, nowMs + 1, 600, forecast))
+  }
+
+  @Test fun `forecast rules detect lows highs and out of range glucose within their own horizons`() {
+    val low = forecastRule(id = "forecast_rule_low", lower = 80)
+    val high = forecastRule(id = "forecast_rule_high", minutes = 10, lower = 1, upper = 180)
+    val range = forecastRule(id = "forecast_rule_range", minutes = 15, lower = 70, upper = 220)
+    val shorterRange = range.copy(rule = range.rule.copy(id = "forecast_rule_short_range"), minutes = 10)
+    val config = configuration().copy(forecastRules = listOf(low, high, range, shorterRange))
+    val fallingReading = NativeAlertSample(65, nowMs, "DoubleDown")
+    val forecast = loopForecast(79.9, 180.1, 220.1)
+
+    val plan = planNativeAlerts(config, source, NativeAlertState(), fallingReading, nowMs, 600, forecast)!!
+    assertTrue(plan.triggered.isEmpty())
+    assertEquals(listOf(low.rule.id, high.rule.id, range.rule.id), plan.forecastTriggers.map { it.rule.id })
+    assertEquals(listOf(5, 10, 15).map { nowMs + it * 60_000L }, plan.forecastTriggers.map { it.point.ts })
+  }
+
+  @Test fun `forecast rules only consider future points strictly outside the range`() {
+    val range = forecastRule(id = "forecast_rule_range", minutes = 10, lower = 70, upper = 180)
+    val config = configuration().copy(forecastRules = listOf(range))
+    val boundaries = loopForecast(70.0, 180.0, 220.0)
+    val forecastWithPastPoints = boundaries.copy(
+      points = listOf(WidgetForecastPoint(nowMs - 60_000L, 181), WidgetForecastPoint(nowMs, 69)) + boundaries.points,
+    )
+    assertNull(planNativeAlerts(config, source, NativeAlertState(), null, nowMs, 600, forecastWithPastPoints))
+
+    val forecast = loopForecast(100.0, 69.9)
+    val plan = planNativeAlerts(config, source, NativeAlertState(), null, nowMs, 600, forecast)!!
+    assertEquals(69.9, plan.forecastTriggers.single().point.rawSgv, 0.0)
+  }
+
+  @Test fun `forecast notifications explain the condition and preserve a narrow crossing when displayed`() {
+    val high = forecastRule(lower = 1, upper = 180)
+    val highPoint = WidgetForecastPoint(nowMs + 300_000L, 180, rawSgv = 180.01)
+    val above = GlucoseAlertNotifier.forecastNotification("en", NativeForecastTrigger(high.rule, highPoint), nowMs)
+    assertEquals("Loop estimates 180.1 mg/dL in about 5 min (above 180).", above.text.body)
+
+    val range = forecastRule(lower = 70, upper = 180)
+    val lowPoint = WidgetForecastPoint(nowMs + 300_000L, 70, rawSgv = 69.99)
+    val outside = GlucoseAlertNotifier.forecastNotification("he", NativeForecastTrigger(range.rule, lowPoint), nowMs)
+    assertEquals("לפי תחזית Loop, הסוכר צפוי להגיע ל־69.9 mg/dL בעוד כ־5 דקות (מחוץ לטווח 70–180).", outside.text.body)
   }
 
   @Test fun `each forecast rule respects its own hours and snooze and rejects stale forecasts`() {
@@ -211,14 +254,22 @@ class GlucoseAlertRulesTest {
           .put(ruleJson("bad-trend").put("trend", "sideways"))
           .put(ruleJson("fraction").put("lowerBoundMgDl", 70.5))
           .put(ruleJson("wrong-array").put("predictedLowMinutes", 5))
+          .put(ruleJson("wrong-forecast-array").put("forecastMinutes", 15))
           .put(ruleJson("forecast_rule_missing_trigger")),
       )
       .put(
         "forecastRules",
         JSONArray()
           .put(ruleJson("forecast_rule_valid").put("predictedLowMinutes", 5))
+          .put(ruleJson("forecast_rule_new_low").put("forecastMinutes", 5).put("lowerBoundMgDl", 80))
+          .put(ruleJson("forecast_rule_high").put("forecastMinutes", 15).put("lowerBoundMgDl", 1).put("upperBoundMgDl", 200))
+          .put(ruleJson("forecast_rule_range").put("forecastMinutes", 10).put("upperBoundMgDl", 180))
           .put(ruleJson("forecast_rule_wrong_threshold").put("predictedLowMinutes", 5).put("lowerBoundMgDl", 65))
           .put(ruleJson("forecast_rule_wrong_horizon").put("predictedLowMinutes", 20))
+          .put(ruleJson("forecast_rule_wrong_legacy_horizon").put("predictedLowMinutes", 15))
+          .put(ruleJson("forecast_rule_unsupported_horizon").put("forecastMinutes", 20))
+          .put(ruleJson("forecast_rule_conflicting_horizons").put("forecastMinutes", 15).put("predictedLowMinutes", 5))
+          .put(ruleJson("forecast_rule_with_trend").put("forecastMinutes", 15).put("trend", "single-up"))
           .put(ruleJson("forecast_rule_no_horizon"))
           .put(ruleJson("ordinary-rule").put("predictedLowMinutes", 10)),
       )
@@ -226,8 +277,10 @@ class GlucoseAlertRulesTest {
     val parsed = parseNativeAlertConfiguration(raw)!!
     assertEquals("he", parsed.locale)
     assertEquals(NativeAlertDeliveryMode.ALARM, parsed.deliveryMode)
-    val expectedForecastIds = if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) listOf("forecast_rule_valid") else emptyList()
-    assertEquals(expectedForecastIds, parsed.forecastRules.map { it.rule.id })
+    val expectedForecasts = if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) {
+      listOf("forecast_rule_valid" to 5, "forecast_rule_new_low" to 5, "forecast_rule_high" to 15, "forecast_rule_range" to 10)
+    } else emptyList()
+    assertEquals(expectedForecasts, parsed.forecastRules.map { it.rule.id to it.minutes })
     assertEquals(listOf("valid"), parsed.rules.map { it.id })
     assertEquals(1_725_667_100_000L, parsed.rules.single().lastTriggeredAtMs)
     assertTrue(parsed.hasEnabledRules)

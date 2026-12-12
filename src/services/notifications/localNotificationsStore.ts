@@ -1,10 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {isPredictedLowMinutes} from '../../modules/alerts/domain/alertRules';
+import {isGlucoseForecastMinutes} from '../../modules/alerts/domain/alertRules';
 import {
-  isPredictedLowRuleId,
-  PREDICTED_LOW_RULE_ID_PREFIX,
-} from '../../modules/alerts/domain/predictedLowRuleIdentity';
-import {transactForecastRules} from './predictedLowRulesStore';
+  GLUCOSE_FORECAST_RULE_ID_PREFIX,
+  isGlucoseForecastRuleId,
+} from '../../modules/alerts/domain/forecastRuleIdentity';
+import {transactForecastRules} from './glucoseForecastRulesStore';
 import {withLocalAccountWrite} from '../../modules/privacy/localAccountCleanup';
 
 import {NotificationRequest, NotificationResponse} from 'app/types/notifications';
@@ -81,14 +81,14 @@ export async function getNotificationRules(
   return readAll(scope);
 }
 
-export const getPredictedLowNotificationRules = (
+export const getGlucoseForecastNotificationRules = (
   scope: NotificationStoreScope,
 ): Promise<readonly NotificationResponse[]> =>
   transactForecastRules(scope, rules => ({result: rules}));
 
 function requireForecastScope(scope: NotificationStoreScope | undefined) {
   if (scope === undefined) {
-    throw new Error('Predicted low alerts require a Workspace.');
+    throw new Error('Glucose forecast alerts require a Workspace.');
   }
   return scope;
 }
@@ -113,13 +113,13 @@ export async function addNotificationRule(
   notification: NotificationRequest,
   scope?: NotificationStoreScope,
 ): Promise<NotificationResponse> {
-  const forecast = notification.predicted_low_minutes !== undefined;
-  if (forecast && !isPredictedLowMinutes(notification.predicted_low_minutes)) {
-    throw new Error('Predicted low alert horizon is invalid.');
+  const forecast = notification.forecast_minutes !== undefined;
+  if (forecast && !isGlucoseForecastMinutes(notification.forecast_minutes)) {
+    throw new Error('Glucose forecast alert horizon is invalid.');
   }
   const created: NotificationResponse = {
     ...sanitizeRequest(notification),
-    id: createId(forecast ? PREDICTED_LOW_RULE_ID_PREFIX : 'rule_'),
+    id: createId(forecast ? GLUCOSE_FORECAST_RULE_ID_PREFIX : 'rule_'),
     related_user: null,
     times_called: [],
     time_read: 0,
@@ -135,12 +135,12 @@ export async function updateNotificationRule(
   notification: NotificationRequest,
   scope?: NotificationStoreScope,
 ): Promise<void> {
-  const forecast = isPredictedLowRuleId(id);
-  if (forecast !== (notification.predicted_low_minutes !== undefined)) {
+  const forecast = isGlucoseForecastRuleId(id);
+  if (forecast !== (notification.forecast_minutes !== undefined)) {
     throw new Error('An alert rule cannot change its trigger type.');
   }
-  if (forecast && !isPredictedLowMinutes(notification.predicted_low_minutes)) {
-    throw new Error('Predicted low alert horizon is invalid.');
+  if (forecast && !isGlucoseForecastMinutes(notification.forecast_minutes)) {
+    throw new Error('Glucose forecast alert horizon is invalid.');
   }
   return changeRules(forecast, scope, all => ({
     result: undefined,
@@ -154,7 +154,7 @@ export async function deleteNotificationRule(
   id: string,
   scope?: NotificationStoreScope,
 ): Promise<void> {
-  return changeRules(isPredictedLowRuleId(id), scope, all => ({
+  return changeRules(isGlucoseForecastRuleId(id), scope, all => ({
     result: undefined,
     next: all.filter(item => item.id !== id),
   }));
@@ -165,7 +165,7 @@ export async function markNotificationRuleCalled(
   calledAtMs: number,
   scope?: NotificationStoreScope,
 ): Promise<void> {
-  const forecast = isPredictedLowRuleId(id);
+  const forecast = isGlucoseForecastRuleId(id);
   return changeRules(forecast, scope, all => ({
     result: undefined,
     next: all.map(item => {

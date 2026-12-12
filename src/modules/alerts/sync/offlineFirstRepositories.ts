@@ -6,7 +6,7 @@ import type {
   UpdateCenterSnapshot,
 } from '../contracts';
 import type {AlertRule, AlertRuleInput} from '../domain/alertRules';
-import {isPredictedLowRuleId} from '../domain/predictedLowRuleIdentity';
+import {isGlucoseForecastRuleId} from '../domain/forecastRuleIdentity';
 import type {UpdateCenterItem} from '../domain/updates';
 import {
   compareRulePrecedence,
@@ -54,7 +54,7 @@ export interface AlertsSynchronizationResult {
 }
 
 const canSyncRule = (ruleId: string, value?: AlertRuleInput): boolean =>
-  !isPredictedLowRuleId(ruleId) && value?.predictedLowMinutes === undefined;
+  !isGlucoseForecastRuleId(ruleId) && value?.forecastMinutes === undefined;
 
 const toRuleInput = (rule: AlertRuleInput): AlertRuleInput => ({
   name: rule.name,

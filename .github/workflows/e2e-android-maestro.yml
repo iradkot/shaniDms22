@@ -3,17 +3,21 @@ name: E2E (Android - Maestro)
 on:
   workflow_dispatch:
     inputs:
-      predicted_low:
-        description: Run the predicted low glucose alert smoke in a development build
+      forecast_alerts:
+        description: Run the glucose forecast alert smoke in a development build
         type: boolean
         default: false
   workflow_call:
+    inputs:
+      forecast_alerts:
+        type: boolean
+        default: false
 
 jobs:
   maestro-android:
     runs-on: ubuntu-latest
     env:
-      RUN_PREDICTED_LOW: ${{ github.event_name == 'workflow_dispatch' && inputs.predicted_low }}
+      RUN_FORECAST_ALERTS: ${{ inputs.forecast_alerts }}
       SHANI_BACKEND_BASE_URL: ${{ vars.SHANI_BACKEND_BASE_URL }}
       FIRESTORE_RULES_SCHEMA_VERSION: ${{ vars.FIRESTORE_RULES_SCHEMA_VERSION }}
 
@@ -60,11 +64,11 @@ jobs:
         run: yarn install --immutable
 
       - name: Install backend dependencies
-        if: env.RUN_PREDICTED_LOW != 'true'
+        if: env.RUN_FORECAST_ALERTS != 'true'
         run: npm ci --prefix functions
 
       - name: Verify app, web, backend, rules, and credential policy
-        if: env.RUN_PREDICTED_LOW != 'true'
+        if: env.RUN_FORECAST_ALERTS != 'true'
         run: yarn verify:all
 
       - name: Verify E2E entry and flow contracts
@@ -81,7 +85,7 @@ jobs:
         working-directory: android
         env:
           E2E: 'true'
-          SHANI_RELEASE_CHANNEL: ${{ env.RUN_PREDICTED_LOW == 'true' && 'development' || 'pilot' }}
+          SHANI_RELEASE_CHANNEL: ${{ env.RUN_FORECAST_ALERTS == 'true' && 'development' || 'pilot' }}
           ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64
           ORG_GRADLE_PROJECT_TARGET_ABI: x86_64
         shell: bash
@@ -90,15 +94,11 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --no-daemon --stacktrace -PALLOW_DEBUG_RELEASE_SIGNING=true :app:assembleRelease
 
-      - name: Enable emulator acceleration for the forecast smoke
-        if: env.RUN_PREDICTED_LOW == 'true'
-        id: kvm
+      - name: Enable emulator acceleration
         shell: bash
         run: |
-          if [ -c /dev/kvm ]; then
-            sudo chown "$(id -u):$(id -g)" /dev/kvm
-            echo 'available=true' >> "$GITHUB_OUTPUT"
-          fi
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
 
       - name: Run Android UI checks (emulator)
         uses: reactivecircus/android-emulator-runner@v2
@@ -107,11 +107,11 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim ${{ steps.kvm.outputs.available == 'true' && '-accel on' || '-accel off' }} -gpu swiftshader_indirect -partition-size 2048
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -accel on -gpu swiftshader_indirect -partition-size 2048
           script: bash e2e/run-android-maestro.sh
 
       - name: Preserve calendar test reports and screenshots
-        if: always() && env.RUN_PREDICTED_LOW != 'true'
+        if: always() && env.RUN_FORECAST_ALERTS != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: day-graph-calendar-${{ github.run_number }}
@@ -119,11 +119,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Preserve predicted low alert test report and screenshot
-        if: always() && env.RUN_PREDICTED_LOW == 'true'
+      - name: Preserve forecast alert test report and screenshots
+        if: always() && env.RUN_FORECAST_ALERTS == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: predicted-low-alert-${{ github.run_number }}
-          path: e2e/results/predicted-low/
+          name: glucose-forecast-alert-${{ github.run_number }}
+          path: e2e/results/glucose-forecast/
           if-no-files-found: warn
           retention-days: 14

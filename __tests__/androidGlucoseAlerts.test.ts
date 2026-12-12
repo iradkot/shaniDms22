@@ -58,16 +58,18 @@ describe('Android native glucose alert contract', () => {
       deliveryMode: 'alarm',
       rules: [
         rule,
-        {...rule, id: 'forecast_rule_five', lowerBoundMgDl: 70, predictedLowMinutes: 5},
-        {...rule, id: 'forecast_rule_ten', lowerBoundMgDl: 70, predictedLowMinutes: 10},
+        {...rule, id: 'forecast_rule_low', lowerBoundMgDl: 70, forecastMinutes: 5},
+        {...rule, id: 'forecast_rule_high', lowerBoundMgDl: 1, upperBoundMgDl: 180, forecastMinutes: 10},
+        {...rule, id: 'forecast_rule_range', lowerBoundMgDl: 70, upperBoundMgDl: 180, forecastMinutes: 15},
       ],
     }));
     expect(json.rules).toEqual([expect.objectContaining({id: rule.id})]);
     expect(json.forecastRules).toEqual([
-      expect.objectContaining({id: 'forecast_rule_five', predictedLowMinutes: 5}),
-      expect.objectContaining({id: 'forecast_rule_ten', predictedLowMinutes: 10}),
+      expect.objectContaining({id: 'forecast_rule_low', lowerBoundMgDl: 70, upperBoundMgDl: 1000, forecastMinutes: 5}),
+      expect.objectContaining({id: 'forecast_rule_high', lowerBoundMgDl: 1, upperBoundMgDl: 180, forecastMinutes: 10}),
+      expect.objectContaining({id: 'forecast_rule_range', lowerBoundMgDl: 70, upperBoundMgDl: 180, forecastMinutes: 15}),
     ]);
-    expect(json.predictedLowMinutes).toBeUndefined();
+    expect(json.forecastMinutes).toBeUndefined();
   });
 
   it('retains rule-specific and legacy forecast occurrences without a measured observation', () => {

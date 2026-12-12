@@ -1,4 +1,4 @@
-import type {PredictedLowMinutes} from '../modules/alerts';
+import type {GlucoseForecastMinutes} from '../modules/alerts';
 
 export type TrendDirectionString =
   | 'FortyFiveDown'
@@ -19,7 +19,7 @@ export interface NotificationRequest {
   hour_from_in_minutes: number;
   hour_to_in_minutes: number;
   trend: TrendDirectionString;
-  predicted_low_minutes?: PredictedLowMinutes;
+  forecast_minutes?: GlucoseForecastMinutes;
 }
 
 export interface NotificationStored extends NotificationRequest {

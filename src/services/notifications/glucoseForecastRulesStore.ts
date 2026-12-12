@@ -1,23 +1,20 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {isGlucoseForecastMinutes} from '../../modules/alerts/domain/alertRules';
 import {
-  isPredictedLowMinutes,
-  PREDICTED_LOW_THRESHOLD_MG_DL,
-  type PredictedLowMinutes,
-} from '../../modules/alerts/domain/alertRules';
-import {
-  isPredictedLowRuleId,
-  PREDICTED_LOW_RULE_ID_PREFIX,
-} from '../../modules/alerts/domain/predictedLowRuleIdentity';
+  GLUCOSE_FORECAST_RULE_ID_PREFIX,
+  isGlucoseForecastRuleId,
+} from '../../modules/alerts/domain/forecastRuleIdentity';
 import {withLocalAccountWrite} from '../../modules/privacy/localAccountCleanup';
 import type {NotificationResponse} from '../../types/notifications';
 import type {NotificationStoreScope} from './localNotificationsStore';
 
 const partitionTails = new Map<string, Promise<void>>();
+const LEGACY_LOW_THRESHOLD_MG_DL = 70;
 
 const partitionKey = (scope: NotificationStoreScope): string => {
   const scopeId = scope.scopeId.trim();
   if (!/^[a-z0-9][a-z0-9_-]{0,127}$/i.test(scopeId)) {
-    throw new Error('Predicted low alert scope is invalid.');
+    throw new Error('Glucose forecast alert scope is invalid.');
   }
   const owner = encodeURIComponent(scope.ownerProductUserId ?? '');
   return `notifications:forecast-rules:v1:${owner}:${scopeId}`;
@@ -26,15 +23,18 @@ const partitionKey = (scope: NotificationStoreScope): string => {
 const legacyKey = (scope: NotificationStoreScope): string =>
   `notifications:predicted-low:v1:${scope.scopeId}:minutes`;
 
+const isLegacyForecastMinutes = (value: unknown): value is 5 | 10 =>
+  value === 5 || value === 10;
+
 async function readLegacyMinutes(
   scope: NotificationStoreScope,
-): Promise<PredictedLowMinutes | undefined> {
+): Promise<5 | 10 | undefined> {
   const raw = await AsyncStorage.getItem(legacyKey(scope));
   try {
     const stored = JSON.parse(raw ?? 'null');
     if (
       stored?.ownerProductUserId === scope.ownerProductUserId &&
-      isPredictedLowMinutes(stored?.value)
+      isLegacyForecastMinutes(stored?.value)
     ) {
       return stored.value;
     }
@@ -44,12 +44,12 @@ async function readLegacyMinutes(
   return undefined;
 }
 
-const migratedRule = (minutes: PredictedLowMinutes): NotificationResponse => ({
-  id: `${PREDICTED_LOW_RULE_ID_PREFIX}legacy`,
+const migratedRule = (minutes: 5 | 10): NotificationResponse => ({
+  id: `${GLUCOSE_FORECAST_RULE_ID_PREFIX}legacy`,
   name: 'Predicted low glucose',
   enabled: true,
-  predicted_low_minutes: minutes,
-  range_start: PREDICTED_LOW_THRESHOLD_MG_DL,
+  forecast_minutes: minutes,
+  range_start: LEGACY_LOW_THRESHOLD_MG_DL,
   range_end: 1000,
   hour_from_in_minutes: 0,
   hour_to_in_minutes: 1439,
@@ -57,6 +57,34 @@ const migratedRule = (minutes: PredictedLowMinutes): NotificationResponse => ({
   times_called: [],
   time_read: 0,
 });
+
+type StoredForecastRule = NotificationResponse & {
+  readonly predicted_low_minutes?: unknown;
+};
+
+function decodeForecastRule(
+  stored: StoredForecastRule | null,
+): NotificationResponse | undefined {
+  if (typeof stored?.id !== 'string' || !isGlucoseForecastRuleId(stored.id)) {
+    return undefined;
+  }
+  const {predicted_low_minutes: legacyMinutes, forecast_minutes: minutes, ...rule} =
+    stored;
+  if (minutes !== undefined) {
+    return isGlucoseForecastMinutes(minutes)
+      ? {...rule, forecast_minutes: minutes}
+      : undefined;
+  }
+  // Before general forecast rules, only a low threshold of 70 was supported.
+  if (
+    !isLegacyForecastMinutes(legacyMinutes) ||
+    Number(rule.range_start) !== LEGACY_LOW_THRESHOLD_MG_DL ||
+    Number(rule.range_end) !== 1000
+  ) {
+    return undefined;
+  }
+  return {...rule, forecast_minutes: legacyMinutes};
+}
 
 function decodeRules(
   raw: string,
@@ -68,12 +96,9 @@ function decodeRules(
       stored?.ownerProductUserId === scope.ownerProductUserId &&
       Array.isArray(stored?.rules)
     ) {
-      return stored.rules.filter(
-        (rule: NotificationResponse | null) =>
-          typeof rule?.id === 'string' &&
-          isPredictedLowRuleId(rule.id) &&
-          isPredictedLowMinutes(rule.predicted_low_minutes),
-      );
+      return (stored.rules as readonly (StoredForecastRule | null)[])
+        .map(decodeForecastRule)
+        .filter((rule): rule is NotificationResponse => rule !== undefined);
     }
   } catch {
     // Keep the existing partition marker even if its contents are invalid.

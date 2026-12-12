@@ -77,6 +77,10 @@ remote setting cannot turn the experiments on. Android also gates forecast
 storage and background/native widget rendering in the binary. Production
 signing rejects the development channel.
 
+To build a versioned APK for internal testing in GitHub Actions, run **Android
+APK (Lite)** with `signing=preview` and `preview_channel=development`. Turn on
+`run_e2e` to also check the forecast alert form on an Android emulator.
+
 The day graph can display the next 30 minutes of a current prediction already
 published by Loop through Nightscout in every channel. This uses recent glucose
 and device status only; it does not run the experimental prediction models or
