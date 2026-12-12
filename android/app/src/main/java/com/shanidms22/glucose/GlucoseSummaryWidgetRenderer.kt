@@ -126,7 +126,13 @@ internal object GlucoseSummaryWidgetRenderer {
     }
     val launch = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     views.setOnClickPendingIntent(R.id.glucose_widget_root, PendingIntent.getActivity(context, widgetId, launch, flags))
-    if (page != SummaryPage.OVERVIEW) navigate(R.id.summary_close, SummaryPage.OVERVIEW)
+    val fontScale = context.resources.configuration.fontScale.coerceAtLeast(1f)
+    if (page != SummaryPage.OVERVIEW) {
+      navigate(R.id.summary_close, SummaryPage.OVERVIEW)
+      views.setTextViewTextSize(R.id.summary_detail_title, TypedValue.COMPLEX_UNIT_SP,
+        minOf(18f, width * .068f / fontScale))
+      views.setTextViewTextSize(R.id.summary_close, TypedValue.COMPLEX_UNIT_SP, 24f / fontScale)
+    }
     val range = summary?.range
     val stats = summary?.insulin?.today
     val week = GlucoseSummaryWidgetPreferences.isWeek(context, widgetId)
@@ -150,24 +156,26 @@ internal object GlucoseSummaryWidgetRenderer {
     fun rounded(value: Double) = BigDecimal.valueOf(value).setScale(1, number.roundingMode)
     fun amount(value: Double?): String = value?.takeIf { it.isFinite() && it >= 0 }?.let { number.format(rounded(it)) } ?: MISSING
     fun unit(value: Double?): String = ltrToken(context.getString(R.string.summary_units, amount(value)))
+    fun approximate(value: Double?): String = ltrToken("≈${context.getString(R.string.summary_units, amount(value))}")
     fun percent(value: Int?): String = ltrToken(value?.let { "$it%" } ?: MISSING)
     val selectedAmount = widgetInsulinAmount(stats)
     val estimated = selectedAmount?.basis == WidgetInsulinBasis.ESTIMATED
     val partial = selectedAmount?.basis == WidgetInsulinBasis.PARTIAL
     val todayTotal = stats?.totalInsulin ?: stats?.estimatedTotalUnits
     val totalMissing = stats != null && todayTotal == null
-    val displayBasal = if (estimated) stats?.estimatedBasalUnits else stats?.totalBasal
+    val basalComplete = stats?.totalBasal != null && stats.basalCoveragePercent == 100.0
+    val estimatedBasal = !basalComplete && stats?.estimatedBasalUnits != null
+    val displayBasal = if (estimatedBasal) stats?.estimatedBasalUnits else stats?.totalBasal
     val basalShare = displayBasal?.takeIf { todayTotal != null && todayTotal > 0 }
       ?.let { (it / todayTotal!! * 100).roundToInt().coerceIn(0, 100) }
     val bolusShare = basalShare?.let { 100 - it }
-    val basalComplete = stats?.totalBasal != null && stats.basalCoveragePercent == 100.0
     val basalCoverage = stats?.basalCoveragePercent?.let {
       // Fractional gaps and upload delays must not be rounded into complete coverage.
       ltrToken(if (it < 100 && it.roundToInt() == 100) "<100%" else "${it.roundToInt()}%")
     } ?: MISSING
     val basalLabel = when {
-      estimated -> context.getString(R.string.summary_basal_estimated,
-        ltrToken("≈${context.getString(R.string.summary_units, amount(displayBasal))}"))
+      estimatedBasal -> context.getString(R.string.summary_basal_estimated,
+        approximate(displayBasal))
       stats?.totalBasal == null -> context.getString(R.string.summary_basal_missing)
       !basalComplete -> context.getString(R.string.summary_basal_partial, unit(stats.totalBasal))
       basalShare == null -> context.getString(R.string.summary_basal_amount, unit(stats.totalBasal))
@@ -183,12 +191,14 @@ internal object GlucoseSummaryWidgetRenderer {
     ) else context.getString(R.string.summary_no_today_data)
     val insulinDescription = if (estimated) context.getString(
       R.string.summary_insulin_estimated_description, amount(todayTotal), amount(displayBasal), amount(stats?.totalBolus), amount(stats?.totalBasal), basalCoverage,
+    ) else if (estimatedBasal) context.getString(
+      R.string.summary_basal_estimate_description, unit(displayBasal), unit(stats?.totalBasal), basalCoverage,
     ) else if (stats != null && todayTotal != null) context.getString(
       R.string.summary_insulin_description, amount(todayTotal), amount(stats.totalBasal), percent(basalShare), amount(stats.totalBolus), percent(bolusShare),
     ) else if (stats != null) context.getString(
       R.string.summary_insulin_partial_description, amount(stats.totalBolus), amount(stats.totalBasal), basalCoverage,
     ) else context.getString(R.string.summary_waiting)
-    val headline = if (estimated) ltrToken("≈${context.getString(R.string.summary_units, amount(todayTotal))}") else unit(todayTotal)
+    val headline = if (estimated) approximate(todayTotal) else unit(todayTotal)
     val glucoseDescription = context.getString(
       R.string.summary_glucose_description, glucose?.toString() ?: MISSING, trendDescription(context, trend), freshness,
     )
@@ -196,7 +206,7 @@ internal object GlucoseSummaryWidgetRenderer {
       val overview = WidgetSummaryOverview(context, views, width, height, summary, now)
       if (page != SummaryPage.RANGE) {
         overview.glucose(page, glucose, glucoseTimestampMs, glucoseClock, age(context, glucoseTimestampMs, now),
-          trendDescription(context, trend), glucoseDescription, forecast)
+          trendDescription(context, trend), glucoseDescription, forecast, trend)
       }
       if (page != SummaryPage.GLUCOSE) {
         overview.distribution(page, rangeDescription)
@@ -204,7 +214,7 @@ internal object GlucoseSummaryWidgetRenderer {
           rangeBar(range, isRtl(context)))
       }
       if (page == SummaryPage.OVERVIEW) {
-        overview.insulin(week, baseline, ::unit, basalCoverage, estimated, headline, insulinDescription)
+        overview.insulin(week, baseline, ::unit, basalCoverage, estimatedBasal, headline, insulinDescription)
         overview.sizeOverview()
         navigate(R.id.summary_glucose_panel, SummaryPage.GLUCOSE)
         navigate(R.id.summary_range_panel, SummaryPage.RANGE)
@@ -296,36 +306,44 @@ internal object GlucoseSummaryWidgetRenderer {
     } else {
       views.setTextViewText(R.id.summary_detail_title, context.getString(R.string.summary_insulin))
       views.setTextViewText(R.id.summary_comparison_delta, delta)
-      views.setTextViewText(R.id.summary_insulin_title, context.getString(
-        when {
-          estimated -> R.string.summary_insulin_estimated_until
-          totalMissing -> R.string.summary_insulin_partial_until
-          else -> R.string.summary_insulin_until
-        }, summaryWindow,
-      ))
-      val scale = context.resources.configuration.fontScale.coerceAtLeast(1f)
-      val doseSize = minOf(12f, width * .042f / scale, height * .05f)
-      views.setTextViewTextSize(R.id.summary_basal, TypedValue.COMPLEX_UNIT_SP, doseSize)
-      views.setTextViewTextSize(R.id.summary_bolus, TypedValue.COMPLEX_UNIT_SP, doseSize)
-      views.setTextViewText(R.id.summary_basal, basalLabel)
-      views.setTextViewText(R.id.summary_bolus, if (bolusShare == null) context.getString(R.string.summary_bolus_compact, unit(stats?.totalBolus))
-        else context.getString(R.string.summary_bolus, unit(stats?.totalBolus), percent(bolusShare)))
+      views.setTextViewText(R.id.summary_insulin_title, context.getString(when {
+        estimated -> R.string.summary_estimate_total
+        todayTotal == null -> R.string.summary_missing_total
+        else -> R.string.summary_recorded_total
+      }))
+      views.setTextViewText(R.id.summary_insulin_window, if (summary != null) summaryWindow else MISSING)
+      views.setTextColor(R.id.summary_insulin_total, if (todayTotal == null) muted else Color.rgb(243, 248, 255))
+      val basalTitle = when {
+        estimatedBasal && !estimated -> R.string.summary_basal_only_estimate
+        !estimatedBasal && stats?.totalBasal != null && !basalComplete -> R.string.summary_basal_incomplete
+        else -> R.string.summary_basal_title
+      }
+      val basalValue = if (estimatedBasal) approximate(displayBasal)
+        else unit(displayBasal)
+      views.setTextViewText(R.id.summary_basal, widgetDoseText(context.getString(basalTitle), basalValue, basalShare?.let(::percent)))
+      views.setTextViewText(R.id.summary_bolus, widgetDoseText(context.getString(R.string.summary_bolus_title),
+        unit(stats?.totalBolus), bolusShare?.let(::percent)))
       views.setViewVisibility(R.id.summary_insulin_coverage, if (!basalComplete && stats != null) View.VISIBLE else View.GONE)
-      views.setTextViewText(R.id.summary_insulin_coverage, if (estimated) context.getString(
+      views.setTextViewText(R.id.summary_insulin_coverage, if (estimatedBasal) context.getString(
         R.string.summary_recorded_basal_coverage, unit(stats?.totalBasal), basalCoverage)
         else if (partial && totalMissing) context.getString(
         R.string.summary_recorded_coverage, unit(selectedAmount?.value), basalCoverage)
         else context.getString(R.string.summary_basal_coverage, basalCoverage))
+      fun comparisonAmount(day: WidgetInsulinStats?, value: Double?) =
+        if (comparison?.basis == WidgetInsulinBasis.ESTIMATED && day?.totalInsulin == null) approximate(value) else unit(value)
+      val todayText = comparisonAmount(stats, comparedToday)
+      val baselineText = comparisonAmount(baseline, comparedBaseline)
       val showComparisonBars = height >= 270 && comparison != null
+      views.sizeInsulinDetail(width, height, fontScale, showComparisonBars)
       views.setTextViewText(R.id.summary_comparison_hint, when {
         comparison == null -> context.getString(R.string.summary_compare_unavailable)
-        !showComparisonBars -> context.getString(R.string.summary_compare_values, unit(comparedToday), unit(comparedBaseline))
+        !showComparisonBars -> context.getString(R.string.summary_compare_values, todayText, baselineText)
         else -> context.getString(R.string.summary_compare_until, summaryWindow)
       })
       views.setViewVisibility(R.id.summary_comparison_bars, if (showComparisonBars) View.VISIBLE else View.GONE)
-      views.setTextViewText(R.id.summary_today_value, unit(comparedToday))
+      views.setTextViewText(R.id.summary_today_value, todayText)
       views.setTextViewText(R.id.summary_baseline_label, comparisonLabel)
-      views.setTextViewText(R.id.summary_baseline_value, unit(comparedBaseline))
+      views.setTextViewText(R.id.summary_baseline_value, baselineText)
       val maximum = maxOf(comparedToday ?: 0.0, comparedBaseline ?: 0.0)
       views.setImageViewBitmap(R.id.summary_today_bar, comparisonBar(comparedToday, maximum, Color.rgb(210, 225, 248), isRtl(context)))
       views.setImageViewBitmap(R.id.summary_baseline_bar, comparisonBar(comparedBaseline, maximum, Color.rgb(128, 151, 184), isRtl(context)))

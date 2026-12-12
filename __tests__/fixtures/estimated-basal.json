@@ -90,6 +90,55 @@
       "expectedRecordedBasalUnits": 1.8
     },
     {
+      "name": "Loop rounding overlap preserves both amounts in the estimate and leaves 3 percent recorded coverage",
+      "end": "2026-09-27T22:20:00Z", "observedAt": "2026-09-27T22:20:00Z",
+      "records": [
+        {"eventType": "Temp Basal", "enteredBy": "loop://fixture", "created_at": "2026-09-27T12:20:00.000Z", "duration": 20, "amount": 0},
+        {"eventType": "Temp Basal", "enteredBy": "loop://fixture", "created_at": "2026-09-27T12:00:00.000Z", "duration": 20.01, "amount": 0.1}
+      ],
+      "expectedBasalUnits": 21.76666666666667, "expectedRecordedBasalUnits": 0.09995002498750624
+    },
+    {
+      "name": "consecutive Loop temps with a 600 ms overlap retain both delivered amounts exactly once",
+      "records": [
+        {"eventType": "Temp Basal", "enteredBy": "loop://fixture", "created_at": "2026-09-27T01:00:00Z", "duration": 5.01, "deliveredUnits": 0.1},
+        {"eventType": "Temp Basal", "enteredBy": "loop://fixture", "created_at": "2026-09-27T01:05:00Z", "duration": 5, "amount": 0.2}
+      ],
+      "expectedBasalUnits": 3.1333333333333333, "expectedRecordedBasalUnits": 0.29940039920159683
+    },
+    {
+      "name": "a full second of Loop overlap is not a rounding artifact",
+      "records": [
+        {"eventType": "Temp Basal", "enteredBy": "loop://fixture", "created_at": "2026-09-27T01:00:00Z", "duration": 5.016666666666667, "amount": 0.1},
+        {"eventType": "Temp Basal", "enteredBy": "loop://fixture", "created_at": "2026-09-27T01:05:00Z", "duration": 5, "amount": 0.2}
+      ],
+      "expectedBasalUnits": null
+    },
+    {
+      "name": "different Loop sources cannot resolve a fractional overlap",
+      "records": [
+        {"eventType": "Temp Basal", "enteredBy": "loop://first", "created_at": "2026-09-27T01:00:00Z", "duration": 5.01, "amount": 0.1},
+        {"eventType": "Temp Basal", "enteredBy": "loop://second", "created_at": "2026-09-27T01:05:00Z", "duration": 5, "amount": 0.2}
+      ],
+      "expectedBasalUnits": null
+    },
+    {
+      "name": "an explicit end is not trimmed even for 600 ms of overlap",
+      "records": [
+        {"eventType": "Temp Basal", "enteredBy": "loop://fixture", "created_at": "2026-09-27T01:00:00Z", "endDate": "2026-09-27T01:05:00.600Z", "duration": 5.01, "amount": 0.1},
+        {"eventType": "Temp Basal", "enteredBy": "loop://fixture", "created_at": "2026-09-27T01:05:00Z", "duration": 5, "amount": 0.2}
+      ],
+      "expectedBasalUnits": null
+    },
+    {
+      "name": "millisecond start times report a genuine overlap",
+      "records": [
+        {"eventType": "Temp Basal", "enteredBy": "loop://fixture", "created_at": "2026-09-27T01:00:00Z", "duration": 5.01, "amount": 0.1},
+        {"eventType": "Temp Basal", "enteredBy": "loop://fixture", "created_at": "2026-09-27T01:05:00.100Z", "duration": 5, "amount": 0.2}
+      ],
+      "expectedBasalUnits": null
+    },
+    {
       "name": "later resume does not truncate an actual completed amount",
       "records": [
         {"eventType": "Temp Basal", "created_at": "2026-09-27T01:00:00Z", "duration": 60, "absolute": 2, "deliveredUnits": 1.8},

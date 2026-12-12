@@ -203,14 +203,24 @@ internal fun fetchWidgetBasalProfile(
     val previousStart = widgetParseTimestamp(previous.opt("startDate")) ?: return null
     if (previousStart > effective) return null
     if (previousStart < effective) return newest
+    // Loop writes whole seconds (...:00Z), which sort *after* ...:00.000Z when
+    // Nightscout compares ISO strings. Include both spellings in the tied probe.
+    // Still require every returned row to identify the same exact instant.
+    val lower = widgetIsoUtc(effective)
+    val wholeSecond = lower.replace(".000Z", "Z")
+    val upper = if (lower != wholeSecond &&
+      (newest.opt("startDate") == wholeSecond || previous.opt("startDate") == wholeSecond))
+      wholeSecond else lower
     val atEffectiveTime = fetchCompleteWidgetPages(widgetRangeQuery(baseUrl, "profiles", "startDate",
-      widgetIsoUtc(effective), widgetIsoUtc(effective)), secret, pageSize = 100, maxPages = 10, fetch = fetch) ?: return null
-    if (atEffectiveTime.length() == 0) return null
+      lower, upper), secret, pageSize = 100, maxPages = 10, fetch = fetch) ?: return null
+    if (atEffectiveTime.length() < 2) return null
     for (index in 0 until atEffectiveTime.length()) {
       val row = atEffectiveTime.optJSONObject(index) ?: return null
       if (widgetParseTimestamp(row.opt("startDate")) != effective) return null
     }
-    val history = JSONObject().put("basalProfileHistory", atEffectiveTime).put("basalProfileHistoryThroughMs", cutoff)
+    // Validate the probe and follow-up together in case an upload changed between requests.
+    val history = JSONObject().put("basalProfileHistory", atEffectiveTime.put(newest).put(previous))
+      .put("basalProfileHistoryThroughMs", cutoff)
     if (!validWidgetBasalProfile(history, cutoff, zone)) return null
     return atEffectiveTime.optJSONObject(0)
   }
@@ -218,20 +228,24 @@ internal fun fetchWidgetBasalProfile(
   val newestStart = widgetParseTimestamp(newest.opt("startDate")) ?: return null
   // A latest record effective before midnight already proves there were no later updates.
   if (newestStart <= asOfMs) return newest
-  val carryIn = latest(asOfMs) ?: return null
-  val changes = fetchCompleteWidgetPages(widgetRangeQuery(baseUrl, "profiles", "startDate", widgetIsoUtc(asOfMs + 1), widgetIsoUtc(throughMs)),
+  // Include midnight itself. A startDate of ...:00Z can be excluded by a
+  // separate <= ...:00.000Z probe yet included in the intraday string range.
+  val changes = fetchCompleteWidgetPages(widgetRangeQuery(baseUrl, "profiles", "startDate", widgetIsoUtc(asOfMs), widgetIsoUtc(throughMs)),
     secret, pageSize = 100, maxPages = 10, fetch = fetch) ?: return null
   if (changes.length() == 0) return null
-  val history = JSONArray().put(carryIn)
+  val history = JSONArray()
+  var foundAtStart = false
   var foundNewest = false
   for (index in 0 until changes.length()) {
     val row = changes.optJSONObject(index) ?: return null
     val effective = widgetParseTimestamp(row.opt("startDate")) ?: return null
-    if (effective <= asOfMs || effective > throughMs) return null
+    if (effective < asOfMs || effective > throughMs) return null
+    if (effective == asOfMs) foundAtStart = true
     if (effective == newestStart) foundNewest = true
     history.put(row)
   }
   if (!foundNewest) return null
+  if (!foundAtStart) history.put(latest(asOfMs) ?: return null)
   return JSONObject().put("basalProfileHistory", history).put("basalProfileHistoryThroughMs", throughMs)
     .takeIf { validWidgetBasalProfile(it, asOfMs, zone) }
 }

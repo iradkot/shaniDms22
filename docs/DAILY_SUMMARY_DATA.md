@@ -61,6 +61,15 @@ are labeled on their columns. The day count includes days with a displayed
 amount, including an explicit zero; missing or failed days remain gaps.
 Partial recorded bars are not full daily totals or inputs to a weekly average.
 
+Loop can report adjacent temporary basal events with starts on whole seconds
+and durations in fractional minutes. For estimates only, a duration-derived
+overlap shorter than one second is aligned to the next start if both events
+are completed temp basals with explicit amounts from the same Loop uploader.
+Both starts must be whole seconds, both ends must be duration-derived, and
+both starts and ends must increase. The estimator preserves both amounts
+before splitting at schedule changes. Other conflicts still block the estimate.
+Recorded coverage and subtotals always use the original intervals.
+
 Reconstruction overlays completed delivered basal amounts before filling gaps
 from the profile, temp rates or suspension. Temp basal replaces scheduled basal,
 so the same interval is never counted twice. Unfinished/mutable doses contribute
@@ -80,13 +89,11 @@ to the shared typed history builder rather than reconstructing raw Nightscout JS
 Invalid or ambiguous controls and unresolved Profile Switch treatments disable the estimate.
 Profile failures leave the recorded subtotal available.
 
-The widget shows recorded basal subtotals even when coverage is partial. Its partial
-basal bar represents recorded time coverage, not an insulin ratio; the adjacent
-label identifies this. Compact widgets omit that bar but retain the subtotal.
-When no complete total or valid estimate is available, the headline says total
-unavailable with a dash. Smaller recorded components/subtotals and their coverage
-remain visible. A partial subtotal never becomes the headline daily total or a
-basal/bolus ratio. The legacy Home row, Day Graph and Therapy Context also use the
+The Android widget displays a reconstructed amount with an approximation
+sign and keeps the recorded evidence separate. An unavailable bolus can
+prevent a total without hiding a valid basal estimate. When reconstruction
+also fails, partial basal and recorded subtotals remain visible. Only a known
+total supports a basal/bolus split. The legacy Home row, Day Graph and Therapy Context also use the
 canonical raw recorded-dose amount and revision rules; interrupted boluses use
 delivered units, not the programmed amount. IOB stays a separate current value.
 Comparison amounts remain visible when the widget is too short for comparison

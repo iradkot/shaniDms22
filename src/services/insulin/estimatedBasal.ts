@@ -3,8 +3,9 @@ import {
   deduplicateInsulinRecords,
   getInsulinEndMs,
   getInsulinStartMs,
-  getRecordedBasalIntervals,
+  getRecordedBasalEvidence,
   parseInsulinNumber,
+  type RecordedBasalInterval,
 } from './recordedInsulin';
 
 export interface EstimatedBasalProfile {
@@ -334,6 +335,39 @@ const buildControls = (
 };
 
 /**
+ * Loop's whole-second starts and fractional-minute durations can overlap by
+ * less than a second. Align only adjacent finalized temps from one uploader.
+ * Preserve their units before splitting the estimate at profile boundaries.
+ */
+const estimateIntervals = (
+  records: readonly Treatment[],
+  period: Period,
+  observedAtMs: number,
+): RecordedBasalInterval[] | undefined => {
+  const evidence = getRecordedBasalEvidence(records, period, observedAtMs);
+  evidence.sort((a, b) => a.interval.startMs - b.interval.startMs);
+  const intervals: RecordedBasalInterval[] = [];
+  for (const [index, {interval, loopUploader}] of evidence.entries()) {
+    const next = evidence[index + 1];
+    if (!next || interval.endMs <= next.interval.startMs) {
+      intervals.push(interval);
+      continue;
+    }
+    if (
+      !loopUploader ||
+      loopUploader !== next.loopUploader ||
+      interval.startMs >= next.interval.startMs ||
+      interval.endMs >= next.interval.endMs ||
+      interval.endMs - next.interval.startMs >= 1000
+    ) {
+      return undefined;
+    }
+    intervals.push({...interval, endMs: next.interval.startMs});
+  }
+  return intervals;
+};
+
+/**
  * Hybrid estimate: completed recorded basal amounts replace the rate model on
  * their recorded spans. Schedule/temp/suspend rates fill remaining elapsed time.
  * This quantity remains an estimate; it never establishes actual pump delivery.
@@ -352,6 +386,10 @@ export const buildEstimatedBasalUnits = (
     !Number.isFinite(new Date(startMs).getTime()) ||
     !Number.isFinite(new Date(endMs).getTime())
   ) {
+    return undefined;
+  }
+  const intervals = estimateIntervals(records, period, observedAtMs);
+  if (!intervals) {
     return undefined;
   }
   if (profile?.history !== undefined) {
@@ -383,7 +421,7 @@ export const buildEstimatedBasalUnits = (
       if (right <= left) {
         continue;
       }
-      const units = buildEstimatedBasalUnits(
+      const units = estimateForSchedule(
         records,
         {startMs: left, endMs: right},
         observedAtMs,
@@ -393,6 +431,7 @@ export const buildEstimatedBasalUnits = (
             ? {}
             : {timeZone: current.timeZone}),
         },
+        intervals,
       );
       if (units === undefined || !Number.isFinite(total + units)) {
         return undefined;
@@ -401,6 +440,17 @@ export const buildEstimatedBasalUnits = (
     }
     return total;
   }
+  return estimateForSchedule(records, period, observedAtMs, profile, intervals);
+};
+
+const estimateForSchedule = (
+  records: readonly Treatment[],
+  period: Period,
+  observedAtMs: number,
+  profile: EstimatedBasalProfile,
+  intervals: readonly RecordedBasalInterval[],
+): number | undefined => {
+  const {startMs, endMs} = period;
   const schedule = parseSchedule(profile);
   const clock = buildClock(profile?.timeZone);
   const model = buildControls(records, period, observedAtMs);
@@ -415,7 +465,7 @@ export const buildEstimatedBasalUnits = (
     return undefined;
   }
   const recorded = buildRecordedBasalSegments(
-    getRecordedBasalIntervals(records, period, observedAtMs),
+    intervals.filter(item => item.startMs < endMs && item.endMs > startMs),
     period,
   );
   if (recorded.some(segment => segment.units === undefined)) {

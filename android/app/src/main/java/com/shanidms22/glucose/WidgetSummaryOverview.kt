@@ -25,6 +25,7 @@ internal class WidgetSummaryOverview(
   private val clock = SimpleDateFormat("HH:mm", context.resources.configuration.locales[0])
   private val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
   private val chevron = if (rtl) "‹" else "›"
+  private val primary = Color.rgb(243, 248, 255)
   private val muted = Color.rgb(173, 190, 209)
   private val amber = Color.rgb(255, 202, 115)
   private val violet = Color.rgb(193, 172, 254)
@@ -48,7 +49,7 @@ internal class WidgetSummaryOverview(
 
   fun glucose(
     page: SummaryPage, value: Int?, timestamp: Long?, glucoseClock: String?, age: String,
-    trend: String, description: String, forecast: WidgetSummaryForecast?,
+    trend: String, description: String, forecast: WidgetSummaryForecast?, trendArrow: String,
   ) {
     val fresh = value != null && timestamp != null && widgetTimestampIsFresh(timestamp, now)
     val pair = forecast?.takeIf { fresh && it.first.ts > now && it.second.ts > it.first.ts }
@@ -62,21 +63,43 @@ internal class WidgetSummaryOverview(
     val forecastDescription = pair?.let {
       context.getString(R.string.summary_forecast_description, time(it.first.ts), it.first.sgv, time(it.second.ts), it.second.sgv)
     } ?: status
+    // Target clocks remain unambiguous even when the launcher delays its next update.
+    // Add offsets only when the prediction and CGM timestamps share a displayed minute.
+    val aligned = pair != null && timestamp != null &&
+      (pair.first.ts - WIDGET_FORECAST_STEP_MS) / 60_000L == timestamp / 60_000L
+    fun targetLabel(point: WidgetForecastPoint?, minutes: Int) = when {
+      point == null -> ""
+      aligned -> context.getString(R.string.summary_offset, minutes, time(point.ts))
+      else -> time(point.ts)
+    }
     if (page == SummaryPage.GLUCOSE) {
-      text(R.id.summary_detail_title, context.getString(R.string.summary_cgm_detail))
-      show(R.id.summary_detail_bar, false)
-      row(0, stamp, ltr("$measured mg/dL"))
-      row(1, context.getString(R.string.summary_trend_label), trend)
-      if (pair != null) {
-        listOf(pair.first, pair.second).forEachIndexed { index, point ->
-          row(index + 2, context.getString(R.string.summary_forecast_at, time(point.ts)), ltr("${point.sgv} mg/dL"), violet)
-        }
-      } else {
-        row(2, context.getString(R.string.summary_loop), "—", muted)
+      val stale = value != null && timestamp != null && !fresh
+      val unavailable = context.getString(R.string.summary_trend_unknown)
+      val trendText = when {
+        stale -> age
+        !fresh -> unavailable
+        trend == unavailable || trendArrow.isBlank() -> trend
+        else -> "${ltr(trendArrow)} $trend"
       }
-      show(R.id.summary_row_4, pair != null)
-      text(R.id.summary_detail_footer, if (fresh) age else status)
-      color(R.id.summary_detail_footer, if (fresh) muted else amber)
+      setupDetail(page, showPair = pair != null)
+      text(R.id.summary_value_1, measured)
+      color(R.id.summary_value_1, if (fresh) primary else muted)
+      text(R.id.summary_label_1, stamp)
+      text(R.id.summary_detail_context, if (stale) status else context.getString(R.string.summary_trend_label))
+      color(R.id.summary_detail_context, if (stale) amber else muted)
+      text(R.id.summary_detail_status, trendText)
+      color(R.id.summary_detail_status, if (fresh || stale) primary else muted)
+      show(R.id.summary_detail_footer, fresh)
+      text(R.id.summary_detail_footer, age)
+      color(R.id.summary_detail_footer, muted)
+      text(R.id.summary_detail_forecast, context.getString(if (pair == null) R.string.summary_no_loop else R.string.summary_loop))
+      color(R.id.summary_detail_forecast, if (pair == null) muted else violet)
+      text(R.id.summary_value_2, pair?.first?.sgv?.toString().orEmpty())
+      text(R.id.summary_value_3, pair?.second?.sgv?.toString().orEmpty())
+      text(R.id.summary_label_2, targetLabel(pair?.first, 5))
+      text(R.id.summary_label_3, targetLabel(pair?.second, 10))
+      color(R.id.summary_value_2, violet)
+      color(R.id.summary_value_3, violet)
       return
     }
     views.setContentDescription(R.id.summary_glucose_panel, "$description $forecastDescription")
@@ -90,15 +113,6 @@ internal class WidgetSummaryOverview(
     color(R.id.summary_forecast_title, when { !fresh -> amber; pair == null -> muted; else -> violet })
     text(R.id.summary_glucose_status, age)
     text(R.id.summary_forecast_chevron, chevron)
-    // Target clocks remain unambiguous even when the launcher delays its next update.
-    // Add offsets only when the prediction and CGM timestamps share a displayed minute.
-    val aligned = pair != null && timestamp != null &&
-      (pair.first.ts - WIDGET_FORECAST_STEP_MS) / 60_000L == timestamp / 60_000L
-    fun targetLabel(point: WidgetForecastPoint?, minutes: Int) = when {
-      point == null -> ""
-      aligned -> context.getString(R.string.summary_offset, minutes, time(point.ts))
-      else -> time(point.ts)
-    }
     text(R.id.summary_forecast_first, pair?.first?.sgv?.toString().orEmpty())
     text(R.id.summary_forecast_second, pair?.second?.sgv?.toString().orEmpty())
     text(R.id.summary_first_time, targetLabel(pair?.first, 5))
@@ -107,17 +121,23 @@ internal class WidgetSummaryOverview(
 
   fun distribution(page: SummaryPage, description: String) {
     if (page == SummaryPage.RANGE) {
-      text(R.id.summary_detail_title, context.getString(R.string.summary_time_in_range))
-      show(R.id.summary_detail_bar, true)
-      show(R.id.summary_row_4, false)
-      row(0, context.getString(R.string.summary_low_label) + " · " + ltr("<${thresholds.first} mg/dL"),
-        percent(range?.lowPercent), Color.rgb(255, 148, 163))
-      row(1, context.getString(R.string.summary_target_label, target) + " mg/dL",
-        percent(range?.inRangePercent), Color.rgb(104, 223, 199))
-      row(2, context.getString(R.string.summary_high_label) + " · " + ltr(">${thresholds.second} mg/dL"),
-        percent(range?.highPercent), amber)
-      text(R.id.summary_detail_footer, window?.let { "$it · $coverage" } ?: coverage)
-      color(R.id.summary_detail_footer, if (oldSummary) amber else muted)
+      setupDetail(page, showPair = true)
+      text(R.id.summary_value_1, percent(range?.inRangePercent))
+      color(R.id.summary_value_1, if (range == null) muted else Color.rgb(104, 223, 199))
+      text(R.id.summary_label_1, ltr("${thresholds.first}–${thresholds.second} mg/dL"))
+      text(R.id.summary_detail_context, context.getString(R.string.summary_today))
+      color(R.id.summary_detail_context, muted)
+      text(R.id.summary_detail_status, window ?: "—")
+      color(R.id.summary_detail_status, if (summary == null) muted else primary)
+      show(R.id.summary_detail_footer, true)
+      text(R.id.summary_detail_footer, coverage)
+      color(R.id.summary_detail_footer, if (oldSummary || (range?.coveragePercent ?: 0) < 70) amber else muted)
+      text(R.id.summary_value_2, percent(range?.lowPercent))
+      text(R.id.summary_value_3, percent(range?.highPercent))
+      text(R.id.summary_label_2, context.getString(R.string.summary_low_label) + " · " + ltr("<${thresholds.first} mg/dL"))
+      text(R.id.summary_label_3, context.getString(R.string.summary_high_label) + " · " + ltr(">${thresholds.second} mg/dL"))
+      color(R.id.summary_value_2, if (range == null) muted else Color.rgb(255, 148, 163))
+      color(R.id.summary_value_3, if (range == null) muted else amber)
       return
     }
     views.setContentDescription(R.id.summary_range_panel, description)
@@ -132,7 +152,7 @@ internal class WidgetSummaryOverview(
 
   fun insulin(
     week: Boolean, baseline: WidgetInsulinStats?, unit: (Double?) -> String, coverageText: String,
-    estimated: Boolean, total: String, description: String,
+    estimatedBasal: Boolean, total: String, description: String,
   ) {
     val today = summary?.insulin?.today
     val bolusBaseline = baseline?.totalBolus
@@ -141,13 +161,14 @@ internal class WidgetSummaryOverview(
       week -> context.getString(R.string.summary_overview_week, unit(bolusBaseline), until)
       else -> context.getString(R.string.summary_overview_baseline, unit(bolusBaseline), context.getString(R.string.summary_yesterday).lowercase(context.resources.configuration.locales[0]), until)
     }
-    val basal = if (estimated) today?.estimatedBasalUnits else today?.totalBasal
-    val basalAmount = if (estimated) "≈${unit(basal)}" else unit(basal)
+    val basal = if (estimatedBasal) today?.estimatedBasalUnits else today?.totalBasal
+    val basalAmount = if (estimatedBasal) "≈${unit(basal)}" else unit(basal)
     text(R.id.summary_bolus, context.getString(R.string.summary_bolus_compact, unit(today?.totalBolus)))
     text(R.id.summary_bolus_baseline, prior)
     text(R.id.summary_basal, context.getString(R.string.summary_basal_amount, basalAmount))
     text(R.id.summary_basal_status, when {
-      estimated -> context.getString(R.string.summary_estimated_compact, total)
+      estimatedBasal && today?.estimatedTotalUnits == null -> context.getString(R.string.summary_basal_only_estimate)
+      estimatedBasal -> context.getString(R.string.summary_estimated_compact, total)
       today?.totalInsulin != null -> context.getString(R.string.summary_overview_total, total)
       today?.totalBasal == null -> context.getString(R.string.summary_no_basal)
       else -> context.getString(R.string.summary_overview_partial, coverageText)
@@ -178,13 +199,23 @@ internal class WidgetSummaryOverview(
       R.id.summary_basal_status, R.id.summary_bolus_baseline)) size(id, caption)
   }
 
-  private fun row(index: Int, label: String, value: String, tint: Int = Color.rgb(243, 248, 255)) {
-    val labelId = intArrayOf(R.id.summary_label_1, R.id.summary_label_2, R.id.summary_label_3, R.id.summary_label_4)[index]
-    val valueId = intArrayOf(R.id.summary_value_1, R.id.summary_value_2, R.id.summary_value_3, R.id.summary_value_4)[index]
-    text(labelId, label)
-    text(valueId, value)
-    color(valueId, tint)
-    size(labelId, minOf(14f, width * .046f / scale))
-    size(valueId, minOf(16f, width * .05f / scale))
+  private fun setupDetail(page: SummaryPage, showPair: Boolean) {
+    // Both pages share a RemoteViews layout. Rebind every switch when the host reuses it.
+    val glucose = page == SummaryPage.GLUCOSE
+    text(R.id.summary_detail_title, context.getString(if (glucose) R.string.summary_cgm_detail else R.string.summary_time_in_range))
+    show(R.id.summary_detail_units, glucose)
+    show(R.id.summary_detail_bar, !glucose)
+    show(R.id.summary_detail_forecast, glucose)
+    show(R.id.summary_detail_pair, showPair)
+
+    // Reserve the fixed header and lower inset before sizing the two flexible sections.
+    val dimension = minOf(width.toFloat(), (height - 56f) * 1.53f, 420f) / scale
+    size(R.id.summary_value_1, dimension * .14f)
+    size(R.id.summary_detail_units, dimension * .042f)
+    size(R.id.summary_detail_status, dimension * if (glucose) .049f else .053f)
+    size(R.id.summary_detail_forecast, dimension * .043f)
+    for (id in intArrayOf(R.id.summary_value_2, R.id.summary_value_3)) size(id, dimension * .086f)
+    for (id in intArrayOf(R.id.summary_label_1, R.id.summary_label_2, R.id.summary_label_3,
+      R.id.summary_detail_context, R.id.summary_detail_footer)) size(id, dimension * .039f)
   }
 }

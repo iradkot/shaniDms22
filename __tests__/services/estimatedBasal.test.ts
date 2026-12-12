@@ -375,6 +375,41 @@ describe('hybrid estimated basal', () => {
     ).toBeCloseTo(3.8, 10);
   });
 
+  it('aligns a Loop pair before splitting at a profile change and leaves the raw spans untouched', () => {
+    const first = {...temp(0, 60.01), enteredBy: 'loop://phone', amount: 0.7};
+    const next = {...temp(1), enteredBy: 'loop://phone', amount: 0.8};
+    const records = [next, first, {...first}];
+    const history = [
+      {...profile, startMs},
+      {
+        ...profile,
+        startMs: startMs + hour,
+        entries: [{time: '00:00', value: 2}],
+      },
+    ];
+    expect(
+      estimate(records, 3, {
+        ...profile,
+        history,
+        verifiedThroughMs: startMs + 3 * hour,
+      }),
+    ).toBeCloseTo(3.5, 10);
+    const period = {startMs, endMs: startMs + 3 * hour};
+    const raw = getRecordedBasalIntervals(records, period, period.endMs);
+    expect(raw).toHaveLength(2);
+    expect(raw.find(item => item.startMs === startMs)?.endMs).toBe(
+      startMs + hour + 600,
+    );
+  });
+
+  it('keeps a fractional overlap ambiguous when duplicate doses disagree on provenance', () => {
+    const first = {...temp(0, 60.01), enteredBy: 'loop://phone', amount: 0.7};
+    const next = {...temp(1), enteredBy: 'loop://phone', amount: 0.8};
+    const other = {...first, enteredBy: 'loop://other'};
+    expect(estimate([first, other, next])).toBeUndefined();
+    expect(estimate([other, first, next])).toBeUndefined();
+  });
+
   it('exports recorded spans with conflicts explicitly unknown', () => {
     const records = [
       {...temp(0), deliveredUnits: 1},

@@ -96,12 +96,34 @@ class WidgetSummaryRenderingTest {
         val now = System.currentTimeMillis()
         GlucoseSummaryWidgetRenderer.build(context, widgetId, options, fixture(), 107, "↗", now, pair(now))
       }, verify = { root ->
-        if (page == SummaryPage.GLUCOSE) assertReadable(root, "107", "112", "117", "Loop")
-        else {
+        if (page == SummaryPage.GLUCOSE) {
+          assertReadable(root, "107", "112", "117", "Loop", "↗", "+5", "+10")
+          assertEquals(View.GONE, root.findViewById<View>(R.id.summary_detail_bar).visibility)
+        } else {
+          assertEquals(View.VISIBLE, root.findViewById<View>(R.id.summary_detail_bar).visibility)
+          assertEquals("82%", plainText(root.findViewById(R.id.summary_value_1)))
           assertReadable(root, "4%", "82%", "14%", "96%")
           assertFalse(textViews(root).any { it.text.contains("Loop") })
         }
         assertTrue(root.findViewById<View>(R.id.summary_close).hasOnClickListeners())
+      })
+  }
+
+  @Test fun reusingGlucoseDetailsClearsTheOldTrendAndForecast() {
+    for (language in listOf("en", "he")) render("stale-detail-$language", Size(230, 200), language = language,
+      page = SummaryPage.GLUCOSE, fontScale = 1.3f,
+      build = { context, options ->
+        val now = System.currentTimeMillis()
+        GlucoseSummaryWidgetRenderer.build(context, widgetId, options, fixture(), 107, "↗", now, pair(now))
+      }, refresh = { context, options ->
+        val stale = System.currentTimeMillis() - 21 * 60_000L
+        GlucoseSummaryWidgetRenderer.build(context, widgetId, options, fixture(), 100, "↗", stale, pair(stale))
+      }, verify = { root ->
+        assertEquals(View.GONE, root.findViewById<View>(R.id.summary_detail_pair).visibility)
+        assertTrue(root.findViewById<TextView>(R.id.summary_value_2).text.isEmpty())
+        assertTrue(root.findViewById<TextView>(R.id.summary_value_3).text.isEmpty())
+        assertFalse(textViews(root).any { it.text.contains("↗") })
+        assertEquals("100", plainText(root.findViewById(R.id.summary_value_1)))
       })
   }
 
@@ -175,6 +197,35 @@ class WidgetSummaryRenderingTest {
         listOf(headline, basal, coverage).forEach { assertTextFullyVisible(root, it, "Insulin evidence") }
       })
   }
+
+  @Test fun insulinDetailsShowTheEstimateAndPartialEvidenceTogether() {
+    for (language in listOf("en", "he")) for (size in listOf(Size(230, 200), Size(360, 274))) {
+      render("insulin-estimate-$language-${size.widthDp}", size, page = SummaryPage.INSULIN, language = language,
+        fontScale = if (size.widthDp == 230) 1.3f else 1f,
+        build = { context, options ->
+          val today = widgetInsulinStats(0.1, 20.2, 3.0, 2_400_000, "partial")
+            .copy(estimatedBasalUnits = 12.3, estimatedTotalUnits = 32.5)
+          val baseline = widgetInsulinStats(13.2, 19.2)
+          views(context, options, fixture().copy(insulin = WidgetInsulinComparison(today, baseline, null, 0)))
+        }, verify = { root ->
+          assertReadable(root, "≈32.5", "≈12.3", "20.2", "0.1", "3%", "38%", "62%", "32.4")
+          assertEquals(View.VISIBLE, root.findViewById<View>(R.id.summary_insulin_split).visibility)
+          textViews(root).filter { it.text.isNotBlank() }.forEach { assertTextFullyVisible(root, it, "Insulin detail") }
+        })
+    }
+  }
+
+  @Test fun missingBolusDoesNotHideReconstructedBasalOrInventATotal() =
+    render("basal-only", Size(340, 260), page = SummaryPage.INSULIN,
+      build = { context, options ->
+        val stats = widgetInsulinStats(0.1, null, 3.0, 60_000, "partial").copy(estimatedBasalUnits = 12.3)
+        views(context, options, fixture().copy(insulin = WidgetInsulinComparison(stats, null, null, 0)))
+      }, verify = { root ->
+        assertReadable(root, "≈12.3", "0.1", "3%", "Total unavailable")
+        assertTrue(plainText(root.findViewById(R.id.summary_insulin_total)).contains("—"))
+        assertTrue(plainText(root.findViewById(R.id.summary_bolus)).contains("—"))
+        assertEquals(View.GONE, root.findViewById<View>(R.id.summary_insulin_split).visibility)
+      })
 
   @Test fun enlargedFontKeepsPrimaryMetricsVisible() = render("large-font-en", Size(340, 360), fontScale = 1.3f,
     build = { context, options -> views(context, options, fixture()) },
@@ -408,6 +459,7 @@ class WidgetSummaryRenderingTest {
     language: String = "en",
     fontScale: Float = 1f,
     page: SummaryPage = SummaryPage.OVERVIEW,
+    refresh: ((Context, Bundle) -> RemoteViews)? = null,
     build: (Context, Bundle) -> RemoteViews,
     verify: (View) -> Unit,
   ) {
@@ -431,6 +483,7 @@ class WidgetSummaryRenderingTest {
           val host = FrameLayout(context).apply { layoutDirection = configuration.layoutDirection }
           val content = build(context, options).apply(context, host)
           host.addView(content)
+          refresh?.invoke(context, options)?.reapply(context, content)
           val density = context.resources.displayMetrics.density
           val width = (size.widthDp * density).roundToInt()
           val height = (size.heightDp * density).roundToInt()
@@ -497,7 +550,10 @@ class WidgetSummaryRenderingTest {
     val parent = root as ViewGroup
     val metrics = when (page) {
       SummaryPage.INSULIN -> listOf(R.id.summary_insulin_total)
-      SummaryPage.GLUCOSE, SummaryPage.RANGE -> listOf(R.id.summary_value_1, R.id.summary_value_2, R.id.summary_value_3)
+      SummaryPage.GLUCOSE, SummaryPage.RANGE ->
+        if (root.findViewById<View>(R.id.summary_detail_pair).visibility == View.VISIBLE)
+          listOf(R.id.summary_value_1, R.id.summary_value_2, R.id.summary_value_3)
+        else listOf(R.id.summary_value_1)
       SummaryPage.OVERVIEW -> if (root.findViewById<View>(R.id.summary_insulin_total) != null)
         listOf(R.id.summary_tir, R.id.summary_insulin_total)
       else listOf(R.id.summary_glucose, R.id.summary_tir, R.id.summary_basal, R.id.summary_bolus)
