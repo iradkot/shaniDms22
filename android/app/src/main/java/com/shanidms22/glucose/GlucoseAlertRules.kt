@@ -300,7 +300,7 @@ private fun parseForecastAlertRule(json: JSONObject): NativeForecastAlertRule? {
 }
 
 private fun parseForecastAlertRules(json: JSONObject, locale: String): List<NativeForecastAlertRule> {
-  if (!BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) return emptyList()
+  if (!BuildConfig.SHANI_LOOP_FORECAST_ALERTS_ENABLED) return emptyList()
   if (!json.has("forecastRules")) {
     // After an APK upgrade this configuration may still be the only copy available
     // to Android background jobs. Match the all-day rule the app will migrate.

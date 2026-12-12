@@ -32,8 +32,9 @@ JavaScript soon after the app leaves the screen.
 
 ## Glucose forecast alerts
 
-In Android development builds, choose a 5-, 10-, or 15-minute forecast under
-When should I alert? Then set a limit or range using the usual condition choices.
+In Android Preview and development builds, choose a 5-, 10-, or 15-minute
+forecast under When should I alert? Then set a limit or range using the usual
+condition choices.
 The device-local rule checks future points in the selected window from the
 published Loop forecast. It uses its own active hours, snooze, and cooldown.
 The same native evaluator checks status read by background sync and status
@@ -44,7 +45,7 @@ Existing predicted-low rules keep their limits, lead times, and notification
 history. Earlier Android builds can still read below-70 rules with a 5- or
 10-minute horizon. Other forecast rules are kept on the device for the next
 update. An enabled preference from the earlier single-setting design becomes a
-separate all-day below-70 alert. On a development upgrade, background jobs can
+separate all-day below-70 alert. On an upgrade, background jobs can
 keep using the previous configuration until the app first opens and saves the
 migrated rules.
 

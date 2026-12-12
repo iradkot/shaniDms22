@@ -466,7 +466,7 @@ const ProductExperienceScreen = ({
     [alertOwnerId, alertWorkspaceId],
   );
   const supportsGlucoseForecast =
-    getReleaseSafetyPolicy().experimentalGlucoseForecasts &&
+    getReleaseSafetyPolicy().loopForecastAlerts &&
     isNativeGlucoseForecastAlertingAvailable();
   const alertRulesRepository = useMemo(
     () =>

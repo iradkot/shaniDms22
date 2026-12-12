@@ -76,7 +76,8 @@ def enableProguardInReleaseBuilds = false
  * this variant is about 6MiB larger per architecture than default.
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
-def configuredReleaseChannel = ((System.getenv("SHANI_RELEASE_CHANNEL") ?: project.findProperty("SHANI_RELEASE_CHANNEL")) ?: "pilot").toString().trim()
+// Share the release declaration with Metro and Babel through the environment.
+def configuredReleaseChannel = (System.getenv("SHANI_RELEASE_CHANNEL") ?: "pilot").trim()
 
 tasks.configureEach { task ->
     if (task.name.startsWith("createBundle") && task.name.endsWith("JsAndAssets")) {
@@ -107,8 +108,8 @@ android {
     if (!(configuredReleaseChannel in ["development", "pilot", "production"])) {
         throw new GradleException("SHANI_RELEASE_CHANNEL must be development, pilot, or production.")
     }
-    if (hasReleaseSigning && configuredReleaseChannel == "development") {
-        throw new GradleException("Production signing cannot enable experimental features.")
+    if (hasReleaseSigning && configuredReleaseChannel != "production") {
+        throw new GradleException("Android release signing requires SHANI_RELEASE_CHANNEL=production.")
     }
     if (!(configuredVersionCode ==~ /[1-9][0-9]*/)) {
         throw new GradleException("Android VERSION_CODE must be a positive integer.")
@@ -136,11 +137,17 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         def e2eEnabled = (System.getenv("E2E") ?: "false").toBoolean()
+        def e2eAppLanguage = e2eEnabled ? (System.getenv("E2E_APP_LANGUAGE") ?: "").trim() : ""
+        if (!(e2eAppLanguage in ["", "en", "he"])) {
+            throw new GradleException("E2E_APP_LANGUAGE must be en or he when specified.")
+        }
         buildConfigField "boolean", "E2E", e2eEnabled ? "true" : "false"
+        buildConfigField "String", "E2E_APP_LANGUAGE", JsonOutput.toJson(e2eAppLanguage)
         buildConfigField "String", "SHANI_BACKEND_BASE_URL", JsonOutput.toJson(configuredBackendBaseUrl)
         buildConfigField "int", "FIRESTORE_RULES_SCHEMA_VERSION", configuredFirestoreRulesSchemaVersion
         buildConfigField "String", "SHANI_RELEASE_CHANNEL", JsonOutput.toJson(configuredReleaseChannel)
         buildConfigField "boolean", "SHANI_EXPERIMENTAL_FEATURES_ENABLED", configuredReleaseChannel == "development" ? "true" : "false"
+        buildConfigField "boolean", "SHANI_LOOP_FORECAST_ALERTS_ENABLED", configuredReleaseChannel in ["pilot", "development"] ? "true" : "false"
     }
 
     splits {

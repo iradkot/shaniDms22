@@ -10,10 +10,12 @@ const previous = globalThis.__SHANI_RELEASE_CHANNEL__;
 afterEach(() => {globalThis.__SHANI_RELEASE_CHANNEL__ = previous;});
 
 it.each([undefined, null, '', 'pilot', 'production', 'Development', true, 'invalid'])(
-  'fails closed with release declaration %s', value => {
+  'only enables published Loop alerts for pilot among non-development declarations (%s)', value => {
     globalThis.__SHANI_RELEASE_CHANNEL__ = value;
-    expect(getReleaseSafetyPolicy().currentRecommendations).toBe(false);
-    expect(getReleaseSafetyPolicy().experimentalGlucoseForecasts).toBe(false);
+    const policy = getReleaseSafetyPolicy();
+    expect(policy.currentRecommendations).toBe(false);
+    expect(policy.experimentalGlucoseForecasts).toBe(false);
+    expect(policy.loopForecastAlerts).toBe(value === 'pilot');
     expect(() => assertGlucoseForecastAllowed()).toThrow('unavailable');
     for (const kind of ['now', 'meal'] as const) {
       expect(() => assertRecommendationAllowed({kind})).toThrow('unavailable');
@@ -27,7 +29,10 @@ it.each([undefined, null, '', 'pilot', 'production', 'Development', true, 'inval
 it('only enables experiments in an explicitly declared development build', () => {
   globalThis.__SHANI_RELEASE_CHANNEL__ = 'development';
   expect(getReleaseSafetyPolicy()).toEqual({
-    channel: 'development', currentRecommendations: true, experimentalGlucoseForecasts: true,
+    channel: 'development',
+    currentRecommendations: true,
+    experimentalGlucoseForecasts: true,
+    loopForecastAlerts: true,
   });
   expect(() => assertRecommendationAllowed({kind: 'now'})).not.toThrow();
   expect(() => assertGlucoseForecastAllowed()).not.toThrow();

@@ -4,9 +4,11 @@ The default release exposes measured Nightscout data, journals, charts and retro
 
 The day graph also displays a current prediction already published by Loop through Nightscout, labeled as a Loop forecast. It shows up to 30 minutes ahead, including across midnight. This display does not generate a new prediction or mix predicted values into measured glucose statistics.
 
+Android Preview also supports device-local alerts based on these published Loop values. The alert engine checks a fresh prediction from the configured Nightscout source against the user's threshold and lead time. Production keeps the Day Graph display.
+
 ## Build declaration
 
-`SHANI_RELEASE_CHANNEL` accepts `pilot`, `production` or `development`. The build tooling substitutes the immutable `__SHANI_RELEASE_CHANNEL__` constant in JavaScript. Android also receives `BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED`. Omission defaults to `pilot`. Unknown settings are rejected by the build tooling; an absent or unknown JavaScript constant still fails closed.
+`SHANI_RELEASE_CHANNEL` accepts `pilot`, `production` or `development`. The build tooling substitutes the immutable `__SHANI_RELEASE_CHANNEL__` constant in JavaScript. Android uses `BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED` for experiments and `BuildConfig.SHANI_LOOP_FORECAST_ALERTS_ENABLED` for published Loop alerts. Omission at build time defaults to `pilot`. Unknown settings are rejected by the build tooling. An absent or unknown JavaScript constant keeps both capabilities off.
 
 Only an explicitly configured `development` build enables the retained experimental implementations. Downloaded runtime configuration, preferences, account data and navigation parameters cannot enable them. Development builds are for internal testing. They must not be distributed to pilot participants.
 
@@ -20,6 +22,7 @@ Web builds stamp the same compiled channel into `.shani-release.json`. The deplo
 - The experimental forecast loader rejects direct calls before Nightscout reads, cache returns and publication. History warming and in-flight completion recheck the policy. The day graph uses a separate recent-data loader for published Loop predictions in restricted builds. Chart and card renderers filter out experimental sources, including retained props. Fresh glucose, upload, Loop and prediction timestamps are required; stale forecasts and responses from a previous source are discarded.
 - Legacy Loop prediction headers and Android projection payloads omit future values. Measured glucose, trends, IOB/COB and recorded history remain available.
 - Android background generation, forecast writes and widget reads enforce the native build flag. Reading or writing widget state in a restricted build removes retained experimental forecast/projection preferences, including after an upgrade before foreground JavaScript starts. The forecast row and curve legend are hidden.
+- The alert editor and Android alert engine use the separate published Loop capability in Preview and development. The engine accepts fresh, source-matched Loop points within the rule's window.
 
 ## Validation
 
