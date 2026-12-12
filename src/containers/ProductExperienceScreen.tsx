@@ -84,6 +84,7 @@ import {unregisterDeviceToken} from 'app/services/rebaseService';
 import {usePreMealNotifications} from 'app/hooks/usePreMealNotifications';
 import {useProactiveCareUpdateCenter} from 'app/hooks/useProactiveCareUpdateCenter';
 import {interpretAlertRuleDraft} from 'app/modules/alerts';
+import {isE2E} from 'app/utils/e2e';
 
 type RootNavigation = NavigationProp<Record<string, object | undefined>>;
 
@@ -451,7 +452,10 @@ const ProductExperienceScreen = ({
     }),
     [glucoseSettings, loopChangesDataSource],
   );
-  const alertWorkspaceId = activeJournalWorkspace?.scope.workspaceId;
+  // E2E builds exercise the native editor with a local workspace and no account.
+  const alertWorkspaceId =
+    activeJournalWorkspace?.scope.workspaceId ??
+    (isE2E ? 'e2e-alert-rules' : undefined);
   const alertOwnerId = activeJournalWorkspace?.scope.productUserId;
   const updateCenterRepository = useMemo(
     () =>

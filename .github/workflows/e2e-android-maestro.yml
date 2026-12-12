@@ -2,12 +2,18 @@ name: E2E (Android - Maestro)
 
 on:
   workflow_dispatch:
+    inputs:
+      predicted_low:
+        description: Run the predicted low glucose alert smoke in a development build
+        type: boolean
+        default: false
   workflow_call:
 
 jobs:
   maestro-android:
     runs-on: ubuntu-latest
     env:
+      RUN_PREDICTED_LOW: ${{ github.event_name == 'workflow_dispatch' && inputs.predicted_low }}
       SHANI_BACKEND_BASE_URL: ${{ vars.SHANI_BACKEND_BASE_URL }}
       FIRESTORE_RULES_SCHEMA_VERSION: ${{ vars.FIRESTORE_RULES_SCHEMA_VERSION }}
 
@@ -54,9 +60,11 @@ jobs:
         run: yarn install --immutable
 
       - name: Install backend dependencies
+        if: env.RUN_PREDICTED_LOW != 'true'
         run: npm ci --prefix functions
 
       - name: Verify app, web, backend, rules, and credential policy
+        if: env.RUN_PREDICTED_LOW != 'true'
         run: yarn verify:all
 
       - name: Verify E2E entry and flow contracts
@@ -73,6 +81,7 @@ jobs:
         working-directory: android
         env:
           E2E: 'true'
+          SHANI_RELEASE_CHANNEL: ${{ env.RUN_PREDICTED_LOW == 'true' && 'development' || 'pilot' }}
           ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64
           ORG_GRADLE_PROJECT_TARGET_ABI: x86_64
         shell: bash
@@ -81,7 +90,7 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --no-daemon --stacktrace -PALLOW_DEBUG_RELEASE_SIGNING=true :app:assembleRelease
 
-      - name: Run Product smoke and preserved legacy regressions (emulator)
+      - name: Run Android UI checks (emulator)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -95,6 +104,11 @@ jobs:
             test -f "${APK_PATH}"
             echo "Using APK: ${APK_PATH}"
             adb install -r "${APK_PATH}"
+            if [ "$RUN_PREDICTED_LOW" = true ]; then
+              mkdir -p e2e/results/predicted-low
+              maestro test e2e/maestro/development/predicted-low-alert.yaml --test-output-dir=e2e/results/predicted-low --format JUNIT --output e2e/results/predicted-low/report.xml
+              exit 0
+            fi
             # Release gate: prove the rebuilt ProductExperience/Hub path first.
             maestro test e2e/maestro/product-hub-smoke.yaml
             mkdir -p e2e/results/calendar
@@ -103,10 +117,19 @@ jobs:
             maestro test e2e/maestro --exclude-tags=product
 
       - name: Preserve calendar test reports and screenshots
-        if: always()
+        if: always() && env.RUN_PREDICTED_LOW != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: day-graph-calendar-${{ github.run_number }}
           path: e2e/results/calendar/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Preserve predicted low alert test report and screenshot
+        if: always() && env.RUN_PREDICTED_LOW == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: predicted-low-alert-${{ github.run_number }}
+          path: e2e/results/predicted-low/
           if-no-files-found: warn
           retention-days: 14

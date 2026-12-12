@@ -1,0 +1,82 @@
+appId: com.shanidms22
+tags:
+  - product
+---
+- launchApp:
+    clearState: true
+
+- extendedWaitUntil:
+    visible:
+      id: personal-home-view
+    timeout: 30000
+- tapOn:
+    id: home-tab-modules
+- assertVisible:
+    id: product-hub
+- tapOn:
+    id: hub-filter-toggle
+- scrollUntilVisible:
+    element:
+      id: hub-category-updates
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: hub-category-updates
+- scrollUntilVisible:
+    element:
+      id: hub-grid-updates-tile-core.alert-rules
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: hub-grid-updates-tile-core.alert-rules
+
+- extendedWaitUntil:
+    visible:
+      id: alert-rules-view
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: alert-rule-add
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: alert-rule-add
+- scrollUntilVisible:
+    element:
+      id: alert-rule-condition-predicted-low
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: alert-rule-condition-predicted-low
+- assertVisible:
+    id: alert-rule-predicted-low-minutes-5
+    selected: true
+- tapOn:
+    id: alert-rule-predicted-low-minutes-10
+- assertVisible:
+    id: alert-rule-predicted-low-minutes-10
+    selected: true
+- takeScreenshot: predicted-low-alert-lead-time
+
+- scrollUntilVisible:
+    element:
+      id: alert-rule-form-save
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: alert-rule-form-save
+- scrollUntilVisible:
+    element:
+      id: alert-rule-edit-forecast_rule_.*
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    id: alert-rule-edit-forecast_rule_.*
+- scrollUntilVisible:
+    element:
+      id: alert-rule-predicted-low-minutes-10
+    direction: UP
+    timeout: 15000
+- assertVisible:
+    id: alert-rule-predicted-low-minutes-10
+    selected: true
