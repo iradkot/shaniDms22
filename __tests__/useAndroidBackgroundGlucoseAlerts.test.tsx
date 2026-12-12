@@ -12,6 +12,7 @@ import {
 import {
   addNotificationRule,
   getNotificationRules,
+  getPredictedLowNotificationRules,
 } from 'app/services/notifications/localNotificationsStore';
 
 const mockConfigure = jest.fn();
@@ -107,7 +108,13 @@ describe('useAndroidBackgroundGlucoseAlerts', () => {
   });
 
   it('configures and forwards the published forecast to the same Android evaluator', async () => {
-    const repository = createInMemoryAlertRulesRepository();
+    const forecastRule: AlertRule = {
+      ...rule,
+      id: 'forecast_rule_five',
+      lowerBoundMgDl: 70,
+      predictedLowMinutes: 5,
+    };
+    const repository = createInMemoryAlertRulesRepository([forecastRule]);
     const deviceStatus = {loop: {predicted: {values: [100, 69.8]}}};
     const Harness = () => {
       useAndroidBackgroundGlucoseAlerts({
@@ -116,7 +123,6 @@ describe('useAndroidBackgroundGlucoseAlerts', () => {
         locale: 'en',
         deliveryMode: 'alarm',
         deliveryModeReady: true,
-        predictedLowMinutes: 5,
         refreshKey: {deviceStatus},
       });
       return null;
@@ -127,8 +133,8 @@ describe('useAndroidBackgroundGlucoseAlerts', () => {
       await flushPromises();
     });
     expect(JSON.parse(mockConfigure.mock.calls[0][0])).toMatchObject({
-      predictedLowMinutes: 5,
       rules: [],
+      forecastRules: [expect.objectContaining({id: forecastRule.id, predictedLowMinutes: 5})],
     });
     expect(mockEvaluateForecast).toHaveBeenCalledWith(
       'workspace_alpha',
@@ -138,6 +144,15 @@ describe('useAndroidBackgroundGlucoseAlerts', () => {
     expect(mockConfigure.mock.invocationCallOrder[0]).toBeLessThan(
       mockEvaluateForecast.mock.invocationCallOrder[0],
     );
+
+    mockEvaluateForecast.mockClear();
+    await act(async () => {
+      await repository.setEnabled(forecastRule.id, false);
+    });
+    expect(mockEvaluateForecast).not.toHaveBeenCalled();
+    expect(JSON.parse(mockConfigure.mock.calls.at(-1)![0]).forecastRules).toEqual([
+      expect.objectContaining({id: forecastRule.id, enabled: false}),
+    ]);
     act(() => tree.unmount());
   });
 
@@ -242,6 +257,69 @@ describe('useAndroidBackgroundGlucoseAlerts', () => {
       mockConfigure.mock.calls[mockConfigure.mock.calls.length - 1];
     expect(JSON.parse(lastCall[0]).rules[0].enabled).toBe(false);
     act(() => tree!.unmount());
+  });
+
+  it('records each forecast occurrence against its own device-local rule', async () => {
+    const scope = {scopeId: 'workspace_alpha'};
+    const savedFive = await addNotificationRule(
+      {
+        name: 'Near-term low',
+        enabled: true,
+        range_start: 70,
+        range_end: 1000,
+        hour_from_in_minutes: 0,
+        hour_to_in_minutes: 1439,
+        trend: 'Flat',
+        predicted_low_minutes: 5,
+      },
+      scope,
+    );
+    const savedTen = await addNotificationRule(
+      {...savedFive, name: 'Early low', predicted_low_minutes: 10},
+      scope,
+    );
+    const predicted = {
+      id: 'native-alert.early',
+      workspaceScopeId: scope.scopeId,
+      occurredAtMs: 1_725_667_200_000,
+      ruleId: savedTen.id,
+      forecast: {title: savedTen.name, body: 'Loop estimates 69.8 mg/dL.'},
+    };
+    mockGetPending.mockResolvedValue(JSON.stringify([predicted]));
+    const append = jest.fn(async (input: NewUpdateCenterItem) => ({
+      ...input,
+      id: 'update-forecasts',
+      readState: 'unread' as const,
+    }));
+    const updateCenterRepository = {append};
+    const Harness = () => {
+      useAndroidBackgroundGlucoseAlerts({
+        workspaceScopeId: scope.scopeId,
+        updateCenterRepository,
+        locale: 'en',
+        deliveryMode: 'alarm',
+        deliveryModeReady: true,
+      });
+      return null;
+    };
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(<Harness />);
+      await flushPromises();
+    });
+    expect(append).toHaveBeenCalledWith({
+      kind: 'alert',
+      occurredAtMs: predicted.occurredAtMs,
+      idempotencyKey: predicted.id,
+      content: {kind: 'message', ...predicted.forecast},
+    });
+    const rules = await getPredictedLowNotificationRules(scope);
+    expect(rules.find(candidate => candidate.id === savedFive.id)?.times_called).toEqual([]);
+    expect(rules.find(candidate => candidate.id === savedTen.id)?.times_called).toEqual([
+      predicted.occurredAtMs,
+    ]);
+    expect(mockAcknowledge).toHaveBeenCalledWith([predicted.id]);
+    act(() => tree.unmount());
   });
 
   it('keeps an occurrence for retry when it cannot be recorded yet', async () => {

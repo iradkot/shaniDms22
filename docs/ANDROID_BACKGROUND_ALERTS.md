@@ -32,12 +32,17 @@ JavaScript soon after the app leaves the screen.
 
 ## Predicted low glucose
 
-Development builds can enable a device-local alert for a published Loop forecast
-from Nightscout. The setting is off by default and checks for a published point
-strictly below 70 mg/dL within 5 or 10 minutes. The same native evaluator checks
-status already read by background sync and status received by the open app. A
-forecast can update between CGM readings. Its alert uses the same delivery,
-snooze and cooldown settings, and the Update Center labels it as a forecast.
+In development builds, choose Predicted low glucose when creating an alert
+rule. Each device-local rule checks for a published Loop forecast strictly below
+70 mg/dL within its selected 5- or 10-minute horizon. It uses its own active
+hours, snooze, and cooldown. The same native evaluator checks status already
+read by background sync and status received by the open app. A forecast can
+update between CGM readings, and the Update Center records the rule name and the
+predicted glucose.
+
+An enabled preference from the earlier single-setting design becomes a separate
+all-day alert. On a development upgrade, background jobs can keep using the
+previous configuration until the app first opens and saves the migrated rule.
 
 ## Alarm mode
 

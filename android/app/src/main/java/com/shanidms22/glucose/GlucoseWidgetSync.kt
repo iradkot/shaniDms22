@@ -69,7 +69,7 @@ internal object GlucoseWidgetSync {
     val sparklineHours = prefs.getInt(GlucoseSyncWorker.KEY_SPARKLINE_HOURS, 3).coerceIn(1, 12)
     val entries = fetchRecentEntries(baseUrl, secret, sparklineHours, guardedFetch)
     val latest = latestWidgetBgFromEntries(entries)
-    if (latest == null && (GlucoseAlertStore.readConfiguration(context)?.predictedLowMinutes ?: 0) == 0) return false
+    if (latest == null && GlucoseAlertStore.readConfiguration(context)?.hasEnabledForecastRules != true) return false
     val load = runCatching {
       guardedFetch("${baseUrl.trimEnd('/')}/api/v1/devicestatus.json?count=12", secret)?.let {
         parseWidgetLoad(it, System.currentTimeMillis())

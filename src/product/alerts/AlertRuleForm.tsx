@@ -5,10 +5,13 @@ import type {
   AlertRuleCondition,
   AlertRuleInput,
   AlertRuleTrend,
+  PredictedLowMinutes,
 } from '../../modules/alerts';
 import {
   ALERT_RULE_CONDITIONS,
   ALERT_RULE_TRENDS,
+  PREDICTED_LOW_OPTIONS,
+  PREDICTED_LOW_THRESHOLD_MG_DL,
   encodeAlertRuleConditionBounds,
   formatClockTime,
   inferAlertRuleCondition,
@@ -17,8 +20,13 @@ import {
 } from '../../modules/alerts';
 import type {DestinationLocale} from '../destinations';
 import {productUiTokens} from '../ui';
+import {AlertChoices} from './AlertChoices';
+import {formatPredictedLowCondition} from './predictedLowCopy';
 
+type RuleCondition = AlertRuleCondition | 'predicted-low';
 type SchedulePreset = 'all-day' | 'night' | 'custom';
+const FORECAST_CONDITIONS = [...ALERT_RULE_CONDITIONS, 'predicted-low'] as const;
+const SCHEDULE_PRESETS = ['all-day', 'night', 'custom'] as const;
 
 const ALL_DAY = {from: 0, to: 1439} as const;
 const NIGHT = {from: 22 * 60, to: 7 * 60} as const;
@@ -34,7 +42,11 @@ const COPY = {
       below: 'Below a value',
       above: 'Above a value',
       'outside-range': 'Outside a range',
+      'predicted-low': 'Predicted low glucose',
     },
+    forecastLeadTime: 'How far ahead?',
+    forecastMinutes: (minutes: PredictedLowMinutes) => `${minutes} minutes`,
+    forecastSource: 'Uses the Loop forecast from Nightscout.',
     belowValue: 'Alert below (mg/dL)',
     aboveValue: 'Alert above (mg/dL)',
     lowerValue: 'Lower edge (mg/dL)',
@@ -81,6 +93,7 @@ const COPY = {
       below: 'Low glucose alert',
       above: 'High glucose alert',
       'outside-range': 'Glucose range alert',
+      'predicted-low': 'Predicted low glucose',
     },
     cancel: 'Cancel',
     save: 'Save alert',
@@ -96,6 +109,7 @@ const COPY = {
     },
     errors: {
       'name-required': 'Enter an alert name.',
+      'invalid-predicted-low-rule': 'Choose a 5- or 10-minute forecast window.',
       'name-too-long': 'Keep the alert name to 80 characters or fewer.',
       'glucose-not-integer': 'Glucose values must be whole numbers.',
       'glucose-out-of-bounds':
@@ -118,7 +132,11 @@ const COPY = {
       below: 'מתחת לערך',
       above: 'מעל לערך',
       'outside-range': 'מחוץ לטווח',
+      'predicted-low': 'תחזית סוכר נמוך',
     },
+    forecastLeadTime: 'כמה דקות מראש?',
+    forecastMinutes: (minutes: PredictedLowMinutes) => `${minutes} דקות`,
+    forecastSource: 'משתמש בתחזית של Loop מ־Nightscout.',
     belowValue: 'להתריע מתחת ל־ (mg/dL)',
     aboveValue: 'להתריע מעל ל־ (mg/dL)',
     lowerValue: 'הקצה התחתון (mg/dL)',
@@ -164,6 +182,7 @@ const COPY = {
       below: 'התראת סוכר נמוך',
       above: 'התראת סוכר גבוה',
       'outside-range': 'התראת טווח סוכר',
+      'predicted-low': 'תחזית סוכר נמוך',
     },
     cancel: 'ביטול',
     save: 'שמירת ההתראה',
@@ -179,6 +198,7 @@ const COPY = {
     },
     errors: {
       'name-required': 'צריך להזין שם להתראה.',
+      'invalid-predicted-low-rule': 'צריך לבחור חלון תחזית של 5 או 10 דקות.',
       'name-too-long': 'שם ההתראה יכול להכיל עד 80 תווים.',
       'glucose-not-integer': 'ערכי הסוכר צריכים להיות מספרים שלמים.',
       'glucose-out-of-bounds': 'ערכי הסוכר צריכים להיות בין 1 ל־1000 mg/dL.',
@@ -227,6 +247,7 @@ export interface AlertRuleFormProps {
   readonly locale: DestinationLocale;
   readonly initialRule?: AlertRule;
   readonly initialDraft?: AlertRuleInput;
+  readonly supportsPredictedLow?: boolean;
   readonly saving: boolean;
   readonly onCancel: () => void;
   readonly onSubmit: (input: AlertRuleInput) => Promise<void>;
@@ -236,6 +257,7 @@ export const AlertRuleForm = ({
   locale,
   initialRule,
   initialDraft,
+  supportsPredictedLow = false,
   saving,
   onCancel,
   onSubmit,
@@ -243,11 +265,21 @@ export const AlertRuleForm = ({
   const copy = COPY[locale];
   const rtl = locale === 'he';
   const source = initialRule ?? initialDraft;
-  const initialCondition = source
-    ? inferAlertRuleCondition(source)
-    : ('below' as const);
-  const [condition, setCondition] =
-    useState<AlertRuleCondition>(initialCondition);
+  const initialCondition: RuleCondition =
+    source?.predictedLowMinutes !== undefined
+      ? 'predicted-low'
+      : source
+      ? inferAlertRuleCondition(source)
+      : 'below';
+  const [condition, setCondition] = useState<RuleCondition>(initialCondition);
+  const [forecastMinutes, setForecastMinutes] = useState<PredictedLowMinutes>(
+    source?.predictedLowMinutes ?? PREDICTED_LOW_OPTIONS[0],
+  );
+  const isForecast = condition === 'predicted-low';
+  const conditionOptions =
+    supportsPredictedLow && initialRule === undefined
+      ? FORECAST_CONDITIONS
+      : ALERT_RULE_CONDITIONS;
   const [schedule, setSchedule] = useState<SchedulePreset>(() =>
     inferSchedulePreset(source),
   );
@@ -272,7 +304,7 @@ export const AlertRuleForm = ({
   const [trend, setTrend] = useState<AlertRuleTrend>(source?.trend ?? 'any');
   const [error, setError] = useState<string | undefined>();
 
-  const chooseCondition = (next: AlertRuleCondition) => {
+  const chooseCondition = (next: RuleCondition) => {
     setCondition(next);
     if (!nameWasEdited) {
       setName(copy.defaultNames[next]);
@@ -299,16 +331,19 @@ export const AlertRuleForm = ({
           from: parseClockTime(from) ?? Number.NaN,
           to: parseClockTime(to) ?? Number.NaN,
         };
-  const bounds = encodeAlertRuleConditionBounds(condition, {
-    lowerBoundMgDl: parseInteger(lower),
-    upperBoundMgDl: parseInteger(upper),
-  });
+  const bounds = isForecast
+    ? {lowerBoundMgDl: PREDICTED_LOW_THRESHOLD_MG_DL, upperBoundMgDl: 1000}
+    : encodeAlertRuleConditionBounds(condition, {
+        lowerBoundMgDl: parseInteger(lower),
+        upperBoundMgDl: parseInteger(upper),
+      });
 
   const submit = () => {
     const selectedThreshold = parseInteger(
       condition === 'above' ? upper : lower,
     );
     if (
+      !isForecast &&
       condition !== 'outside-range' &&
       Number.isSafeInteger(selectedThreshold) &&
       (selectedThreshold <= 1 || selectedThreshold >= 1000)
@@ -322,7 +357,8 @@ export const AlertRuleForm = ({
       ...bounds,
       activeFromMinute: scheduleMinutes.from,
       activeToMinute: scheduleMinutes.to,
-      trend,
+      trend: isForecast ? 'any' : trend,
+      ...(isForecast ? {predictedLowMinutes: forecastMinutes} : {}),
     });
     if (!result.ok) {
       setError(copy.errors[result.issues[0]!.code]);
@@ -333,7 +369,9 @@ export const AlertRuleForm = ({
   };
 
   const conditionSummary =
-    condition === 'outside-range'
+    isForecast
+      ? `${formatPredictedLowCondition(locale, forecastMinutes)}.`
+      : condition === 'outside-range'
       ? copy.summaryCondition['outside-range'](lower || '—', upper || '—')
       : copy.summaryCondition[condition](
           (condition === 'below' ? lower : upper) || '—',
@@ -399,88 +437,83 @@ export const AlertRuleForm = ({
       <Text style={[styles.sectionTitle, rtl && styles.rtlText]}>
         {copy.conditionTitle}
       </Text>
-      <View
-        accessibilityLabel={copy.conditionTitle}
-        accessibilityRole="radiogroup"
-        style={[styles.choices, rtl && styles.rowReverse]}>
-        {ALERT_RULE_CONDITIONS.map(option => (
-          <Pressable
-            accessibilityRole="radio"
-            accessibilityState={{selected: condition === option}}
+      {initialRule?.predictedLowMinutes === undefined ? (
+        <AlertChoices
+          options={conditionOptions}
+          selected={condition}
+          choose={chooseCondition}
+          label={value => copy.conditionLabels[value]}
+          name={copy.conditionTitle}
+          prefix="alert-rule-condition-"
+          disabled={saving}
+          rtl={rtl}
+        />
+      ) : (
+        <Text style={[styles.label, rtl && styles.rtlText]}>
+          {copy.conditionLabels['predicted-low']}
+        </Text>
+      )}
+      {isForecast ? (
+        <>
+          <Text style={[styles.hint, rtl && styles.rtlText]}>
+            {copy.forecastSource}
+          </Text>
+          <Text style={[styles.sectionTitle, rtl && styles.rtlText]}>
+            {copy.forecastLeadTime}
+          </Text>
+          <AlertChoices
+            options={PREDICTED_LOW_OPTIONS}
+            selected={forecastMinutes}
+            choose={setForecastMinutes}
+            label={copy.forecastMinutes}
+            name={copy.forecastLeadTime}
+            prefix="alert-rule-predicted-low-minutes-"
             disabled={saving}
-            key={option}
-            onPress={() => chooseCondition(option)}
-            style={({pressed}) => [
-              styles.choice,
-              condition === option && styles.choiceSelected,
-              pressed && styles.pressed,
-            ]}
-            testID={`alert-rule-condition-${option}`}>
-            <Text
-              style={[
-                styles.choiceText,
-                condition === option && styles.choiceTextSelected,
-              ]}>
-              {copy.conditionLabels[option]}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-      <View
-        style={
-          condition === 'outside-range'
-            ? [styles.rangeFields, rtl && styles.rowReverse]
-            : undefined
-        }>
-        {condition !== 'above'
-          ? renderNumberField(
-              'lower',
-              condition === 'below' ? copy.belowValue : copy.lowerValue,
-              lower,
-              setLower,
-            )
-          : null}
-        {condition !== 'below'
-          ? renderNumberField(
-              'upper',
-              condition === 'above' ? copy.aboveValue : copy.upperValue,
-              upper,
-              setUpper,
-            )
-          : null}
-      </View>
-      <Text style={[styles.hint, rtl && styles.rtlText]}>{strictHint}</Text>
+            rtl={rtl}
+          />
+        </>
+      ) : (
+        <>
+          <View
+            style={
+              condition === 'outside-range'
+                ? [styles.rangeFields, rtl && styles.rowReverse]
+                : undefined
+            }>
+            {condition !== 'above'
+              ? renderNumberField(
+                  'lower',
+                  condition === 'below' ? copy.belowValue : copy.lowerValue,
+                  lower,
+                  setLower,
+                )
+              : null}
+            {condition !== 'below'
+              ? renderNumberField(
+                  'upper',
+                  condition === 'above' ? copy.aboveValue : copy.upperValue,
+                  upper,
+                  setUpper,
+                )
+              : null}
+          </View>
+          <Text style={[styles.hint, rtl && styles.rtlText]}>{strictHint}</Text>
+        </>
+      )}
 
       <Text style={[styles.sectionTitle, rtl && styles.rtlText]}>
         {copy.scheduleTitle}
       </Text>
-      <View
-        accessibilityLabel={copy.scheduleTitle}
-        accessibilityRole="radiogroup"
-        style={[styles.choices, rtl && styles.rowReverse]}>
-        {(['all-day', 'night', 'custom'] as const).map(option => (
-          <Pressable
-            accessibilityRole="radio"
-            accessibilityState={{selected: schedule === option}}
-            disabled={saving}
-            key={option}
-            onPress={() => chooseSchedule(option)}
-            style={({pressed}) => [
-              styles.choice,
-              schedule === option && styles.choiceSelected,
-              pressed && styles.pressed,
-            ]}
-            testID={`alert-rule-schedule-${option}`}>
-            <Text
-              style={[
-                styles.choiceText,
-                schedule === option && styles.choiceTextSelected,
-              ]}>
-              {copy.scheduleLabels[option]}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+      <AlertChoices
+        options={SCHEDULE_PRESETS}
+        selected={schedule}
+        choose={chooseSchedule}
+        label={value => copy.scheduleLabels[value]}
+        name={copy.scheduleTitle}
+        prefix="alert-rule-schedule-"
+        disabled={saving}
+        rtl={rtl}
+      />
       {schedule === 'custom' ? (
         <>
           <View style={styles.field}>
@@ -532,47 +565,38 @@ export const AlertRuleForm = ({
         <Text style={[styles.summaryLine, rtl && styles.rtlText]}>
           {scheduleSummary}
         </Text>
-        <Text style={[styles.summaryLine, rtl && styles.rtlText]}>
-          {trend === 'any'
-            ? copy.trendSummaryAny
-            : copy.trendSummary(copy.trendLabels[trend])}
-        </Text>
+        {!isForecast ? (
+          <Text style={[styles.summaryLine, rtl && styles.rtlText]}>
+            {trend === 'any'
+              ? copy.trendSummaryAny
+              : copy.trendSummary(copy.trendLabels[trend])}
+          </Text>
+        ) : null}
         <Text style={[styles.cooldown, rtl && styles.rtlText]}>
           {copy.cooldown}
         </Text>
       </View>
 
-      <Text style={[styles.sectionTitle, rtl && styles.rtlText]}>
-        {copy.trendTitle}
-      </Text>
-      <Text style={[styles.hint, rtl && styles.rtlText]}>{copy.trendHelp}</Text>
-      <View
-        accessibilityLabel={copy.trendTitle}
-        accessibilityRole="radiogroup"
-        style={[styles.choices, rtl && styles.rowReverse]}>
-        {ALERT_RULE_TRENDS.map(option => (
-          <Pressable
-            accessibilityRole="radio"
-            accessibilityState={{selected: trend === option}}
+      {!isForecast ? (
+        <>
+          <Text style={[styles.sectionTitle, rtl && styles.rtlText]}>
+            {copy.trendTitle}
+          </Text>
+          <Text style={[styles.hint, rtl && styles.rtlText]}>
+            {copy.trendHelp}
+          </Text>
+          <AlertChoices
+            options={ALERT_RULE_TRENDS}
+            selected={trend}
+            choose={setTrend}
+            label={value => copy.trendLabels[value]}
+            name={copy.trendTitle}
+            prefix="alert-rule-form-trend-"
             disabled={saving}
-            key={option}
-            onPress={() => setTrend(option)}
-            style={({pressed}) => [
-              styles.choice,
-              trend === option && styles.choiceSelected,
-              pressed && styles.pressed,
-            ]}
-            testID={`alert-rule-form-trend-${option}`}>
-            <Text
-              style={[
-                styles.choiceText,
-                trend === option && styles.choiceTextSelected,
-              ]}>
-              {copy.trendLabels[option]}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
+            rtl={rtl}
+          />
+        </>
+      ) : null}
 
       <View style={styles.nameSection}>
         <Text style={[styles.label, rtl && styles.rtlText]}>{copy.name}</Text>
@@ -687,28 +711,6 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     marginTop: productUiTokens.spacing.sm,
   },
-  choices: {flexDirection: 'row', flexWrap: 'wrap'},
-  choice: {
-    backgroundColor: '#FFFFFF',
-    borderColor: productUiTokens.colors.border,
-    borderRadius: productUiTokens.radii.pill,
-    borderWidth: 1,
-    justifyContent: 'center',
-    marginBottom: productUiTokens.spacing.sm,
-    marginEnd: productUiTokens.spacing.sm,
-    minHeight: 42,
-    paddingHorizontal: productUiTokens.spacing.md,
-  },
-  choiceSelected: {
-    backgroundColor: productUiTokens.colors.action,
-    borderColor: productUiTokens.colors.action,
-  },
-  choiceText: {
-    color: productUiTokens.colors.text,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  choiceTextSelected: {color: productUiTokens.colors.actionText},
   summaryCard: {
     backgroundColor: productUiTokens.colors.surfaceInfo,
     borderColor: '#BFDBFE',

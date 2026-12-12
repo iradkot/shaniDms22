@@ -39,9 +39,9 @@ internal object GlucoseAlertEngine {
         configuration to it
       }
     } ?: return
-    if (plan.triggered.isEmpty() && plan.predictedLow == null) return
-    val predicted = plan.predictedLow?.let {
-      GlucoseAlertNotifier.predictedLowText(configuration.locale, it, nowMs)
+    if (plan.triggered.isEmpty() && plan.forecastTriggers.isEmpty()) return
+    val forecasts = plan.forecastTriggers.map {
+      GlucoseAlertNotifier.forecastNotification(configuration.locale, it, nowMs)
     }
     val entries = plan.triggered.map { rule ->
       nativeAlertOccurrenceToJson(NativeAlertOccurrence(
@@ -53,15 +53,16 @@ internal object GlucoseAlertEngine {
         observationTrend = plan.observationTrend,
       ))
     }.toMutableList()
-    predicted?.let {
+    forecasts.forEach { forecast ->
       entries.add(JSONObject()
         .put("id", "native-alert.${UUID.randomUUID()}")
         .put("workspaceScopeId", configuration.workspaceScopeId)
         .put("occurredAtMs", nowMs)
-        .put("forecast", JSONObject().put("title", it.title).put("body", it.body)))
+        .put("ruleId", forecast.ruleId)
+        .put("forecast", JSONObject().put("title", forecast.text.title).put("body", forecast.text.body)))
     }
     GlucoseAlertStore.appendOccurrences(app, entries)
-    GlucoseAlertNotifier.deliver(app, configuration, plan.triggered, sample, predicted)
+    GlucoseAlertNotifier.deliver(app, configuration, plan.triggered, sample, forecasts)
   }
 
   private fun localMinuteOfDay(timestampMs: Long): Int {

@@ -1,7 +1,6 @@
 import type {
   AlertDeliveryMode,
   AlertRuleInput,
-  PredictedLowMinutes,
   AlertRulesRepository,
   UpdateCenterRepository,
   UpdateDeepLinkDescriptor,
@@ -13,13 +12,6 @@ export interface UpdateCenterModuleRuntime {
   readonly onOpenDeepLink?: (descriptor: UpdateDeepLinkDescriptor) => void;
 }
 
-export interface PredictedLowAlertSettings {
-  readonly minutes: PredictedLowMinutes | undefined;
-  readonly loadError: boolean;
-  readonly retry: () => void;
-  readonly setMinutes: (minutes: PredictedLowMinutes) => Promise<void>;
-}
-
 export interface AlertRulesModuleRuntime {
   readonly repository: AlertRulesRepository;
   /** Optional host-provided AI capability. Interpreting a draft never saves it. */
@@ -29,7 +21,8 @@ export interface AlertRulesModuleRuntime {
   readonly deliveryModeReady?: boolean;
   readonly deliveryModeLoadError?: boolean;
   readonly retryDeliveryMode?: () => void;
-  readonly predictedLow?: PredictedLowAlertSettings;
+  /** Enables the predicted-low trigger in supported Android builds. */
+  readonly supportsPredictedLow?: boolean;
   readonly setDeliveryMode?: (mode: AlertDeliveryMode) => Promise<void>;
   /** Present only where alerts can ring like an alarm clock (Android). */
   readonly alarm?: AlertAlarmRuntime;

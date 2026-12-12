@@ -1,8 +1,8 @@
 package com.shanidms22.glucose
 
+import com.shanidms22.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
-import com.shanidms22.BuildConfig
 
 /**
  * Native copy of the JavaScript alert rule decision (`evaluateAlertRule`).
@@ -38,6 +38,11 @@ internal data class NativeAlertRule(
   val lastTriggeredAtMs: Long?,
 )
 
+internal data class NativeForecastAlertRule(
+  val rule: NativeAlertRule,
+  val minutes: Int,
+)
+
 internal data class NativeAlertConfiguration(
   /** Opaque product Workspace ID that owns the rules. */
   val workspaceScopeId: String,
@@ -46,9 +51,10 @@ internal data class NativeAlertConfiguration(
   val locale: String,
   val deliveryMode: NativeAlertDeliveryMode,
   val rules: List<NativeAlertRule>,
-  val predictedLowMinutes: Int = 0,
+  val forecastRules: List<NativeForecastAlertRule> = emptyList(),
 ) {
-  val hasEnabledRules: Boolean get() = predictedLowMinutes != 0 || rules.any { it.enabled }
+  val hasEnabledForecastRules: Boolean get() = forecastRules.any { it.rule.enabled }
+  val hasEnabledRules: Boolean get() = rules.any { it.enabled } || hasEnabledForecastRules
 }
 
 internal data class NativeAlertSample(val sgv: Int, val dateMs: Long, val direction: String?)
@@ -102,7 +108,7 @@ private fun isMinuteInWindow(minute: Int, from: Int, to: Int): Boolean =
 /** Strict limits: a value exactly on a configured boundary stays inside the range. */
 internal fun evaluateNativeAlertRule(
   rule: NativeAlertRule,
-  valueMgDl: Int,
+  valueMgDl: Number,
   observationTrend: String?,
   evaluatedAtMs: Long,
   localMinuteOfDay: Int,
@@ -110,7 +116,8 @@ internal fun evaluateNativeAlertRule(
   lastTriggeredAtMs: Long?,
 ): NativeAlertDecision {
   if (!rule.enabled) return NativeAlertDecision.DISABLED
-  if (valueMgDl < 1 || valueMgDl > 1000 || evaluatedAtMs <= 0) return NativeAlertDecision.INVALID_OBSERVATION
+  val glucose = valueMgDl.toDouble()
+  if (glucose !in 1.0..1000.0 || evaluatedAtMs <= 0) return NativeAlertDecision.INVALID_OBSERVATION
   if (!isMinuteInWindow(localMinuteOfDay, rule.activeFromMinute, rule.activeToMinute)) {
     return NativeAlertDecision.INACTIVE_WINDOW
   }
@@ -118,9 +125,9 @@ internal fun evaluateNativeAlertRule(
   val below = rule.upperBoundMgDl == 1000 && rule.lowerBoundMgDl > 1
   val above = rule.lowerBoundMgDl == 1 && rule.upperBoundMgDl < 1000
   val crossed = when {
-    below -> valueMgDl < rule.lowerBoundMgDl
-    above -> valueMgDl > rule.upperBoundMgDl
-    else -> valueMgDl < rule.lowerBoundMgDl || valueMgDl > rule.upperBoundMgDl
+    below -> glucose < rule.lowerBoundMgDl
+    above -> glucose > rule.upperBoundMgDl
+    else -> glucose < rule.lowerBoundMgDl || glucose > rule.upperBoundMgDl
   }
   if (!crossed) return NativeAlertDecision.INSIDE_RANGE
   if (rule.trend != "any" && observationTrend != rule.trend) return NativeAlertDecision.TREND_MISMATCH
@@ -143,7 +150,12 @@ internal data class NativeAlertPlan(
   val triggered: List<NativeAlertRule>,
   val observationTrend: String?,
   val nextState: NativeAlertState,
-  val predictedLow: WidgetForecastPoint? = null,
+  val forecastTriggers: List<NativeForecastTrigger> = emptyList(),
+)
+
+internal data class NativeForecastTrigger(
+  val rule: NativeAlertRule,
+  val point: WidgetForecastPoint,
 )
 
 internal object NativeAlertTiming {
@@ -155,8 +167,11 @@ internal object NativeAlertTiming {
 internal fun nativeAlertScopeKey(configuration: NativeAlertConfiguration): String =
   "${configuration.workspaceScopeId}|${configuration.sourceIdentity}"
 
-internal fun predictedLowRuleId(configuration: NativeAlertConfiguration): String =
-  "predicted-low|${nativeAlertScopeKey(configuration)}"
+internal fun forecastAlertStateKey(configuration: NativeAlertConfiguration, ruleId: String): String {
+  // The migrated rule retains any outstanding cooldown or snooze from the old setting.
+  val stateId = if (ruleId == LEGACY_FORECAST_RULE_ID) "predicted-low" else ruleId
+  return "$stateId|${nativeAlertScopeKey(configuration)}"
+}
 
 /**
  * Evaluates a new measured sample and any fresh published forecast independently.
@@ -178,44 +193,52 @@ internal fun planNativeAlerts(
     it.dateMs > previousSampleMs &&
       nowMs - it.dateMs in -NativeAlertTiming.MAX_SAMPLE_FUTURE_SKEW_MS..NativeAlertTiming.MAX_SAMPLE_AGE_MS
   }
-  val forecastRuleId = predictedLowRuleId(configuration)
-  val ruleIds = configuration.rules.map { it.id }.toSet() + forecastRuleId
+  val ruleIds = configuration.rules.mapTo(mutableSetOf()) { it.id }
+  configuration.forecastRules.mapTo(ruleIds) { forecastAlertStateKey(configuration, it.rule.id) }
+  // Background measured alerts may run before JavaScript finishes migrating the old setting.
+  ruleIds.add(forecastAlertStateKey(configuration, LEGACY_FORECAST_RULE_ID))
   val snoozes = state.snoozedUntilMs.filter { (id, until) -> id in ruleIds && until > nowMs }
   val triggers = state.lastTriggeredAtMs.filterKeys { it in ruleIds }.toMutableMap()
-  val predictedLow = forecast
-    ?.takeIf {
-      val time = it.alertSourceTimestampMs
-      (configuration.predictedLowMinutes == 5 || configuration.predictedLowMinutes == 10) && it.id == "loop" &&
-        time != null && widgetTimestampIsFresh(time, nowMs) &&
-        forecastRuleId !in snoozes &&
-        triggers[forecastRuleId]?.let { last -> nowMs - last < NativeAlertTiming.COOLDOWN_MS } != true
-    }
-    ?.points?.firstOrNull {
-      it.ts > nowMs && it.ts - nowMs <= configuration.predictedLowMinutes * 60_000L &&
-        it.rawSgv >= 10.0 && it.rawSgv < 70.0
-    }
-  if (newSample == null && predictedLow == null) return null
+  fun shouldFire(rule: NativeAlertRule, glucose: Number, trend: String?, stateKey: String): Boolean {
+    if (stateKey in snoozes) return false
+    val last = listOfNotNull(rule.lastTriggeredAtMs, triggers[stateKey]).maxOrNull()
+    return evaluateNativeAlertRule(
+      rule, glucose, trend, nowMs, localMinuteOfDay, NativeAlertTiming.COOLDOWN_MS, last,
+    ) == NativeAlertDecision.TRIGGER
+  }
+  val freshForecast = forecast?.takeIf {
+    it.id == "loop" && it.alertSourceTimestampMs?.let { time -> widgetTimestampIsFresh(time, nowMs) } == true
+  }
+  val forecastTriggers = if (freshForecast == null) emptyList() else configuration.forecastRules.mapNotNull {
+    val rule = it.rule
+    val stateKey = forecastAlertStateKey(configuration, rule.id)
+    val point = freshForecast.points.firstOrNull { point ->
+      point.ts > nowMs && point.ts - nowMs <= it.minutes * 60_000L &&
+        point.rawSgv >= 10.0 && point.rawSgv < rule.lowerBoundMgDl
+    } ?: return@mapNotNull null
+    if (!shouldFire(rule, point.rawSgv, null, stateKey)) return@mapNotNull null
+    NativeForecastTrigger(rule, point)
+  }
+  if (newSample == null && forecastTriggers.isEmpty()) return null
   val trend = nativeAlertObservationTrend(newSample?.direction)
   val fired = if (newSample == null) emptyList() else configuration.rules.filter { rule ->
-    if (rule.id in snoozes) return@filter false
-    val last = listOfNotNull(rule.lastTriggeredAtMs, triggers[rule.id]).maxOrNull()
-    val decision = evaluateNativeAlertRule(
-      rule, newSample.sgv, trend, nowMs, localMinuteOfDay, NativeAlertTiming.COOLDOWN_MS, last,
-    )
-    decision == NativeAlertDecision.TRIGGER
+    shouldFire(rule, newSample.sgv, trend, rule.id)
   }
   fired.forEach { triggers[it.id] = nowMs }
-  if (predictedLow != null) triggers[forecastRuleId] = nowMs
+  forecastTriggers.forEach { triggers[forecastAlertStateKey(configuration, it.rule.id)] = nowMs }
   return NativeAlertPlan(
     triggered = fired,
     observationTrend = trend,
     nextState = NativeAlertState(scopeKey, newSample?.dateMs ?: previousSampleMs, triggers, snoozes),
-    predictedLow = predictedLow,
+    forecastTriggers = forecastTriggers,
   )
 }
 
 private val SCOPE_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 private val SOURCE_IDENTITY_PATTERN = Regex("^[a-f0-9]{40}$")
+private val FORECAST_RULE_ID_PATTERN = Regex("^forecast_rule_[A-Za-z0-9_-]+$")
+private const val PREDICTED_LOW_THRESHOLD_MG_DL = 70
+private const val LEGACY_FORECAST_RULE_ID = "forecast_rule_legacy"
 
 private fun JSONObject.strictInt(key: String): Int? {
   val raw = opt(key) as? Number ?: return null
@@ -247,6 +270,41 @@ internal fun parseNativeAlertRule(json: JSONObject?): NativeAlertRule? {
   return NativeAlertRule(id, name, enabled, lower, upper, from, to, trend, json.strictLong("lastTriggeredAtMs"))
 }
 
+private fun JSONObject.forecastHorizonMinutes(): Int? =
+  strictInt("predictedLowMinutes")?.takeIf { it == 5 || it == 10 }
+
+private fun parseForecastAlertRules(json: JSONObject, locale: String): List<NativeForecastAlertRule> {
+  if (!BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) return emptyList()
+  if (!json.has("forecastRules")) {
+    // After an APK upgrade this configuration may still be the only copy available
+    // to Android background jobs. Match the all-day rule the app will migrate.
+    val minutes = json.forecastHorizonMinutes() ?: return emptyList()
+    val name = if (locale == "he") "תחזית סוכר נמוך" else "Predicted low glucose"
+    val rule = NativeAlertRule(
+      id = LEGACY_FORECAST_RULE_ID,
+      name = name,
+      enabled = true,
+      lowerBoundMgDl = PREDICTED_LOW_THRESHOLD_MG_DL,
+      upperBoundMgDl = 1000,
+      activeFromMinute = 0,
+      activeToMinute = 1439,
+      trend = "any",
+      lastTriggeredAtMs = null,
+    )
+    return listOf(NativeForecastAlertRule(rule, minutes))
+  }
+  val forecasts = json.optJSONArray("forecastRules") ?: return emptyList()
+  return (0 until minOf(forecasts.length(), 100)).mapNotNull {
+    val candidate = forecasts.optJSONObject(it) ?: return@mapNotNull null
+    val minutes = candidate.forecastHorizonMinutes() ?: return@mapNotNull null
+    val rule = parseNativeAlertRule(candidate)?.takeIf { rule ->
+      FORECAST_RULE_ID_PATTERN.matches(rule.id) && rule.lowerBoundMgDl == PREDICTED_LOW_THRESHOLD_MG_DL &&
+        rule.upperBoundMgDl == 1000 && rule.trend == "any"
+    } ?: return@mapNotNull null
+    NativeForecastAlertRule(rule, minutes)
+  }.distinctBy { it.rule.id }
+}
+
 internal fun parseNativeAlertConfiguration(raw: String?): NativeAlertConfiguration? {
   if (raw.isNullOrBlank()) return null
   return runCatching {
@@ -257,12 +315,12 @@ internal fun parseNativeAlertConfiguration(raw: String?): NativeAlertConfigurati
     val locale = if (json.optString("locale", "en") == "he") "he" else "en"
     val mode = NativeAlertDeliveryMode.fromWire(json.optString("deliveryMode", "")) ?: return null
     val array = json.optJSONArray("rules") ?: JSONArray()
-    val rules = (0 until minOf(array.length(), 100)).mapNotNull { parseNativeAlertRule(array.optJSONObject(it)) }
-      .distinctBy { it.id }
-    val predictedLowMinutes = if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) {
-      json.strictInt("predictedLowMinutes")?.takeIf { it == 5 || it == 10 } ?: 0
-    } else 0
-    NativeAlertConfiguration(workspace, source, locale, mode, rules, predictedLowMinutes)
+    val rules = (0 until minOf(array.length(), 100)).mapNotNull {
+      val candidate = array.optJSONObject(it) ?: return@mapNotNull null
+      if (candidate.has("predictedLowMinutes")) return@mapNotNull null
+      parseNativeAlertRule(candidate)?.takeUnless { rule -> FORECAST_RULE_ID_PATTERN.matches(rule.id) }
+    }.distinctBy { it.id }
+    NativeAlertConfiguration(workspace, source, locale, mode, rules, parseForecastAlertRules(json, locale))
   }.getOrNull()
 }
 

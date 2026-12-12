@@ -50,24 +50,40 @@ describe('Android native glucose alert contract', () => {
     });
   });
 
-  it('carries the forecast preference and retains a forecast without a measured observation', () => {
+  it('keeps forecast rules out of the measured rules that older Android builds read', () => {
     const json = JSON.parse(buildNativeGlucoseAlertConfiguration({
       workspaceScopeId: 'workspace_alpha',
       sourceIdentity: 'a'.repeat(40),
       locale: 'en',
       deliveryMode: 'alarm',
-      predictedLowMinutes: 10,
-      rules: [],
+      rules: [
+        rule,
+        {...rule, id: 'forecast_rule_five', lowerBoundMgDl: 70, predictedLowMinutes: 5},
+        {...rule, id: 'forecast_rule_ten', lowerBoundMgDl: 70, predictedLowMinutes: 10},
+      ],
     }));
-    expect(json.predictedLowMinutes).toBe(10);
+    expect(json.rules).toEqual([expect.objectContaining({id: rule.id})]);
+    expect(json.forecastRules).toEqual([
+      expect.objectContaining({id: 'forecast_rule_five', predictedLowMinutes: 5}),
+      expect.objectContaining({id: 'forecast_rule_ten', predictedLowMinutes: 10}),
+    ]);
+    expect(json.predictedLowMinutes).toBeUndefined();
+  });
+
+  it('retains rule-specific and legacy forecast occurrences without a measured observation', () => {
     const occurrence = {
       id: 'native-alert.prediction',
       workspaceScopeId: 'workspace_alpha',
       occurredAtMs: 1_725_667_200_000,
       forecast: {title: 'Predicted low glucose', body: 'Loop estimates 69.8 mg/dL in about 5 min.'},
     };
-    expect(decodeNativeGlucoseAlertOccurrences(JSON.stringify([occurrence]))).toEqual({
-      occurrences: [occurrence],
+    const ruleOccurrence = {
+      ...occurrence,
+      id: 'native-alert.prediction-for-rule',
+      ruleId: 'forecast_rule_five',
+    };
+    expect(decodeNativeGlucoseAlertOccurrences(JSON.stringify([occurrence, ruleOccurrence]))).toEqual({
+      occurrences: [occurrence, ruleOccurrence],
       invalidIds: [],
     });
   });

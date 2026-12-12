@@ -3,6 +3,7 @@ import {
   evaluateAlertRule,
   inferAlertRuleCondition,
   parseClockTime,
+  type PredictedLowMinutes,
   validateAlertRuleInput,
 } from 'app/modules/alerts/domain/alertRules';
 
@@ -40,6 +41,40 @@ describe('alert-rule validation', () => {
       }
     },
   );
+
+  it('validates the horizon and the fixed low forecast condition', () => {
+    const forecast = {
+      ...validRule,
+      upperBoundMgDl: 1000,
+      predictedLowMinutes: 5 as const,
+    };
+    expect(validateAlertRuleInput(forecast)).toEqual({ok: true, value: forecast});
+    for (const invalid of [
+      {...forecast, predictedLowMinutes: 3 as PredictedLowMinutes},
+      {...forecast, trend: 'single-down' as const},
+      {...forecast, lowerBoundMgDl: 65},
+      {...forecast, upperBoundMgDl: 160},
+    ]) {
+      const result = validateAlertRuleInput(invalid);
+      expect(result).toEqual({
+        ok: false,
+        issues: [{code: 'invalid-predicted-low-rule', field: 'predictedLowMinutes'}],
+      });
+    }
+  });
+
+  it('does not trigger forecast rules from measured glucose', () => {
+    const rule = {
+      ...validRule,
+      upperBoundMgDl: 1000,
+      predictedLowMinutes: 10 as const,
+      id: 'forecast-rule',
+      triggeredAtMs: [],
+    };
+    expect(
+      evaluateAlertRule(rule, {valueMgDl: 60}, new Date(2026, 0, 1, 23).getTime()),
+    ).toEqual({trigger: false, reason: 'forecast-required'});
+  });
 
   it('parses exact 24-hour clock input and rejects ambiguous values', () => {
     expect(parseClockTime('06:05')).toBe(365);

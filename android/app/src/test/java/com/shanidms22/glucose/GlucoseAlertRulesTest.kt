@@ -101,33 +101,70 @@ class GlucoseAlertRulesTest {
     assertNull(awake.nextState.snoozedUntilMs["low"])
   }
 
-  @Test fun `published forecasts use raw values and an inclusive horizon independently of the reading`() {
-    val config = configuration().copy(predictedLowMinutes = 5)
-    val highAndRising = NativeAlertSample(180, nowMs, "DoubleUp")
+  private fun forecastRule(
+    id: String = "forecast_rule_five",
+    minutes: Int = 5,
+    from: Int = 0,
+    to: Int = 1439,
+    enabled: Boolean = true,
+  ) = NativeForecastAlertRule(rule(id = id, from = from, to = to, enabled = enabled), minutes)
+
+  @Test fun `published forecasts use raw values and separate inclusive horizons`() {
+    val five = forecastRule()
+    val ten = forecastRule(id = "forecast_rule_ten", minutes = 10)
+    val config = configuration().copy(forecastRules = listOf(five, ten))
     val forecast = loopForecast(70.0, 69.8)
-    assertNull(planNativeAlerts(config, source, NativeAlertState(), null, nowMs, 600, forecast))
-    val measured = planNativeAlerts(config, source, NativeAlertState(), highAndRising, nowMs, 600)!!
-    val longer = config.copy(predictedLowMinutes = 10)
-    val plan = planNativeAlerts(longer, source, measured.nextState, highAndRising, nowMs, 600, forecast)!!
-    assertEquals(69.8, plan.predictedLow!!.rawSgv, 0.0)
-    assertEquals(nowMs + 10 * 60_000L, plan.predictedLow.ts)
+
+    val low = NativeAlertSample(65, nowMs - 60_000L, "DoubleDown")
+    val withoutForecast = planNativeAlerts(config, source, NativeAlertState(), low, nowMs, 600)!!
+    assertTrue(withoutForecast.triggered.isEmpty())
+    assertTrue(withoutForecast.forecastTriggers.isEmpty())
+
+    val highAndRising = NativeAlertSample(180, nowMs, "DoubleUp")
+    val measured = planNativeAlerts(config, source, withoutForecast.nextState, highAndRising, nowMs, 600)!!
+    val plan = planNativeAlerts(config, source, measured.nextState, highAndRising, nowMs, 600, forecast)!!
+    val trigger = plan.forecastTriggers.single()
+    assertEquals(ten.rule.id, trigger.rule.id)
+    assertEquals(69.8, trigger.point.rawSgv, 0.0)
+    assertEquals(nowMs + 10 * 60_000L, trigger.point.ts)
     assertEquals(nowMs, plan.nextState.lastEvaluatedSampleMs)
     assertTrue(plan.triggered.isEmpty())
-    assertNull(planNativeAlerts(longer, source, plan.nextState, null, nowMs + 1, 600, forecast))
+    assertNull(planNativeAlerts(config, source, plan.nextState, null, nowMs + 1, 600, forecast))
   }
 
-  @Test fun `forecast-only checks respect snooze, source, freshness and an off setting`() {
-    val config = configuration().copy(predictedLowMinutes = 5)
+  @Test fun `each forecast rule respects its own hours and snooze and rejects stale forecasts`() {
+    val five = forecastRule()
+    val ten = forecastRule(id = "forecast_rule_ten", minutes = 10)
+    val inactive = forecastRule(id = "forecast_rule_night", from = 1320, to = 420)
+    val disabled = forecastRule(id = "forecast_rule_disabled", enabled = false)
+    val config = configuration().copy(forecastRules = listOf(five, ten, inactive, disabled))
     val forecast = loopForecast(65.0)
-    val id = predictedLowRuleId(config)
+    val id = forecastAlertStateKey(config, five.rule.id)
     val snoozed = NativeAlertState(snoozedUntilMs = mapOf(id to nowMs + 60_000L))
-    assertNull(planNativeAlerts(config, source, snoozed, null, nowMs, 600, forecast))
+    val plan = planNativeAlerts(config, source, snoozed, null, nowMs, 600, forecast)!!
+    assertEquals(listOf(ten.rule.id), plan.forecastTriggers.map { it.rule.id })
     assertNull(planNativeAlerts(config, "b".repeat(40), NativeAlertState(), null, nowMs, 600, forecast))
     assertNull(planNativeAlerts(config, source, NativeAlertState(), null, nowMs, 600,
       loopForecast(65.0, uploadedAtMs = nowMs - 15 * 60_000L)))
-    assertNull(planNativeAlerts(config.copy(predictedLowMinutes = 0), source, NativeAlertState(), null, nowMs, 600, forecast))
     val otherWorkspace = config.copy(workspaceScopeId = "workspace_beta")
-    assertNotNull(planNativeAlerts(otherWorkspace, source, snoozed, null, nowMs, 600, forecast)?.predictedLow)
+    val otherPlan = planNativeAlerts(otherWorkspace, source, snoozed, null, nowMs, 600, forecast)!!
+    assertEquals(listOf(five.rule.id, ten.rule.id), otherPlan.forecastTriggers.map { it.rule.id })
+  }
+
+  @Test fun `migrated forecast rule preserves device cooldown and snooze`() {
+    val migrated = forecastRule(id = "forecast_rule_legacy")
+    val config = configuration().copy(forecastRules = listOf(migrated))
+    val legacyKey = "predicted-low|${nativeAlertScopeKey(config)}"
+    val oldState = NativeAlertState(
+      lastTriggeredAtMs = mapOf(legacyKey to nowMs - 60_000L),
+      snoozedUntilMs = mapOf(legacyKey to nowMs + 60_000L),
+    )
+    val backgroundCheck = planNativeAlerts(
+      configuration(rule()), source, oldState, NativeAlertSample(180, nowMs, null), nowMs, 600,
+    )!!
+    assertEquals(oldState.lastTriggeredAtMs, backgroundCheck.nextState.lastTriggeredAtMs)
+    assertEquals(oldState.snoozedUntilMs, backgroundCheck.nextState.snoozedUntilMs)
+    assertNull(planNativeAlerts(config, source, backgroundCheck.nextState, null, nowMs, 600, loopForecast(65.0)))
   }
 
   private fun loopForecast(vararg predictions: Double, uploadedAtMs: Long = nowMs): WidgetForecastSeries {
@@ -172,16 +209,54 @@ class GlucoseAlertRulesTest {
           .put(ruleJson("reversed").put("lowerBoundMgDl", 200).put("upperBoundMgDl", 100))
           .put(ruleJson("empty-window").put("activeFromMinute", 10).put("activeToMinute", 10))
           .put(ruleJson("bad-trend").put("trend", "sideways"))
-          .put(ruleJson("fraction").put("lowerBoundMgDl", 70.5)),
+          .put(ruleJson("fraction").put("lowerBoundMgDl", 70.5))
+          .put(ruleJson("wrong-array").put("predictedLowMinutes", 5))
+          .put(ruleJson("forecast_rule_missing_trigger")),
+      )
+      .put(
+        "forecastRules",
+        JSONArray()
+          .put(ruleJson("forecast_rule_valid").put("predictedLowMinutes", 5))
+          .put(ruleJson("forecast_rule_wrong_threshold").put("predictedLowMinutes", 5).put("lowerBoundMgDl", 65))
+          .put(ruleJson("forecast_rule_wrong_horizon").put("predictedLowMinutes", 20))
+          .put(ruleJson("forecast_rule_no_horizon"))
+          .put(ruleJson("ordinary-rule").put("predictedLowMinutes", 10)),
       )
       .toString()
     val parsed = parseNativeAlertConfiguration(raw)!!
     assertEquals("he", parsed.locale)
     assertEquals(NativeAlertDeliveryMode.ALARM, parsed.deliveryMode)
-    assertEquals(if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) 10 else 0, parsed.predictedLowMinutes)
+    val expectedForecastIds = if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) listOf("forecast_rule_valid") else emptyList()
+    assertEquals(expectedForecastIds, parsed.forecastRules.map { it.rule.id })
     assertEquals(listOf("valid"), parsed.rules.map { it.id })
     assertEquals(1_725_667_100_000L, parsed.rules.single().lastTriggeredAtMs)
     assertTrue(parsed.hasEnabledRules)
+  }
+
+  @Test fun `old background configuration evaluates the migrated alert only until the app updates it`() {
+    val legacy = JSONObject()
+      .put("version", 1)
+      .put("workspaceScopeId", "workspace_alpha")
+      .put("sourceIdentity", source)
+      .put("locale", "he")
+      .put("deliveryMode", "alarm")
+      .put("predictedLowMinutes", 5)
+    val config = parseNativeAlertConfiguration(legacy.toString())!!
+    val forecast = loopForecast(65.0)
+    val plan = planNativeAlerts(config, source, NativeAlertState(), null, nowMs, 600, forecast)
+    if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) {
+      assertTrue(config.hasEnabledRules)
+      assertEquals("forecast_rule_legacy", plan!!.forecastTriggers.single().rule.id)
+      assertEquals("תחזית סוכר נמוך", plan.forecastTriggers.single().rule.name)
+      assertTrue(plan.triggered.isEmpty())
+    } else {
+      assertEquals(emptyList<NativeForecastAlertRule>(), config.forecastRules)
+      assertNull(plan)
+    }
+    val current = parseNativeAlertConfiguration(legacy.put("forecastRules", JSONArray()).toString())!!
+    assertTrue(current.forecastRules.isEmpty())
+    val invalid = parseNativeAlertConfiguration(legacy.put("forecastRules", false).toString())!!
+    assertTrue(invalid.forecastRules.isEmpty())
   }
 
   @Test fun `configuration parsing fails closed`() {

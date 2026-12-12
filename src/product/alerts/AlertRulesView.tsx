@@ -13,18 +13,18 @@ import type {
   AlertRule,
   AlertRuleInput,
   AlertRulesRepository,
-  PredictedLowMinutes,
 } from '../../modules/alerts';
 import {
   ALERT_DELIVERY_MODES,
   DEFAULT_ALERT_DELIVERY_MODE,
-  PREDICTED_LOW_OPTIONS,
   formatClockTime,
   inferAlertRuleCondition,
 } from '../../modules/alerts';
 import type {DestinationLocale} from '../destinations';
 import {ProductPage, ProductSection, productUiTokens} from '../ui';
+import {AlertChoices} from './AlertChoices';
 import {AlertRuleForm, createBelow65NightAlertDraft} from './AlertRuleForm';
+import {formatPredictedLowCondition} from './predictedLowCopy';
 import {
   AlarmSoundSettings,
   BackgroundMonitoringCard,
@@ -33,20 +33,11 @@ import type {
   AlertAlarmRuntime,
   AlertBackgroundMonitoringRuntime,
   AlertRuleDraftInterpreter,
-  PredictedLowAlertSettings,
 } from './runtime';
 
 const COPY = {
   en: {
     title: 'Glucose alerts',
-    predictedLowTitle: 'Predicted low glucose',
-    predictedLowHelp: 'Alert if a fresh Loop forecast from Nightscout shows glucose below 70 mg/dL within the selected time. Android can also deliver it when background monitoring is active.',
-    predictedLowOff: 'Off',
-    predictedLowMinutes: (minutes: number) => `${minutes} minutes`,
-    predictedLowError: 'Could not save the predicted low alert setting.',
-    predictedLowLoadError: 'Could not load the predicted low alert setting.',
-    predictedLowRetry: 'Try again',
-    predictedLowLoading: 'Loading setting…',
     subtitle:
       'Create clear rules for the glucose situations that matter to you.',
     explanationTitle: 'No more confusing upper and lower limits',
@@ -125,14 +116,6 @@ const COPY = {
     actionFailed: 'The change could not be saved. Try again.',
   },
   he: {
-    predictedLowTitle: 'תחזית סוכר נמוך',
-    predictedLowHelp: 'התראה אם תחזית עדכנית של Loop מ־Nightscout צופה סוכר מתחת ל־70 mg/dL בזמן שנבחר. באנדרואיד אפשר לקבל אותה גם ברקע כשהניטור ברקע פעיל.',
-    predictedLowOff: 'כבוי',
-    predictedLowMinutes: (minutes: number) => `${minutes} דקות`,
-    predictedLowError: 'לא הצלחנו לשמור את ההגדרה להתראת תחזית.',
-    predictedLowLoadError: 'לא הצלחנו לטעון את ההגדרה להתראת תחזית.',
-    predictedLowRetry: 'לנסות שוב',
-    predictedLowLoading: 'טוען הגדרה…',
     title: 'התראות סוכר',
     subtitle: 'יוצרים כללים ברורים למצבי הסוכר שחשובים לך.',
     explanationTitle: 'בלי לנחש מהו גבול עליון או תחתון',
@@ -220,7 +203,7 @@ type EditorState =
 export interface AlertRulesViewProps {
   readonly locale: DestinationLocale;
   readonly repository: AlertRulesRepository;
-  readonly predictedLow?: PredictedLowAlertSettings;
+  readonly supportsPredictedLow?: boolean;
   readonly interpreter?: AlertRuleDraftInterpreter;
   readonly deliveryMode?: AlertDeliveryMode;
   readonly deliveryModeReady?: boolean;
@@ -246,6 +229,9 @@ const scheduleText = (locale: DestinationLocale, rule: AlertRule): string => {
 };
 
 const conditionText = (locale: DestinationLocale, rule: AlertRule): string => {
+  if (rule.predictedLowMinutes !== undefined) {
+    return formatPredictedLowCondition(locale, rule.predictedLowMinutes);
+  }
   const condition = inferAlertRuleCondition(rule);
   return COPY[locale].conditions[condition](
     rule.lowerBoundMgDl,
@@ -414,6 +400,10 @@ const RuleCard = ({
 }) => {
   const copy = COPY[locale];
   const rtl = locale === 'he';
+  const trend = rule.trend === 'any' ? copy.anyTrend : copy.trendLabels[rule.trend];
+  const repeat = rule.predictedLowMinutes === undefined
+    ? `${trend} · ${copy.repeat}`
+    : copy.repeat;
   return (
     <View style={styles.ruleCard} testID={`alert-rule-card-${rule.id}`}>
       <View style={[styles.ruleHeader, rtl && styles.rowReverse]}>
@@ -450,9 +440,7 @@ const RuleCard = ({
         {scheduleText(locale, rule)}
       </Text>
       <Text style={[styles.secondary, rtl && styles.rtlText]}>
-        {rule.trend === 'any' ? copy.anyTrend : copy.trendLabels[rule.trend]}
-        {' · '}
-        {copy.repeat}
+        {repeat}
       </Text>
       <Text style={[styles.secondary, rtl && styles.rtlText]}>
         {rule.triggeredAtMs.length} {copy.recordedTriggers}
@@ -516,118 +504,6 @@ const RuleCard = ({
   );
 };
 
-const AlertChoices = <Value extends string | number>({
-  options,
-  selected,
-  choose,
-  label,
-  name,
-  prefix,
-  disabled,
-  rtl,
-}: {
-  options: readonly Value[];
-  selected: Value;
-  choose: (value: Value) => void;
-  label: (value: Value) => string;
-  name: string;
-  prefix: string;
-  disabled: boolean;
-  rtl: boolean;
-}) => (
-  <View
-    accessibilityLabel={name}
-    accessibilityRole="radiogroup"
-    style={[styles.modeChoices, rtl && styles.rowReverse]}>
-    {options.map(value => (
-      <Pressable
-        accessibilityRole="radio"
-        accessibilityState={{selected: selected === value}}
-        disabled={disabled}
-        key={value}
-        onPress={() => {
-          choose(value);
-        }}
-        style={({pressed}) => [
-          styles.modeChoice,
-          selected === value && styles.modeChoiceSelected,
-          disabled && styles.disabled,
-          pressed && styles.pressed,
-        ]}
-        testID={prefix + value}>
-        <Text style={[styles.modeChoiceText, selected === value && styles.modeChoiceTextSelected]}>
-          {label(value)}
-        </Text>
-      </Pressable>
-    ))}
-  </View>
-);
-
-const PredictedLowCard = ({
-  locale,
-  settings,
-}: {
-  locale: DestinationLocale;
-  settings: PredictedLowAlertSettings;
-}) => {
-  const copy = COPY[locale];
-  const rtl = locale === 'he';
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(false);
-  const saveInProgress = useRef(false);
-  const choose = async (minutes: PredictedLowMinutes) => {
-    if (saveInProgress.current || minutes === settings.minutes) {
-      return;
-    }
-    saveInProgress.current = true;
-    setSaving(true);
-    setError(false);
-    try {
-      await settings.setMinutes(minutes);
-    } catch {
-      setError(true);
-    } finally {
-      setSaving(false);
-      saveInProgress.current = false;
-    }
-  };
-
-  return (
-    <View style={styles.soundCard} testID="predicted-low-settings">
-      <Text style={[styles.cardTitle, rtl && styles.rtlText]}>{copy.predictedLowTitle}</Text>
-      <Text style={[styles.help, rtl && styles.rtlText]}>{copy.predictedLowHelp}</Text>
-      {settings.loadError ? (
-        <View>
-          <Text accessibilityRole="alert" style={[styles.error, rtl && styles.rtlText]}>
-            {copy.predictedLowLoadError}
-          </Text>
-          <Pressable accessibilityRole="button" onPress={settings.retry} style={styles.secondaryButton}>
-            <Text style={styles.secondaryButtonText}>{copy.predictedLowRetry}</Text>
-          </Pressable>
-        </View>
-      ) : settings.minutes === undefined ? (
-        <Text style={[styles.noticeText, rtl && styles.rtlText]}>{copy.predictedLowLoading}</Text>
-      ) : (
-        <AlertChoices
-          options={PREDICTED_LOW_OPTIONS}
-          selected={settings.minutes}
-          choose={choose}
-          label={minutes => minutes === 0 ? copy.predictedLowOff : copy.predictedLowMinutes(minutes)}
-          name={copy.predictedLowTitle}
-          prefix="predicted-low-minutes-"
-          disabled={saving}
-          rtl={rtl}
-        />
-      )}
-      {error ? (
-        <Text accessibilityRole="alert" style={[styles.error, rtl && styles.rtlText]}>
-          {copy.predictedLowError}
-        </Text>
-      ) : null}
-    </View>
-  );
-};
-
 export const AlertRulesView = ({
   locale,
   repository,
@@ -637,7 +513,7 @@ export const AlertRulesView = ({
   deliveryModeLoadError = false,
   retryDeliveryMode,
   setDeliveryMode,
-  predictedLow,
+  supportsPredictedLow = false,
   alarm,
   backgroundMonitoring,
 }: AlertRulesViewProps) => {
@@ -782,8 +658,6 @@ export const AlertRulesView = ({
           ) : null}
         </View>
 
-        {predictedLow ? <PredictedLowCard locale={locale} settings={predictedLow} /> : null}
-
         {setDeliveryMode ? (
           <View style={styles.soundCard} testID="alert-delivery-settings">
             <Text style={[styles.cardTitle, rtl && styles.rtlText]}>
@@ -827,6 +701,7 @@ export const AlertRulesView = ({
                 label={mode => copy.soundModes[mode]}
                 name={copy.soundTitle}
                 prefix="alert-delivery-mode-"
+                style={styles.deliveryChoices}
                 disabled={deliveryBusy}
                 rtl={rtl}
               />
@@ -926,6 +801,7 @@ export const AlertRulesView = ({
                 onCancel={() => setEditor({kind: 'closed'})}
                 onSubmit={save}
                 saving={saving}
+                supportsPredictedLow={supportsPredictedLow}
               />
             )}
             {actionError ? (
@@ -1042,27 +918,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   exampleButtonText: {color: productUiTokens.colors.action, fontWeight: '800'},
-  modeChoices: {flexDirection: 'row', flexWrap: 'wrap', marginTop: 12},
-  modeChoice: {
-    borderColor: productUiTokens.colors.border,
-    borderRadius: productUiTokens.radii.pill,
-    borderWidth: 1,
-    justifyContent: 'center',
-    marginBottom: 8,
-    marginEnd: 8,
-    minHeight: 42,
-    paddingHorizontal: productUiTokens.spacing.md,
-  },
-  modeChoiceSelected: {
-    backgroundColor: productUiTokens.colors.action,
-    borderColor: productUiTokens.colors.action,
-  },
-  modeChoiceText: {
-    color: productUiTokens.colors.text,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  modeChoiceTextSelected: {color: productUiTokens.colors.actionText},
+  deliveryChoices: {marginTop: 12},
   soundRetry: {marginTop: productUiTokens.spacing.sm},
   createActions: {
     flexDirection: 'row',

@@ -178,6 +178,40 @@ test('rule writes are durable locally without awaiting the remote', async () => 
   await repository.synchronize();
 });
 
+test('forecast rules remain on the device while measured rules still synchronize', async () => {
+  const storage = new MemoryStorage();
+  const remote = new InMemoryAlertSyncRemoteAdapter();
+  const commit = jest.spyOn(remote, 'commitRule');
+  const ids = ['rule_measured', 'forecast_rule_local'];
+  const local = new RuleReplica(() => ids.shift()!);
+  const repository = ruleRepository({storage, local, remote, mutationId: 'mutation_1'});
+  const measured = await repository.add(ruleInput('Measured'));
+  await repository.synchronize();
+  const forecastInput = {
+    ...ruleInput('Forecast'),
+    upperBoundMgDl: 1000,
+    predictedLowMinutes: 5,
+  } as const;
+  const forecast = await repository.add(forecastInput);
+  await repository.update(forecast.id, {...forecastInput, predictedLowMinutes: 10});
+  await repository.setEnabled(forecast.id, false);
+  await repository.refresh();
+  expect(repository.getSnapshot()).toEqual({
+    status: 'ready',
+    rules: expect.arrayContaining([
+      measured,
+      expect.objectContaining({id: forecast.id, predictedLowMinutes: 10, enabled: false}),
+    ]),
+  });
+
+  await repository.delete(forecast.id);
+  await repository.synchronize();
+  expect(repository.getSnapshot()).toEqual({status: 'ready', rules: [measured]});
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect((await remote.listRules(scope)).map(rule => rule.ruleId)).toEqual([measured.id]);
+  expect((await new KeyValueAlertRuleSyncStore(storage, scope).read()).outbox).toEqual([]);
+});
+
 test('durable rule outbox retries after a new repository instance opens', async () => {
   const storage = new MemoryStorage();
   const remote = new InMemoryAlertSyncRemoteAdapter();

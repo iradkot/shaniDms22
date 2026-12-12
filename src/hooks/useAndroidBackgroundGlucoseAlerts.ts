@@ -13,7 +13,6 @@ import type {
   AlertDeliveryMode,
   AlertRulesRepository,
   AlertRulesSnapshot,
-  PredictedLowMinutes,
 } from 'app/modules/alerts';
 import type {NativeUpdateCenterRepository} from 'app/platform/native/alerts/localNotificationRepositories';
 import type {
@@ -53,7 +52,6 @@ export interface AndroidBackgroundGlucoseAlertsOptions {
   readonly deliveryModeReady: boolean;
   /** Any value that changes when a new glucose reading arrives. */
   readonly refreshKey?: unknown;
-  readonly predictedLowMinutes?: PredictedLowMinutes;
 }
 
 export interface AndroidBackgroundGlucoseAlerts {
@@ -92,7 +90,6 @@ export function useAndroidBackgroundGlucoseAlerts({
   deliveryMode,
   deliveryModeReady,
   refreshKey,
-  predictedLowMinutes,
 }: AndroidBackgroundGlucoseAlertsOptions): AndroidBackgroundGlucoseAlerts {
   const available = isNativeGlucoseAlertingAvailable();
   const rules = useSyncExternalStore(
@@ -149,11 +146,15 @@ export function useAndroidBackgroundGlucoseAlerts({
         locale,
         deliveryMode,
         rules: rules.rules,
-        ...(predictedLowMinutes === undefined ? {} : {predictedLowMinutes}),
       }),
     );
     configuredWorkspaceRef.current = workspaceScopeId;
-    if (predictedLowMinutes && refreshKey && typeof refreshKey === 'object' && 'deviceStatus' in refreshKey) {
+    if (
+      rules.rules.some(rule => rule.enabled && rule.predictedLowMinutes !== undefined) &&
+      refreshKey &&
+      typeof refreshKey === 'object' &&
+      'deviceStatus' in refreshKey
+    ) {
       evaluateNativePredictedLow(workspaceScopeId, sourceIdentity, refreshKey.deviceStatus);
     }
   }, [
@@ -161,7 +162,6 @@ export function useAndroidBackgroundGlucoseAlerts({
     deliveryMode,
     deliveryModeReady,
     locale,
-    predictedLowMinutes,
     refreshKey,
     rules,
     workspaceScopeId,
@@ -239,12 +239,9 @@ export function useAndroidBackgroundGlucoseAlerts({
               },
             },
           });
-          if ('rule' in occurrence) {
-            await markNotificationRuleCalled(
-              occurrence.rule.id,
-              occurrence.occurredAtMs,
-              scope,
-            );
+          const ruleId = 'rule' in occurrence ? occurrence.rule.id : occurrence.ruleId;
+          if (ruleId !== undefined) {
+            await markNotificationRuleCalled(ruleId, occurrence.occurredAtMs, scope);
           }
           recorded.push(occurrence.id);
         } catch (error) {

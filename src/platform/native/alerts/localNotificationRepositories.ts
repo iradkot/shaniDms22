@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {sha1} from 'js-sha1';
+import {isPredictedLowRuleId} from '../../../modules/alerts/domain/predictedLowRuleIdentity';
 import {withLocalAccountWrite} from '../../../modules/privacy/localAccountCleanup';
 import type {
   AlertRule,
@@ -24,6 +25,7 @@ import {
   addNotificationRule,
   deleteNotificationRule,
   getNotificationRules,
+  getPredictedLowNotificationRules,
   updateNotificationRule,
 } from '../../../services/notifications/localNotificationsStore';
 import type {NotificationStoreScope} from '../../../services/notifications/localNotificationsStore';
@@ -99,6 +101,9 @@ export const decodeLegacyAlertRule = (
   if (!isNonEmptyString(rule.id)) {
     throw new Error('A stored alert rule has no valid ID.');
   }
+  if (isPredictedLowRuleId(rule.id) !== (rule.predicted_low_minutes !== undefined)) {
+    throw new Error(`Alert rule ${rule.id} has an invalid trigger type.`);
+  }
   const trend = LEGACY_TO_DOMAIN_TREND[rule.trend];
   if (!trend) {
     throw new Error(`Alert rule ${rule.id} has an unsupported trend.`);
@@ -111,6 +116,9 @@ export const decodeLegacyAlertRule = (
     activeFromMinute: Number(rule.hour_from_in_minutes),
     activeToMinute: Number(rule.hour_to_in_minutes),
     trend,
+    ...(rule.predicted_low_minutes === undefined
+      ? {}
+      : {predictedLowMinutes: rule.predicted_low_minutes}),
   });
   if (!result.ok) {
     throw new Error(
@@ -143,6 +151,9 @@ const encodeRule = (input: AlertRuleInput): NotificationRequest => {
     hour_from_in_minutes: result.value.activeFromMinute,
     hour_to_in_minutes: result.value.activeToMinute,
     trend: DOMAIN_TO_LEGACY_TREND[result.value.trend],
+    ...(result.value.predictedLowMinutes === undefined
+      ? {}
+      : {predicted_low_minutes: result.value.predictedLowMinutes}),
   };
 };
 
@@ -150,6 +161,7 @@ export interface NativeAlertRulesOptions {
   /** Opaque product Workspace ID. Never pass a URL, email, or API token. */
   readonly scopeId?: string;
   readonly ownerProductUserId?: string;
+  readonly supportsPredictedLow?: boolean;
 }
 
 const rulesStorageKey = (scopeId: string | undefined): string =>
@@ -185,6 +197,12 @@ export const createNativeAlertRulesLocalReplica = (
   options: NativeAlertRulesOptions = {},
 ): AlertRuleLocalReplica => {
   const scope = storageScope(options.scopeId, options.ownerProductUserId);
+  const forecastScope = options.supportsPredictedLow ? scope : undefined;
+  const requireForecastSupport = (forecast: boolean): void => {
+    if (forecast && forecastScope === undefined) {
+      throw new Error('Predicted low alerts are unavailable in this Workspace.');
+    }
+  };
   let snapshot: AlertRulesSnapshot = {status: 'loading'};
   let requestSequence = 0;
   const listeners = new Set<() => void>();
@@ -199,9 +217,23 @@ export const createNativeAlertRulesLocalReplica = (
       publish({status: 'loading'});
     }
     try {
-      const rules = (await getNotificationRules(scope)).map(
-        decodeLegacyAlertRule,
-      );
+      const [measured, forecast] = await Promise.all([
+        getNotificationRules(scope),
+        forecastScope === undefined
+          ? []
+          : getPredictedLowNotificationRules(forecastScope).catch(() => {
+              console.warn('Could not load device-local forecast alert rules.');
+              return [];
+            }),
+      ]);
+      const rules = measured.map(decodeLegacyAlertRule);
+      for (const storedRule of forecast) {
+        try {
+          rules.push(decodeLegacyAlertRule(storedRule));
+        } catch {
+          // A malformed forecast must not affect measured alert rules.
+        }
+      }
       if (requestSequence === request) {
         publish({status: 'ready', rules});
       }
@@ -230,14 +262,16 @@ export const createNativeAlertRulesLocalReplica = (
     getSnapshot: () => snapshot,
     refresh: () => load(true),
     replaceFromSync: async rules => {
-      const stored: NotificationResponse[] = rules.map(rule => ({
-        ...encodeRule(rule),
-        id: rule.id,
-        related_user: null,
-        times_called: [...rule.triggeredAtMs],
-        time_read: rule.triggeredAtMs[rule.triggeredAtMs.length - 1] ?? 0,
-        ...(options.ownerProductUserId === undefined ? {} : {ownerProductUserId: options.ownerProductUserId}),
-      }));
+      const stored: NotificationResponse[] = rules
+        .filter(rule => rule.predictedLowMinutes === undefined && !isPredictedLowRuleId(rule.id))
+        .map(rule => ({
+          ...encodeRule(rule),
+          id: rule.id,
+          related_user: null,
+          times_called: [...rule.triggeredAtMs],
+          time_read: rule.triggeredAtMs[rule.triggeredAtMs.length - 1] ?? 0,
+          ...(options.ownerProductUserId === undefined ? {} : {ownerProductUserId: options.ownerProductUserId}),
+        }));
       await withLocalAccountWrite(AsyncStorage, options.ownerProductUserId, () => AsyncStorage.setItem(
         rulesStorageKey(options.scopeId),
         JSON.stringify(stored),
@@ -245,6 +279,7 @@ export const createNativeAlertRulesLocalReplica = (
       await load(false);
     },
     add: async input => {
+      requireForecastSupport(input.predictedLowMinutes !== undefined);
       const created = decodeLegacyAlertRule(
         await addNotificationRule(encodeRule(input), scope),
       );
@@ -252,6 +287,7 @@ export const createNativeAlertRulesLocalReplica = (
       return created;
     },
     update: async (ruleId, input) => {
+      requireForecastSupport(isPredictedLowRuleId(ruleId));
       await updateNotificationRule(ruleId, encodeRule(input), scope);
       await load(false);
     },
@@ -268,6 +304,7 @@ export const createNativeAlertRulesLocalReplica = (
       await load(false);
     },
     delete: async ruleId => {
+      requireForecastSupport(isPredictedLowRuleId(ruleId));
       await deleteNotificationRule(ruleId, scope);
       await load(false);
     },
