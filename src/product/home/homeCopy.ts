@@ -51,10 +51,11 @@ export const HOME_COPY = {
     insulinNote:
       'משוער כולל בזאל משוער. חלקי מציין סכום מתועד בלבד. יום חסר אינו נספר כאפס.',
     insulinDayStatus: {
-      estimated: {short: 'משוער', accessible: 'סה״כ משוער'},
-      subtotal: {short: 'חלקי', accessible: 'סכום חלקי מתועד'},
-      bolus: {short: 'בולוס', accessible: 'בולוס מתועד בלבד'},
-      basal: {short: 'בזאל', accessible: 'בזאל מתועד בלבד'},
+      'estimated-basal': {short: '≈בזאל', accessible: 'בזאל משוער בלבד'},
+      'estimated-total': {short: 'משוער', accessible: 'סה״כ משוער'},
+      'recorded-subtotal': {short: 'חלקי', accessible: 'סכום חלקי מתועד'},
+      'recorded-bolus': {short: 'בולוס', accessible: 'בולוס מתועד בלבד'},
+      'recorded-basal': {short: 'בזאל', accessible: 'בזאל מתועד בלבד'},
     },
     range: 'זמן בטווח',
     rangeNote: 'אחוז הקריאות בטווח היעד',
@@ -134,10 +135,11 @@ export const HOME_COPY = {
     insulinNote:
       'Est. includes estimated basal. Partial means recorded subtotal only. Missing days do not count as zero.',
     insulinDayStatus: {
-      estimated: {short: 'Est.', accessible: 'Estimated total'},
-      subtotal: {short: 'Partial', accessible: 'Recorded subtotal'},
-      bolus: {short: 'Bolus', accessible: 'Recorded bolus only'},
-      basal: {short: 'Basal', accessible: 'Recorded basal only'},
+      'estimated-basal': {short: '≈Basal', accessible: 'Estimated basal only'},
+      'estimated-total': {short: 'Est.', accessible: 'Estimated total'},
+      'recorded-subtotal': {short: 'Partial', accessible: 'Recorded subtotal'},
+      'recorded-bolus': {short: 'Bolus', accessible: 'Recorded bolus only'},
+      'recorded-basal': {short: 'Basal', accessible: 'Recorded basal only'},
     },
     range: 'Time in range',
     rangeNote: 'Percentage of readings in your target range',

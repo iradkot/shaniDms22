@@ -18,6 +18,7 @@ import {DAILY_OVERVIEW_COPY} from './copy';
 import {DailyPeriodLabel} from './DailyPeriodLabel';
 import {InsulinSplitGraphic} from './DailyInsulinGraphics';
 import {
+  formatBasalCoverage,
   formatDailyValue,
   recordedInsulinDisplay,
 } from './dailyOverviewPresentation';
@@ -210,7 +211,7 @@ export const DailyInsulinComparison = ({
                   selected.metric === 'estimatedTotal') &&
                 display?.basalCoveragePercent !== undefined ? (
                   <Text style={[styles.caption, align]}>
-                    {formatDailyValue(display.basalCoveragePercent)}%{' '}
+                    {formatBasalCoverage(display.basalCoveragePercent)}{' '}
                     {copy.basalCoverage}
                   </Text>
                 ) : null}

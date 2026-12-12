@@ -9,6 +9,10 @@ For new consumers, start with [Data access and calculations](DATA_ACCESS.md).
 
 - `src/services/insulin/recordedInsulin.ts`: pure treatment-to-summary calculation.
 - `src/services/insulin/estimatedBasal.ts`: pure reconstruction of uncovered basal.
+- `src/services/insulin/summarizeInsulinWindow.ts` combines recorded evidence and
+  optional estimates for daily summaries, comparisons and chart contexts.
+- `functions/src/shared/nightscoutProfileHistory.ts` reads profile history for
+  the native app and browser proxy. The caller supplies its own transport.
 - `src/services/insulin/recordedInsulinDataSource.ts`: one fresh, account-scoped
   treatment snapshot reused for the selected day and its seven comparison days.
 - `src/services/insulin/createRecordedInsulinDataSource.ts`: the same loader with
@@ -161,6 +165,12 @@ A recorded subtotal with incomplete basal coverage cannot establish a full daily
 amount or be compared directly with another application's complete total.
 Standard Loop does not export scheduled basal or its screen's daily total in
 device status.
+
+The native host uses the default daily and previous-day adapters. An earlier
+host override silently disabled profile reads for every in-app daily card.
+`nativeProductHostActivation.test.tsx` now exercises the mounted host, including
+the comparison windows. The shared basal fixtures cover the same 6.51% case
+in TypeScript and Kotlin. Run both when changing reconstruction.
 
 Synthetic production-transport regressions reproduce an additional cause of a
 missing estimate: selecting only the latest intraday profile then rejecting its

@@ -1,4 +1,5 @@
 import {
+  formatBasalCoverage,
   formatDailyPeriodLabel,
   formatDailyWindow,
   recordedInsulinDisplay,
@@ -21,6 +22,55 @@ describe('daily period labels', () => {
 });
 
 describe('daily insulin display', () => {
+  it('does not round partial coverage up to a full day', () => {
+    expect(formatBasalCoverage(6.51)).toBe('6.51%');
+    expect(formatBasalCoverage(99.999)).toBe('<100%');
+    expect(formatBasalCoverage(100)).toBe('100%');
+  });
+
+  it('selects complete records before estimates and uses one basis for the split', () => {
+    const doses = {
+      basalUnits: 0.1,
+      bolusUnits: 20.25,
+      estimatedBasalUnits: 12.5,
+      estimatedTotalUnits: 32.75,
+    };
+    expect(
+      recordedInsulinDisplay({...doses, quality: 'available'}),
+    ).toMatchObject({
+      primary: {id: 'total', value: 20.35},
+      split: {basalUnits: 0.1, bolusUnits: 20.25},
+      showEstimatedBasal: false,
+    });
+    expect(
+      recordedInsulinDisplay({
+        ...doses,
+        quality: 'partial',
+        basalCoveragePercent: 6.51,
+      }),
+    ).toMatchObject({
+      primary: {id: 'estimated-total', value: 32.75},
+      split: {basalUnits: 12.5, bolusUnits: 20.25},
+      subtotal: 20.35,
+      basalCoveragePercent: 6.51,
+      showEstimatedBasal: true,
+    });
+  });
+
+  it('allows an explicit zero basal estimate without inferring bolus, total or split', () => {
+    expect(
+      recordedInsulinDisplay({quality: 'partial', estimatedBasalUnits: 0}),
+    ).toMatchObject({
+      primary: {id: 'estimated-basal', value: 0},
+      displayedBasal: 0,
+      bolus: undefined,
+      hasTotal: false,
+      split: undefined,
+      basalPercent: undefined,
+      bolusPercent: undefined,
+    });
+  });
+
   it('keeps recorded temp basal in a partial subtotal alongside an explicit estimate', () => {
     expect(
       recordedInsulinDisplay({

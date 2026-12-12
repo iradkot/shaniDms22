@@ -1,3 +1,4 @@
+import {explicitEstimatedTotal} from './insulinAmounts';
 import type {
   TrendsCoverageQuality,
   TrendsGlucoseFreshness,
@@ -116,7 +117,7 @@ const assertOneLocalDay = (period: DailyOverviewPeriod): void => {
   }
 };
 
-const buildInsulinSummary = (
+export const buildDailyInsulinSummary = (
   source: DailyInsulinSourceSummary,
 ): DailyInsulinSummary => {
   if (source.quality === 'unavailable') {
@@ -135,13 +136,7 @@ const buildInsulinSummary = (
       value => value !== undefined && (!Number.isFinite(value) || value < 0),
     ) ||
     (source.estimatedTotalUnits !== undefined &&
-      (source.estimatedBasalUnits === undefined ||
-        source.bolusUnits === undefined ||
-        !Number.isFinite(source.estimatedBasalUnits + source.bolusUnits) ||
-        Math.abs(
-          source.estimatedTotalUnits -
-            (source.estimatedBasalUnits + source.bolusUnits),
-        ) > Math.max(1e-6, source.estimatedTotalUnits * 1e-9)))
+      explicitEstimatedTotal(source) === undefined)
   ) {
     throw new DailyOverviewInputError(
       'Estimated insulin totals must be finite, non-negative and consistent.',
@@ -302,6 +297,6 @@ export const buildDailyOverview = (
     minimumGlucoseMgDl: sharedOverview.minimumGlucoseMgDl,
     maximumGlucoseMgDl: sharedOverview.maximumGlucoseMgDl,
     coefficientOfVariationPercent: sharedOverview.coefficientOfVariationPercent,
-    insulinSummary: buildInsulinSummary(input.source.insulinSummary),
+    insulinSummary: buildDailyInsulinSummary(input.source.insulinSummary),
   };
 };

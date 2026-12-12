@@ -37,7 +37,7 @@ const setup = (records: Record<string, unknown>[] = []) => {
 };
 
 describe('createNativeDailyOverviewDataSource recorded insulin', () => {
-  it('opts daily cards into separate total estimates while keeping the shared loader recorded-only by default', async () => {
+  it('uses one estimate policy for daily cards and injected loaders, with an explicit recorded-only opt-out', async () => {
     const cutoff = period.startMs + 3 * 3_600_000;
     const fetchBasalProfile = jest.fn(async () => ({
       profile: {entries: [{time: '00:00', value: 1}]},
@@ -78,9 +78,17 @@ describe('createNativeDailyOverviewDataSource recorded insulin', () => {
       bolusUnits: 2,
     });
     expect(fetchBasalProfile).toHaveBeenCalledTimes(1);
+    const dailyLoader = createNativeDailyInsulinSummaryLoader({
+      recordedDataSource,
+      useE2EFixtures: false,
+    });
+    expect(
+      await dailyLoader(new Date(period.startMs), new Date(cutoff)),
+    ).toEqual(summary);
     const recordedLoader = createNativeDailyInsulinSummaryLoader({
       recordedDataSource,
       useE2EFixtures: false,
+      includeEstimates: false,
     });
     const recorded = await recordedLoader(
       new Date(period.startMs),

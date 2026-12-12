@@ -6,6 +6,7 @@ import {
 } from '../../modules/dailyOverview';
 import {DAILY_OVERVIEW_COPY} from '../dailyOverview/copy';
 import {
+  formatBasalCoverage,
   formatDailyValue,
   formatDailyWindow,
   recordedInsulinDisplay,
@@ -35,15 +36,8 @@ export function HomeDailyInsulin({
   const rtl = locale === 'he' && s.rtl;
   const row = [s.row, locale === 'he' && s.reverse];
   const insulin = recordedInsulinDisplay(data.overview.insulinSummary);
-  const showEstimate =
-    insulin.total === undefined && insulin.estimatedTotal !== undefined;
-  const value =
-    insulin.total ??
-    insulin.estimatedTotal ??
-    insulin.subtotal ??
-    insulin.bolus ??
-    insulin.basal;
-  if (value === undefined) {
+  const {primary, hasTotal, showEstimatedBasal} = insulin;
+  if (!primary) {
     return <Text style={s.empty}>{c.unavailable}</Text>;
   }
   // History is useful only when it ends at the same cutoff as today's values.
@@ -68,7 +62,7 @@ export function HomeDailyInsulin({
   const hasComparisons = comparisons.some(item => item.selected);
   return (
     <View style={s.body}>
-      {insulin.total === undefined && insulin.estimatedTotal === undefined ? (
+      {!hasTotal ? (
         <View>
           <Text style={[s.note, rtl]}>{daily.totalUnavailable}</Text>
           <Text
@@ -78,45 +72,24 @@ export function HomeDailyInsulin({
           </Text>
         </View>
       ) : null}
-      <Text style={[s.note, rtl]}>
-        {insulin.total !== undefined
-          ? daily.recordedTotal
-          : insulin.estimatedTotal !== undefined
-          ? daily.estimatedTotal
-          : insulin.subtotal !== undefined
-          ? daily.recordedSubtotal
-          : insulin.bolus !== undefined
-          ? daily.recordedBolus
-          : insulin.basalComplete
-          ? daily.recordedBasal
-          : daily.recordedSubtotal}
-      </Text>
-      <Text
-        testID={
-          insulin.total !== undefined
-            ? 'home-insulin-total'
-            : insulin.estimatedTotal !== undefined
-            ? 'home-insulin-estimated-total'
-            : insulin.subtotal !== undefined
-            ? 'home-insulin-recorded-subtotal'
-            : insulin.bolus !== undefined
-            ? 'home-insulin-recorded-bolus'
-            : 'home-insulin-recorded-basal'
-        }
-        style={[
-          insulin.total !== undefined || insulin.estimatedTotal !== undefined
-            ? s.big
-            : s.amount,
-          locale === 'he' && s.numericRtl,
-        ]}>
-        {units(value)}
-      </Text>
+      {primary.id !== 'estimated-basal' ? (
+        <>
+          <Text style={[s.note, rtl]}>{daily[primary.label]}</Text>
+          <Text
+            testID={`home-insulin-${primary.id}`}
+            style={[
+              hasTotal ? s.big : s.amount,
+              locale === 'he' && s.numericRtl,
+            ]}>
+            {units(primary.value)}
+          </Text>
+        </>
+      ) : null}
       <View style={row}>
         {(['basal', 'bolus'] as const).map(kind => {
-          const estimatedBasal = kind === 'basal' && showEstimate;
-          const amount = estimatedBasal
-            ? insulin.estimatedBasal
-            : insulin[kind];
+          const estimatedBasal = kind === 'basal' && showEstimatedBasal;
+          const amount =
+            kind === 'basal' ? insulin.displayedBasal : insulin.bolus;
           return (
             <View key={kind} style={s.cell}>
               <Text style={[s.note, rtl]}>
@@ -156,7 +129,7 @@ export function HomeDailyInsulin({
               !insulin.basalComplete &&
               insulin.basalCoveragePercent !== undefined ? (
                 <Text style={[s.note, rtl]}>
-                  {formatDailyValue(insulin.basalCoveragePercent)}%{' '}
+                  {formatBasalCoverage(insulin.basalCoveragePercent)}{' '}
                   {daily.basalCoverage}
                 </Text>
               ) : null}
@@ -164,7 +137,7 @@ export function HomeDailyInsulin({
           );
         })}
       </View>
-      {insulin.estimatedTotal !== undefined && insulin.total === undefined ? (
+      {showEstimatedBasal ? (
         <View>
           {insulin.subtotal !== undefined ? (
             <Text
@@ -178,9 +151,7 @@ export function HomeDailyInsulin({
       ) : null}
       {insulin.total === undefined ? (
         <Text style={[s.note, rtl]}>
-          {insulin.estimatedTotal === undefined
-            ? daily.subtotalNote
-            : c.insulinTotalIncomplete}
+          {!showEstimatedBasal ? daily.subtotalNote : c.insulinTotalIncomplete}
         </Text>
       ) : null}
       {comparison && comparison.kind !== 'unavailable' ? (

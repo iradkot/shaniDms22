@@ -144,6 +144,29 @@ describe('Personal Home editor', () => {
     expect(text).not.toContain('הנתונים אינם זמינים כרגע');
   });
 
+  it('shows the standalone basal estimate once without implying a daily total', async () => {
+    await mount({
+      sources: {
+        dailyOverview: {
+          loadDailyOverview: async () => ({
+            glucoseSamples: [],
+            insulinSummary: {
+              quality: 'partial',
+              estimatedBasalUnits: 12.5,
+              basalCoveredMs: 0,
+              basalCoveragePercent: 0,
+            },
+          }),
+        },
+      },
+    });
+    expect(has('home-insulin-estimated-basal')).toBe(true);
+    expect(has('home-insulin-unavailable-total')).toBe(true);
+    expect(has('home-insulin-estimated-total')).toBe(false);
+    expect(insulinText()).toContain('בזאל משוער');
+    expect(insulinText().match(/12\.5 U/g)).toHaveLength(1);
+  });
+
   it.each<{
     summary: DailyInsulinSourceSummary;
     primary: string;
@@ -824,7 +847,12 @@ describe('Home weekly insulin trend', () => {
           basalCoveragePercent: 33,
         },
         {...estimatedDay, estimatedTotalUnits: 99},
-        {quality: 'partial', basalCoveredMs: 0, basalCoveragePercent: 0},
+        {
+          quality: 'partial',
+          basalCoveredMs: 0,
+          basalCoveragePercent: 0,
+          estimatedBasalUnits: 12.5,
+        },
         undefined,
         undefined,
         undefined,
@@ -839,6 +867,9 @@ describe('Home weekly insulin trend', () => {
     expect(day(1).props.accessibilityLabel).toContain('Recorded subtotal');
     expect(text(day(1))).toContain('Partial');
     expect(text()).not.toContain('99');
-    expect(text()).toContain('2/7');
+    expect(day(2).props.accessibilityLabel).toContain('12.5 U');
+    expect(day(2).props.accessibilityLabel).toContain('Estimated basal only');
+    expect(text(day(2))).toContain('≈Basal');
+    expect(text()).toContain('3/7');
   });
 });

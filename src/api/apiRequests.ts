@@ -13,6 +13,7 @@ import {
   requestNightscoutRecordsWithMetadata,
 } from './nightscoutRecords';
 import {requestCompleteNightscoutRange} from './nightscoutRangeRecords';
+import {readNightscoutProfileHistory} from '../../functions/src/shared/nightscoutProfileHistory';
 import {
   assertActiveNightscoutCacheScope,
   getActiveNightscoutCacheScope,
@@ -564,15 +565,12 @@ export const getBasalProfileHistoryFromNightscout = async (
   start: Date,
   through: Date,
 ): Promise<Record<string, unknown>[]> => {
-  const startMs = +start;
-  const throughMs = +through;
-  if (![startMs, throughMs].every(Number.isFinite) || throughMs < startMs) {
-    throw new Error('Invalid basal profile history range.');
-  }
   const scope = getActiveNightscoutCacheScope();
   const revision = getNightscoutConfigurationRevision();
-  const read = async (path: string) => {
-    const response = await requestNightscoutRecordsWithMetadata(path);
+  return readNightscoutProfileHistory(+start, +through, async query => {
+    const response = await requestNightscoutRecordsWithMetadata(
+      `/api/v1/profiles?${query}`,
+    );
     if (scope) {
       assertActiveNightscoutCacheScope(scope);
     }
@@ -584,83 +582,6 @@ export const getBasalProfileHistoryFromNightscout = async (
     if (response.records.length !== response.receivedCount) {
       throw new Error('Invalid basal profile history response.');
     }
-    return response;
-  };
-  const readLatest = async (asOfMs: number) => {
-    const response = await read(
-      `/api/v1/profiles?find[startDate][$lte]=${new Date(
-        asOfMs,
-      ).toISOString()}&count=2`,
-    );
-    const times = response.records.map(row =>
-      Date.parse(String(row.startDate)),
-    );
-    if (
-      response.receivedCount > 2 ||
-      times.some(time => !Number.isFinite(time) || time > asOfMs) ||
-      (times.length === 2 && times[0]! < times[1]!)
-    ) {
-      throw new Error('Invalid latest basal profile history response.');
-    }
-    if (times.length < 2 || times[0] !== times[1]) {
-      return response.records.slice(0, 1);
-    }
-    // A count-one probe can hide a conflicting profile at the same instant.
-    // Preserve every tied upload so the shared history decoder can reject ambiguity.
-    const effectiveIso = new Date(times[0]!).toISOString();
-    for (let count = 100; ; count = Math.min(count * 2, 1000)) {
-      const tied = await read(
-        `/api/v1/profiles?find[startDate][$gte]=${effectiveIso}&find[startDate][$lte]=${effectiveIso}&count=${count}`,
-      );
-      if (
-        !tied.records.length ||
-        tied.receivedCount > count ||
-        tied.records.some(row => Date.parse(String(row.startDate)) !== times[0])
-      ) {
-        throw new Error('Invalid same-time basal profile history response.');
-      }
-      if (tied.receivedCount < count) {
-        return tied.records;
-      }
-      if (count === 1000) {
-        throw new Error('Incomplete same-time basal profile history.');
-      }
-    }
-  };
-  const latest = await readLatest(throughMs);
-  const latestMs = Date.parse(String(latest[0]?.startDate));
-  if (!latest.length) {
-    return [];
-  }
-  if (latestMs <= startMs) {
-    return latest;
-  }
-  const carryIn = await readLatest(startMs);
-  if (!carryIn.length) {
-    return [];
-  }
-  for (let count = 100; count <= 10_000; count *= 10) {
-    const updates = await read(
-      `/api/v1/profiles?find[startDate][$gt]=${start.toISOString()}&find[startDate][$lte]=${through.toISOString()}&count=${count}`,
-    );
-    if (updates.receivedCount < count) {
-      if (
-        updates.records.some(row => {
-          const effectiveMs = Date.parse(String(row.startDate));
-          return (
-            !Number.isFinite(effectiveMs) ||
-            effectiveMs <= startMs ||
-            effectiveMs > throughMs
-          );
-        }) ||
-        !updates.records.some(
-          row => Date.parse(String(row.startDate)) === latestMs,
-        )
-      ) {
-        throw new Error('Invalid or incomplete effective profile history.');
-      }
-      return [...carryIn, ...updates.records];
-    }
-  }
-  throw new Error('Incomplete basal profile history range.');
+    return response.records;
+  });
 };

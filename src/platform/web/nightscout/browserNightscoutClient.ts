@@ -1,3 +1,4 @@
+import {basalScheduleSeconds} from '../../../services/insulin/estimatedBasalProfile';
 import {WebApiError, type AuthenticatedWebApiClient} from '../api';
 import {
   parseInsulinNumber,
@@ -581,25 +582,9 @@ const decodeBrowserNightscoutBasalProfile = (
       if (!isRecord(entry)) {
         return [];
       }
-      const time = text(entry.time, 8);
-      const match =
-        time === undefined ? null : /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(time);
-      const parsedSeconds =
-        match === null ||
-        Number(match[1]) > 23 ||
-        Number(match[2]) > 59 ||
-        Number(match[3] ?? 0) > 59
-          ? undefined
-          : Number(match[1]) * 60 * 60 +
-            Number(match[2]) * 60 +
-            Number(match[3] ?? 0);
-      const secondsFromMidnight = bounded(
-        normalized
-          ? entry.secondsFromMidnight
-          : entry.timeAsSeconds ?? parsedSeconds,
-        0,
-        24 * 60 * 60 - 1,
-      );
+      const secondsFromMidnight = normalized
+        ? bounded(entry.secondsFromMidnight, 0, 86_399)
+        : basalScheduleSeconds(entry.time, entry.timeAsSeconds);
       const rateUnitsPerHour = bounded(
         normalized ? entry.rateUnitsPerHour : entry.value,
         0,
@@ -607,7 +592,6 @@ const decodeBrowserNightscoutBasalProfile = (
       );
       return secondsFromMidnight === undefined ||
         !Number.isInteger(secondsFromMidnight) ||
-        (!normalized && parsedSeconds !== secondsFromMidnight) ||
         rateUnitsPerHour === undefined
         ? []
         : [{secondsFromMidnight, rateUnitsPerHour}];

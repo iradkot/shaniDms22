@@ -1,3 +1,4 @@
+import {explicitEstimatedTotal, finiteSum, validUnits} from './insulinAmounts';
 import type {
   DailyInsulinComparisonPresentation,
   DailyInsulinComparisonRequest,
@@ -60,17 +61,6 @@ export const getDailyInsulinComparisonWindows = ({
   };
 };
 
-const validUnits = (value: number | undefined): value is number =>
-  value !== undefined && Number.isFinite(value) && value >= 0;
-
-const finiteSum = (basal: number | undefined, bolus: number | undefined) => {
-  if (!validUnits(basal) || !validUnits(bolus)) {
-    return undefined;
-  }
-  const total = basal + bolus;
-  return Number.isFinite(total) ? total : undefined;
-};
-
 interface ComparableInsulin {
   readonly quality: 'available' | 'partial' | 'unavailable';
   readonly basalUnits?: number;
@@ -80,16 +70,6 @@ interface ComparableInsulin {
   readonly estimatedBasalUnits?: number;
   readonly estimatedTotalUnits?: number;
 }
-
-const explicitEstimatedTotal = (value: ComparableInsulin) => {
-  const total = finiteSum(value.estimatedBasalUnits, value.bolusUnits);
-  return total !== undefined &&
-    validUnits(value.estimatedTotalUnits) &&
-    Math.abs(total - value.estimatedTotalUnits) <=
-      Math.max(1e-6, value.estimatedTotalUnits * 1e-9)
-    ? total
-    : undefined;
-};
 
 const recordedSum = (value: ComparableInsulin) =>
   value.basalEstimated

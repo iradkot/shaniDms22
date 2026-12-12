@@ -1,15 +1,18 @@
+import type {DailyInsulinSourceSummary} from '../../dailyOverview';
 import type {TrendsGlucoseSample, TrendsPeriod} from '../../trends';
 
 export type PreviousDaySummaryPeriod = TrendsPeriod;
 
 export type PreviousDaySummaryInsulinSource =
+  | Extract<DailyInsulinSourceSummary, {quality: 'available'}>
   | {
-      /** The source explicitly guarantees complete totals for the requested period. */
-      readonly quality: 'available';
-      readonly basalUnits: number;
-      readonly bolusUnits: number;
-    }
-  | {readonly quality: 'unavailable'};
+      /** The authoritative total stays unavailable even with a separate estimate. */
+      readonly quality: 'unavailable';
+      readonly estimate?: Extract<
+        DailyInsulinSourceSummary,
+        {quality: 'partial'}
+      >;
+    };
 
 export type PreviousDaySummaryEventKind =
   | 'meal'

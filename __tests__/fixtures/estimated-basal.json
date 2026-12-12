@@ -10,6 +10,16 @@
   "cases": [
     {"name": "schedule fills uncovered time", "records": [], "expectedBasalUnits": 3},
     {
+      "name": "late day with 6.51 percent recorded coverage keeps basal evidence separate from the estimate",
+      "end": "2026-09-27T23:25:00Z",
+      "observedAt": "2026-09-27T23:25:00Z",
+      "records": [
+        {"eventType": "Temp Basal", "enteredBy": "loop://fixture", "created_at": "2026-09-27T12:00:00Z", "duration": 91.5, "amount": 0.1}
+      ],
+      "expectedBasalUnits": 21.991666666666667,
+      "expectedRecordedBasalUnits": 0.1
+    },
+    {
       "name": "verified profile uploads integrate repeated and changed effective rates",
       "profile": {
         "entries": [{"time": "00:00", "value": 1}], "timeZone": "UTC", "verifiedThroughMs": 1790478000000,

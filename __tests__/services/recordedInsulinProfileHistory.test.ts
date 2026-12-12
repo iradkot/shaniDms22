@@ -33,6 +33,36 @@ const treatments = [
   },
 ];
 
+// Mirror Nightscout's string comparison. Parsing these query bounds first
+// would make :00Z and :00.000Z compare equal and conceal the transport bug.
+const serveProfiles = (profiles: ReturnType<typeof profile>[]) =>
+  jest.spyOn(nightscoutInstance, 'get').mockImplementation(async path => {
+    if (!String(path).includes('/profiles')) {
+      return {data: treatments} as never;
+    }
+    const query = new URL(String(path), 'https://profile-history.example')
+      .searchParams;
+    const through = query.get('find[startDate][$lte]')!;
+    const after = query.get('find[startDate][$gt]') ?? '';
+    const from = query.get('find[startDate][$gte]') ?? '';
+    return {
+      data: profiles
+        .filter(
+          ({startDate}) =>
+            startDate <= through && startDate > after && startDate >= from,
+        )
+        .sort((a, b) =>
+          a.startDate === b.startDate ? 0 : a.startDate > b.startDate ? -1 : 1,
+        )
+        .slice(0, Number(query.get('count'))),
+    } as never;
+  });
+
+const loopProfile = (hour: number, rate: number) => {
+  const row = profile(hour, rate);
+  return {...row, startDate: row.startDate.replace('.000Z', 'Z')};
+};
+
 describe('real daily adapters with effective profile uploads', () => {
   beforeEach(() => {
     jest.useFakeTimers();
@@ -45,36 +75,29 @@ describe('real daily adapters with effective profile uploads', () => {
     jest.useRealTimers();
   });
 
-  it('native selects the midnight carry-in and integrates later effective changes', async () => {
-    jest.spyOn(nightscoutInstance, 'get').mockImplementation(async path => {
-      if (!String(path).includes('/profiles')) {
-        return {data: treatments} as never;
-      }
-      const query = new URL(String(path), 'https://profile-history.example')
-        .searchParams;
-      const through = Date.parse(query.get('find[startDate][$lte]')!);
-      const after = query.has('find[startDate][$gt]')
-        ? Date.parse(query.get('find[startDate][$gt]')!)
-        : -Infinity;
-      return {
-        data: rows
-          .filter(
-            row =>
-              +new Date(row.startDate) <= through &&
-              +new Date(row.startDate) > after,
-          )
-          .reverse()
-          .slice(0, Number(query.get('count'))),
-      } as never;
-    });
-    const result = await recordedInsulinDataSource.loadWindow(
-      {startMs, endMs},
-      {includeEstimates: true},
-    );
-    expect(result).toMatchObject({quality: 'partial', bolusUnits: 2});
-    expect(result.estimatedBasalUnits).toBeCloseTo(4);
-    expect(result.estimatedTotalUnits).toBeCloseTo(6);
-  });
+  it.each([
+    {name: 'prior carry-in', profiles: rows},
+    {
+      name: 'whole-second midnight',
+      profiles: [loopProfile(0, 1), profile(2, 2)],
+    },
+    {
+      name: 'tied Loop uploads',
+      profiles: [loopProfile(-1, 1), loopProfile(-1, 1), profile(2, 2)],
+    },
+  ])(
+    'native integrates later profile changes with $name',
+    async ({profiles}) => {
+      serveProfiles(profiles);
+      const result = await recordedInsulinDataSource.loadWindow(
+        {startMs, endMs},
+        {includeEstimates: true},
+      );
+      expect(result).toMatchObject({quality: 'partial', bolusUnits: 2});
+      expect(result.estimatedBasalUnits).toBeCloseTo(4);
+      expect(result.estimatedTotalUnits).toBeCloseTo(6);
+    },
+  );
 
   it('browser reconstructs the same total through its real transport and daily adapter', async () => {
     const values = new Map<string, string>();
@@ -141,34 +164,45 @@ describe('same-time profile history transport', () => {
     clearNightscoutInstance();
   });
 
-  const serveProfiles = (profiles: ReturnType<typeof profile>[]) =>
-    jest.spyOn(nightscoutInstance, 'get').mockImplementation(async path => {
-      const query = new URL(String(path), 'https://profile-history.example')
-        .searchParams;
-      const through = Date.parse(query.get('find[startDate][$lte]')!);
-      const after = query.has('find[startDate][$gt]')
-        ? Date.parse(query.get('find[startDate][$gt]')!)
-        : -Infinity;
-      const atOrAfter = query.has('find[startDate][$gte]')
-        ? Date.parse(query.get('find[startDate][$gte]')!)
-        : -Infinity;
-      return {
-        data: profiles
-          .filter(row => {
-            const effectiveMs = Date.parse(row.startDate);
-            return (
-              effectiveMs <= through &&
-              effectiveMs > after &&
-              effectiveMs >= atOrAfter
-            );
-          })
-          .sort(
-            (left, right) =>
-              Date.parse(right.startDate) - Date.parse(left.startDate),
-          )
-          .slice(0, Number(query.get('count'))),
-      } as never;
-    });
+  it('keeps both ISO forms of the same instant and rejects conflicting schedules', async () => {
+    serveProfiles([profile(-1, 1), loopProfile(-1, 2)]);
+    const history = await getBasalProfileHistoryFromNightscout(
+      new Date(startMs),
+      new Date(endMs),
+    );
+    expect(history).toHaveLength(2);
+    expect(
+      decodeEstimatedBasalProfileHistory(history, startMs, endMs),
+    ).toBeUndefined();
+  });
+
+  it.each([-1, 1])(
+    'does not erase a conflicting profile at hour %i when follow-up results change',
+    async hour => {
+      jest.spyOn(nightscoutInstance, 'get').mockImplementation(async path => {
+        const query = new URL(String(path), 'https://profile-history.example')
+          .searchParams;
+        const lower = query.get('find[startDate][$gte]');
+        if (lower === new Date(startMs).toISOString()) {
+          return {
+            data: [profile(hour, 1), profile(hour, 1), profile(0, 1)],
+          } as never;
+        }
+        return {
+          data: lower
+            ? [profile(hour, 1), profile(hour, 1)]
+            : [profile(hour, 1), profile(hour, 2)],
+        } as never;
+      });
+      const history = await getBasalProfileHistoryFromNightscout(
+        new Date(startMs),
+        new Date(endMs),
+      );
+      expect(
+        decodeEstimatedBasalProfileHistory(history, startMs, endMs),
+      ).toBeUndefined();
+    },
+  );
 
   it.each([false, true])(
     'exposes conflicting carry-in schedules instead of selecting one (intraday update=%s)',
@@ -188,7 +222,7 @@ describe('same-time profile history transport', () => {
         decodeEstimatedBasalProfileHistory(history, startMs, endMs),
       ).toBeUndefined();
       const tiedReads = transport.mock.calls.filter(([path]) =>
-        String(path).includes('[$gte]'),
+        String(path).includes(`find[startDate][$gte]=${values[0]!.startDate}`),
       );
       expect(tiedReads).toHaveLength(1);
       expect(String(tiedReads[0]![0])).toContain(
@@ -248,8 +282,8 @@ describe('same-time profile history transport', () => {
     ).rejects.toThrow('equality offline');
   });
 
-  it.each([[], [profile(-2, 1)]].map(tied => ({tied})))(
-    'rejects empty or out-of-range equality evidence %j',
+  it.each([[], [profile(-1, 1)], [profile(-2, 1)]].map(tied => ({tied})))(
+    'rejects incomplete or out-of-range equality evidence %j',
     async ({tied}) => {
       jest.spyOn(nightscoutInstance, 'get').mockImplementation(
         async path =>

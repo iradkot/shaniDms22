@@ -7,6 +7,7 @@ import {
   parseInsulinNumber,
   type RecordedBasalInterval,
 } from './recordedInsulin';
+import {basalScheduleSeconds} from './estimatedBasalProfile';
 
 export interface EstimatedBasalProfile {
   entries: readonly {time: string; timeAsSeconds?: number; value: number}[];
@@ -59,27 +60,12 @@ const parseSchedule = (
     if (!entry || typeof entry !== 'object') {
       return undefined;
     }
-    const match =
-      typeof entry.time === 'string'
-        ? /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(entry.time)
-        : null;
+    const seconds = basalScheduleSeconds(entry.time, entry.timeAsSeconds);
     if (
-      !match ||
-      Number(match[1]) > 23 ||
-      Number(match[2]) > 59 ||
-      Number(match[3] ?? 0) > 59 ||
+      seconds === undefined ||
       typeof entry.value !== 'number' ||
       !Number.isFinite(entry.value) ||
       entry.value < 0
-    ) {
-      return undefined;
-    }
-    const seconds =
-      Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] ?? 0);
-    if (
-      entry.timeAsSeconds !== undefined &&
-      (!Number.isInteger(entry.timeAsSeconds) ||
-        entry.timeAsSeconds !== seconds)
     ) {
       return undefined;
     }

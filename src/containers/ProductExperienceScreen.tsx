@@ -42,7 +42,6 @@ import {
   createCurrentSnapshotViewModel,
   createNativeDayGraphDataSource,
   createNativeDayGraphTimelineLoader,
-  createNativeDailyInsulinSummaryLoader,
   createNativeDailyOverviewDataSource,
   createNativePreviousDaySummaryDataSource,
   createNativeLoopChangesDataSource,
@@ -209,22 +208,15 @@ const ProductExperienceScreen = ({
       }),
     [activeSourceRevision],
   );
-  const insulinSummaryLoader = useMemo(
-    () =>
-      createNativeDailyInsulinSummaryLoader({
-        ...(activeSourceRevision === undefined
-          ? {}
-          : {sourceRevision: activeSourceRevision}),
-      }),
-    [activeSourceRevision],
-  );
   const dailyOverviewDataSource = useMemo(
     () =>
       createNativeDailyOverviewDataSource({
         glucoseDataSource: trendsDataSource,
-        loadInsulinSummary: insulinSummaryLoader,
+        ...(activeSourceRevision === undefined
+          ? {}
+          : {sourceRevision: activeSourceRevision}),
       }),
-    [insulinSummaryLoader, trendsDataSource],
+    [activeSourceRevision, trendsDataSource],
   );
   const dailyOverviewRuntime = useMemo(
     () => ({
@@ -389,10 +381,9 @@ const ProductExperienceScreen = ({
     () =>
       createNativePreviousDaySummaryDataSource({
         glucoseDataSource: trendsDataSource,
-        loadInsulinSummary: insulinSummaryLoader,
         loadTimelineItems: dayGraphTimelineLoader,
       }),
-    [dayGraphTimelineLoader, insulinSummaryLoader, trendsDataSource],
+    [dayGraphTimelineLoader, trendsDataSource],
   );
   const previousDaySummaryRuntime = useMemo(
     () => ({
