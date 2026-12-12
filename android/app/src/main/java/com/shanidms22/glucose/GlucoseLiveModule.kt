@@ -18,6 +18,7 @@ import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.WritableMap
+import com.shanidms22.BuildConfig
 
 class GlucoseLiveModule(reactContext: ReactApplicationContext) :
   ReactContextBaseJavaModule(reactContext) {
@@ -172,7 +173,8 @@ class GlucoseLiveModule(reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
-  fun evaluatePredictedLow(workspaceScopeId: String, sourceIdentity: String, statusJson: String) {
+  fun evaluatePredictedLowRules(workspaceScopeId: String, sourceIdentity: String, statusJson: String) {
+    if (!BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) return
     runCatching {
       val nowMs = System.currentTimeMillis()
       val forecast = parseWidgetLoad(org.json.JSONArray().put(org.json.JSONObject(statusJson)), nowMs).loopForecast

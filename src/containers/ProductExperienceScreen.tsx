@@ -74,9 +74,12 @@ import {NATIVE_RUNTIME_CONFIG} from 'app/platform/native/runtimeConfig';
 import {sha1WorkspaceIdentityDigest} from 'app/modules/workspaces';
 import {useGlucoseRuleNotifications} from 'app/hooks/useGlucoseRuleNotifications';
 import {useAlertDeliveryMode} from 'app/hooks/useAlertDeliveryMode';
-import {usePredictedLowPreference} from 'app/hooks/usePredictedLowPreference';
+import {getReleaseSafetyPolicy} from 'app/modules/releaseSafety/policy';
 import {useAndroidBackgroundGlucoseAlerts} from 'app/hooks/useAndroidBackgroundGlucoseAlerts';
-import {configureNativeGlucoseAlerts} from 'app/services/androidGlucoseAlerts';
+import {
+  configureNativeGlucoseAlerts,
+  isNativePredictedLowAlertingAvailable,
+} from 'app/services/androidGlucoseAlerts';
 import {unregisterDeviceToken} from 'app/services/rebaseService';
 import {usePreMealNotifications} from 'app/hooks/usePreMealNotifications';
 import {useProactiveCareUpdateCenter} from 'app/hooks/useProactiveCareUpdateCenter';
@@ -458,13 +461,19 @@ const ProductExperienceScreen = ({
             ...(alertOwnerId === undefined ? {} : {ownerProductUserId: alertOwnerId})}),
     [alertOwnerId, alertWorkspaceId],
   );
+  const supportsPredictedLow =
+    getReleaseSafetyPolicy().experimentalGlucoseForecasts &&
+    isNativePredictedLowAlertingAvailable();
   const alertRulesRepository = useMemo(
     () =>
       alertWorkspaceId === undefined
         ? undefined
-        : createNativeAlertRulesRepository({scopeId: alertWorkspaceId,
-            ...(alertOwnerId === undefined ? {} : {ownerProductUserId: alertOwnerId})}),
-    [alertOwnerId, alertWorkspaceId],
+        : createNativeAlertRulesRepository({
+            scopeId: alertWorkspaceId,
+            supportsPredictedLow,
+            ...(alertOwnerId === undefined ? {} : {ownerProductUserId: alertOwnerId}),
+          }),
+    [alertOwnerId, alertWorkspaceId, supportsPredictedLow],
   );
   const alertDelivery = useAlertDeliveryMode(alertWorkspaceId, alertOwnerId);
   const alertRuleInterpreter = useMemo(
@@ -504,7 +513,6 @@ const ProductExperienceScreen = ({
       }),
     [alertRulesRepository, updateCenterRepository],
   );
-  const predictedLow = usePredictedLowPreference(alertWorkspaceId, alertOwnerId);
   const androidBackgroundAlerts = useAndroidBackgroundGlucoseAlerts({
     ...(alertWorkspaceId === undefined
       ? {}
@@ -518,7 +526,6 @@ const ProductExperienceScreen = ({
     deliveryMode: alertDelivery.mode,
     deliveryModeReady: alertDelivery.ready,
     refreshKey: latestNightscoutSnapshotState.snapshot,
-    ...(predictedLow?.minutes === undefined ? {} : {predictedLowMinutes: predictedLow.minutes}),
   });
   const {
     alarm: alertAlarm,
@@ -561,7 +568,7 @@ const ProductExperienceScreen = ({
               deliveryModeLoadError: alertDelivery.error,
               retryDeliveryMode: alertDelivery.retry,
               setDeliveryMode: alertDelivery.setMode,
-              ...(predictedLow === undefined ? {} : {predictedLow}),
+              supportsPredictedLow,
               interpreter: alertRuleInterpreter,
               ...(alertAlarm === undefined ? {} : {alarm: alertAlarm}),
               ...(alertBackgroundMonitoring === undefined
@@ -579,7 +586,7 @@ const ProductExperienceScreen = ({
       alertRuleInterpreter,
       alertAlarm,
       alertBackgroundMonitoring,
-      predictedLow,
+      supportsPredictedLow,
       alertWorkspaceId,
       updateCenterRepository,
     ],

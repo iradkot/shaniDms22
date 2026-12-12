@@ -6,6 +6,7 @@ import type {
   UpdateCenterSnapshot,
 } from '../contracts';
 import type {AlertRule, AlertRuleInput} from '../domain/alertRules';
+import {isPredictedLowRuleId} from '../domain/predictedLowRuleIdentity';
 import type {UpdateCenterItem} from '../domain/updates';
 import {
   compareRulePrecedence,
@@ -52,7 +53,10 @@ export interface AlertsSynchronizationResult {
   readonly failedOperations: number;
 }
 
-const toRuleInput = (rule: AlertRule): AlertRuleInput => ({
+const canSyncRule = (ruleId: string, value?: AlertRuleInput): boolean =>
+  !isPredictedLowRuleId(ruleId) && value?.predictedLowMinutes === undefined;
+
+const toRuleInput = (rule: AlertRuleInput): AlertRuleInput => ({
   name: rule.name,
   enabled: rule.enabled,
   lowerBoundMgDl: rule.lowerBoundMgDl,
@@ -120,7 +124,11 @@ export class OfflineFirstAlertRulesRepository
       ...state.outbox.map(entry => entry.mutation.ruleId),
     ]);
     for (const rule of rules) {
-      if (!known.has(rule.id) && isAlertSyncId(rule.id)) {
+      if (
+        canSyncRule(rule.id, rule) &&
+        !known.has(rule.id) &&
+        isAlertSyncId(rule.id)
+      ) {
         await this.options.store.stage(
           createRuleMutation({
             scope: this.options.scope,
@@ -139,6 +147,9 @@ export class OfflineFirstAlertRulesRepository
     ruleId: string,
     value?: AlertRuleInput,
   ): Promise<void> {
+    if (!canSyncRule(ruleId, value)) {
+      return;
+    }
     const state = await this.options.store.read();
     const head = state.heads.find(candidate => candidate.ruleId === ruleId);
     const pending = state.outbox.find(
@@ -152,9 +163,10 @@ export class OfflineFirstAlertRulesRepository
           pending?.mutation.baseRevision ?? head?.revision ?? 0,
         mutationId: safeMutationId(this.options.ids),
         changedAtMs: safeNow(this.options.clock),
-        ...(value === undefined ? {} : {value}),
+        ...(value === undefined ? {} : {value: toRuleInput(value)}),
       }),
     );
+    this.kickSync();
   }
 
   private kickSync(): void {
@@ -169,8 +181,7 @@ export class OfflineFirstAlertRulesRepository
 
   async add(input: AlertRuleInput): Promise<AlertRule> {
     const created = await this.options.local.add(input);
-    await this.stageRule(created.id, toRuleInput(created));
-    this.kickSync();
+    await this.stageRule(created.id, created);
     return created;
   }
 
@@ -182,8 +193,7 @@ export class OfflineFirstAlertRulesRepository
     if (rule === undefined) {
       throw new Error(`Alert rule not found after update: ${ruleId}`);
     }
-    await this.stageRule(ruleId, toRuleInput(rule));
-    this.kickSync();
+    await this.stageRule(ruleId, rule);
   }
 
   async setEnabled(ruleId: string, enabled: boolean): Promise<void> {
@@ -194,21 +204,21 @@ export class OfflineFirstAlertRulesRepository
     if (rule === undefined) {
       throw new Error(`Alert rule not found after update: ${ruleId}`);
     }
-    await this.stageRule(ruleId, toRuleInput(rule));
-    this.kickSync();
+    await this.stageRule(ruleId, rule);
   }
 
   async delete(ruleId: string): Promise<void> {
     await this.options.local.delete(ruleId);
     await this.stageRule(ruleId);
-    this.kickSync();
   }
 
   private async applyRemoteRules(
     records: readonly RemoteAlertRuleRecord[],
   ): Promise<void> {
     for (const record of records) {
-      await this.options.store.applyWinner(record);
+      if (canSyncRule(record.ruleId)) {
+        await this.options.store.applyWinner(record);
+      }
     }
     const current = await this.ensureLocalReady();
     const state = await this.options.store.read();
@@ -224,6 +234,9 @@ export class OfflineFirstAlertRulesRepository
         continue;
       }
       const previous = rules.get(head.ruleId);
+      if (!canSyncRule(head.ruleId, previous)) {
+        continue;
+      }
       const projected = ruleRecordToDomain(
         head,
         previous?.triggeredAtMs ?? [],

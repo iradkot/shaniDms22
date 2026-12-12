@@ -5,8 +5,8 @@ import {
   type AlertDeliveryMode,
   type AlertRule,
   type AlertRuleTrend,
-  type PredictedLowMinutes,
 } from 'app/modules/alerts';
+import {isPredictedLowRuleId} from 'app/modules/alerts/domain/predictedLowRuleIdentity';
 
 /**
  * Android evaluates glucose alert rules natively, so alerts keep working while
@@ -14,7 +14,11 @@ import {
  * native side is GlucoseAlertRules.kt / GlucoseLiveModule.kt.
  */
 type GlucoseAlertsNativeModule = {
-  evaluatePredictedLow?: (workspaceScopeId: string, sourceIdentity: string, statusJson: string) => void;
+  evaluatePredictedLowRules?: (
+    workspaceScopeId: string,
+    sourceIdentity: string,
+    statusJson: string,
+  ) => void;
   configureGlucoseAlerts?: (configurationJson: string | null) => void;
   getGlucoseAlertingStatus?: (
     workspaceScopeId: string | null,
@@ -54,7 +58,7 @@ export const isNativeGlucoseAlertingAvailable = (): boolean =>
   typeof nativeModule?.configureGlucoseAlerts === 'function';
 
 export const isNativePredictedLowAlertingAvailable = (): boolean =>
-  typeof nativeModule?.evaluatePredictedLow === 'function';
+  typeof nativeModule?.evaluatePredictedLowRules === 'function';
 
 export function evaluateNativePredictedLow(
   workspaceScopeId: string,
@@ -65,7 +69,11 @@ export function evaluateNativePredictedLow(
     return;
   }
   try {
-    nativeModule?.evaluatePredictedLow?.(workspaceScopeId, sourceIdentity, JSON.stringify(status));
+    nativeModule?.evaluatePredictedLowRules?.(
+      workspaceScopeId,
+      sourceIdentity,
+      JSON.stringify(status),
+    );
   } catch (error) {
     console.warn('androidGlucoseAlerts: forecast evaluation failed', error);
   }
@@ -77,33 +85,46 @@ export interface NativeGlucoseAlertConfigurationInput {
   readonly locale: 'en' | 'he';
   readonly deliveryMode: AlertDeliveryMode;
   readonly rules: readonly AlertRule[];
-  readonly predictedLowMinutes?: PredictedLowMinutes;
 }
+
+const serializeAlertRule = (rule: AlertRule) => ({
+  id: rule.id,
+  name: rule.name,
+  enabled: rule.enabled,
+  lowerBoundMgDl: rule.lowerBoundMgDl,
+  upperBoundMgDl: rule.upperBoundMgDl,
+  activeFromMinute: rule.activeFromMinute,
+  activeToMinute: rule.activeToMinute,
+  trend: rule.trend,
+  lastTriggeredAtMs:
+    rule.triggeredAtMs.length > 0 ? Math.max(...rule.triggeredAtMs) : null,
+});
 
 /** Serialized shape read by parseNativeAlertConfiguration in Kotlin. */
 export const buildNativeGlucoseAlertConfiguration = (
   input: NativeGlucoseAlertConfigurationInput,
-): string =>
-  JSON.stringify({
+): string => {
+  const rules = [];
+  const forecastRules = [];
+  for (const rule of input.rules) {
+    const serialized = serializeAlertRule(rule);
+    if (rule.predictedLowMinutes !== undefined) {
+      forecastRules.push({...serialized, predictedLowMinutes: rule.predictedLowMinutes});
+    } else if (!isPredictedLowRuleId(rule.id)) {
+      rules.push(serialized);
+    }
+  }
+  return JSON.stringify({
     version: 1,
     workspaceScopeId: input.workspaceScopeId,
     sourceIdentity: input.sourceIdentity,
     locale: input.locale,
     deliveryMode: input.deliveryMode,
-    predictedLowMinutes: input.predictedLowMinutes,
-    rules: input.rules.map(rule => ({
-      id: rule.id,
-      name: rule.name,
-      enabled: rule.enabled,
-      lowerBoundMgDl: rule.lowerBoundMgDl,
-      upperBoundMgDl: rule.upperBoundMgDl,
-      activeFromMinute: rule.activeFromMinute,
-      activeToMinute: rule.activeToMinute,
-      trend: rule.trend,
-      lastTriggeredAtMs:
-        rule.triggeredAtMs.length > 0 ? Math.max(...rule.triggeredAtMs) : null,
-    })),
+    rules,
+    // Older native builds only read the measured rules array.
+    ...(forecastRules.length > 0 ? {forecastRules} : {}),
   });
+};
 
 export function configureNativeGlucoseAlerts(
   configurationJson: string | null,
@@ -145,6 +166,7 @@ interface NativeAlertOccurrenceIdentity {
 
 export interface NativePredictedLowOccurrence extends NativeAlertOccurrenceIdentity {
   readonly forecast: {readonly title: string; readonly body: string};
+  readonly ruleId?: string;
 }
 
 export interface NativeGlucoseAlertOccurrence extends NativeAlertOccurrenceIdentity {
@@ -198,7 +220,13 @@ const decodeOccurrence = (
   if (isRecord(value.forecast)) {
     const {title, body} = value.forecast;
     return typeof title === 'string' && typeof body === 'string'
-      ? {...identity, forecast: {title, body}}
+      ? {
+          ...identity,
+          forecast: {title, body},
+          ...(typeof value.ruleId === 'string' && isPredictedLowRuleId(value.ruleId)
+            ? {ruleId: value.ruleId}
+            : {}),
+        }
       : undefined;
   }
   const rule = value.rule;

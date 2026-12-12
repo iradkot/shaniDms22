@@ -35,23 +35,95 @@ const change = (
     .props.onChangeText(value);
 
 describe('AlertRulesView', () => {
-  it('offers off, five, and ten minutes when the host supplies predicted low settings', async () => {
-    const repository = createInMemoryAlertRulesRepository();
-    const setMinutes = jest.fn().mockResolvedValue(undefined);
+  it('configures the forecast window for each alert in its own editor', async () => {
+    let nextId = 0;
+    const repository = createInMemoryAlertRulesRepository([], {
+      createId: () => `forecast-${++nextId}`,
+    });
     let tree!: renderer.ReactTestRenderer;
     await act(async () => {
       tree = renderer.create(
         <AlertRulesView
           locale="he"
           repository={repository}
-          predictedLow={{minutes: 0, setMinutes, loadError: false, retry: jest.fn()}}
+          supportsPredictedLow
         />,
       );
     });
-    expect(textValues(tree)).toContain('תחזית סוכר נמוך');
-    await act(async () => press(tree, 'predicted-low-minutes-5'));
-    await act(async () => press(tree, 'predicted-low-minutes-10'));
-    expect(setMinutes.mock.calls).toEqual([[5], [10]]);
+
+    expect(
+      tree.root.findAllByProps({testID: 'predicted-low-settings'}),
+    ).toHaveLength(0);
+    expect(textValues(tree)).not.toContain('תחזית סוכר נמוך');
+
+    const createForecast = async (name: string, minutes: 5 | 10) => {
+      act(() => press(tree, 'alert-rule-add'));
+      act(() => press(tree, 'alert-rule-condition-predicted-low'));
+      expect(
+        tree.root.findAllByProps({testID: 'alert-rule-form-trend-any'}),
+      ).toHaveLength(0);
+      expect(
+        tree.root.findAllByProps({testID: 'alert-rule-form-lower'}),
+      ).toHaveLength(0);
+      act(() => press(tree, `alert-rule-predicted-low-minutes-${minutes}`));
+      act(() => change(tree, 'alert-rule-form-name', name));
+      await act(async () => {
+        press(tree, 'alert-rule-form-save');
+      });
+    };
+
+    await createForecast('התראת בוקר', 5);
+    await createForecast('התראת לילה', 10);
+    expect(textValues(tree)).toEqual(
+      expect.arrayContaining([
+        'תחזית מתחת ל־70 mg/dL בתוך 5 דקות',
+        'תחזית מתחת ל־70 mg/dL בתוך 10 דקות',
+      ]),
+    );
+    expect(repository.getSnapshot()).toMatchObject({
+      status: 'ready',
+      rules: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'forecast-1',
+          predictedLowMinutes: 5,
+          enabled: true,
+          lowerBoundMgDl: 70,
+          upperBoundMgDl: 1000,
+          trend: 'any',
+        }),
+        expect.objectContaining({id: 'forecast-2', predictedLowMinutes: 10}),
+      ]),
+    });
+
+    await act(async () => press(tree, 'alert-rule-toggle-forecast-2'));
+    act(() => press(tree, 'alert-rule-edit-forecast-2'));
+    const selectedHorizon = tree.root.findAllByProps({
+      testID: 'alert-rule-predicted-low-minutes-10',
+    }).find(node => node.type === Pressable);
+    expect(selectedHorizon?.props.accessibilityState.selected).toBe(true);
+    expect(
+      tree.root.findAllByProps({testID: 'alert-rule-condition-below'}),
+    ).toHaveLength(0);
+    act(() => press(tree, 'alert-rule-predicted-low-minutes-5'));
+    act(() => press(tree, 'alert-rule-schedule-night'));
+    await act(async () => press(tree, 'alert-rule-form-save'));
+    expect(repository.getSnapshot()).toMatchObject({
+      status: 'ready',
+      rules: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'forecast-1',
+          predictedLowMinutes: 5,
+          activeFromMinute: 0,
+          enabled: true,
+        }),
+        expect.objectContaining({
+          id: 'forecast-2',
+          predictedLowMinutes: 5,
+          activeFromMinute: 22 * 60,
+          enabled: false,
+        }),
+      ]),
+    });
     act(() => tree.unmount());
   });
 
@@ -70,6 +142,9 @@ describe('AlertRulesView', () => {
     ).toHaveLength(0);
 
     act(() => press(tree!, 'alert-rule-add'));
+    expect(
+      tree!.root.findAllByProps({testID: 'alert-rule-condition-predicted-low'}),
+    ).toHaveLength(0);
     act(() => press(tree!, 'alert-rule-condition-outside-range'));
     act(() => press(tree!, 'alert-rule-schedule-custom'));
     act(() => change(tree!, 'alert-rule-form-name', 'Night range'));

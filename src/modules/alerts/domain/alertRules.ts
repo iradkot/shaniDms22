@@ -10,8 +10,13 @@ export const ALERT_RULE_TRENDS = [
 
 export type AlertRuleTrend = (typeof ALERT_RULE_TRENDS)[number];
 
-export const PREDICTED_LOW_OPTIONS = [0, 5, 10] as const;
+export const PREDICTED_LOW_THRESHOLD_MG_DL = 70;
+export const PREDICTED_LOW_OPTIONS = [5, 10] as const;
 export type PredictedLowMinutes = (typeof PREDICTED_LOW_OPTIONS)[number];
+
+export const isPredictedLowMinutes = (
+  value: unknown,
+): value is PredictedLowMinutes => value === 5 || value === 10;
 
 export const ALERT_RULE_CONDITIONS = [
   'below',
@@ -67,6 +72,8 @@ export interface AlertRuleInput {
   /** Local wall-clock minute, inclusive, from 0 through 1439. */
   readonly activeToMinute: number;
   readonly trend: AlertRuleTrend;
+  /** A device-local forecast trigger. Omission means a measured glucose rule. */
+  readonly predictedLowMinutes?: PredictedLowMinutes;
 }
 
 export interface AlertRule extends AlertRuleInput {
@@ -85,6 +92,7 @@ export type AlertRuleEvaluation =
   | {
       readonly trigger: false;
       readonly reason:
+        | 'forecast-required'
         | 'disabled'
         | 'invalid-observation'
         | 'inactive-window'
@@ -111,6 +119,9 @@ export const evaluateAlertRule = (
   evaluatedAtMs: number,
   options: {readonly cooldownMs?: number} = {},
 ): AlertRuleEvaluation => {
+  if (rule.predictedLowMinutes !== undefined) {
+    return {trigger: false, reason: 'forecast-required'};
+  }
   if (!rule.enabled) {
     return {trigger: false, reason: 'disabled'};
   }
@@ -167,7 +178,8 @@ export type AlertRuleValidationCode =
   | 'glucose-range-order'
   | 'time-not-integer'
   | 'time-out-of-bounds'
-  | 'time-window-empty';
+  | 'time-window-empty'
+  | 'invalid-predicted-low-rule';
 
 export interface AlertRuleValidationIssue {
   readonly code: AlertRuleValidationCode;
@@ -176,7 +188,8 @@ export interface AlertRuleValidationIssue {
     | 'lowerBoundMgDl'
     | 'upperBoundMgDl'
     | 'activeFromMinute'
-    | 'activeToMinute';
+    | 'activeToMinute'
+    | 'predictedLowMinutes';
 }
 
 export type AlertRuleValidationResult =
@@ -240,6 +253,16 @@ export const validateAlertRuleInput = (
     input.activeFromMinute === input.activeToMinute
   ) {
     issues.push({code: 'time-window-empty', field: 'activeToMinute'});
+  }
+
+  if (
+    input.predictedLowMinutes !== undefined &&
+    (!isPredictedLowMinutes(input.predictedLowMinutes) ||
+      input.lowerBoundMgDl !== PREDICTED_LOW_THRESHOLD_MG_DL ||
+      inferAlertRuleCondition(input) !== 'below' ||
+      input.trend !== 'any')
+  ) {
+    issues.push({code: 'invalid-predicted-low-rule', field: 'predictedLowMinutes'});
   }
 
   if (issues.length > 0) {

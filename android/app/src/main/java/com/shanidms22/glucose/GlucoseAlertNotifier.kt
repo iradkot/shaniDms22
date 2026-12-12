@@ -78,15 +78,19 @@ internal object GlucoseAlertNotifier {
 
   data class AlertText(val title: String, val body: String)
 
-  fun predictedLowText(locale: String, point: WidgetForecastPoint, nowMs: Long): AlertText {
+  data class ForecastNotification(val ruleId: String, val text: AlertText)
+
+  fun forecastNotification(locale: String, trigger: NativeForecastTrigger, nowMs: Long): ForecastNotification {
+    val (rule, point) = trigger
     val decimals = floor(point.rawSgv * 10) / 10
     val value = if (decimals % 1 == 0.0) decimals.toInt().toString() else decimals.toString()
     val minutes = ceil((point.ts - nowMs) / 60_000.0).toInt()
-    return if (locale == "he") {
-      AlertText("תחזית סוכר נמוך", "לפי תחזית Loop, הסוכר צפוי להגיע ל־$value mg/dL בעוד כ־$minutes דקות.")
+    val body = if (locale == "he") {
+      "לפי תחזית Loop, הסוכר צפוי להגיע ל־$value mg/dL בעוד כ־$minutes דקות."
     } else {
-      AlertText("Predicted low glucose", "Loop estimates $value mg/dL in about $minutes min.")
+      "Loop estimates $value mg/dL in about $minutes min."
     }
+    return ForecastNotification(rule.id, AlertText(rule.name, body))
   }
 
   fun deliver(
@@ -94,9 +98,9 @@ internal object GlucoseAlertNotifier {
     configuration: NativeAlertConfiguration,
     rules: List<NativeAlertRule>,
     sample: NativeAlertSample?,
-    predicted: AlertText? = null,
+    forecasts: List<ForecastNotification> = emptyList(),
   ) {
-    if (rules.isEmpty() && predicted == null) return
+    if (rules.isEmpty() && forecasts.isEmpty()) return
     val mode = configuration.deliveryMode
     val copy = copyFor(configuration.locale)
     val channelId = ensureChannel(context, mode, copy)
@@ -105,7 +109,10 @@ internal object GlucoseAlertNotifier {
       val body = "${sample.sgv} mg/dL • ${directionSymbol(sample.direction)} • ${rule.name}"
       post(context, mode, copy, channelId, rule.id, AlertText(title, body))
     }
-    if (predicted != null) post(context, mode, copy, channelId, predictedLowRuleId(configuration), predicted)
+    forecasts.forEach { forecast ->
+      val stateKey = forecastAlertStateKey(configuration, forecast.ruleId)
+      post(context, mode, copy, channelId, stateKey, forecast.text)
+    }
     if (mode == NativeAlertDeliveryMode.ALARM) {
       GlucoseAlarmPlayer.start(context, GlucoseAlertStore.alarmSoundUri(context))
     }

@@ -1,4 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import {isPredictedLowMinutes} from '../../modules/alerts/domain/alertRules';
+import {
+  isPredictedLowRuleId,
+  PREDICTED_LOW_RULE_ID_PREFIX,
+} from '../../modules/alerts/domain/predictedLowRuleIdentity';
+import {transactForecastRules} from './predictedLowRulesStore';
 import {withLocalAccountWrite} from '../../modules/privacy/localAccountCleanup';
 
 import {NotificationRequest, NotificationResponse} from 'app/types/notifications';
@@ -41,8 +47,8 @@ function sanitizeRequest(input: NotificationRequest): NotificationRequest {
   };
 }
 
-function createId(): string {
-  return `rule_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
+function createId(prefix: string): string {
+  return `${prefix}${Date.now()}_${Math.floor(Math.random() * 100000)}`;
 }
 
 async function readAll(
@@ -75,21 +81,53 @@ export async function getNotificationRules(
   return readAll(scope);
 }
 
+export const getPredictedLowNotificationRules = (
+  scope: NotificationStoreScope,
+): Promise<readonly NotificationResponse[]> =>
+  transactForecastRules(scope, rules => ({result: rules}));
+
+function requireForecastScope(scope: NotificationStoreScope | undefined) {
+  if (scope === undefined) {
+    throw new Error('Predicted low alerts require a Workspace.');
+  }
+  return scope;
+}
+
+async function changeRules<Result>(
+  forecast: boolean,
+  scope: NotificationStoreScope | undefined,
+  change: (current: readonly NotificationResponse[]) => {
+    result: Result;
+    next: NotificationResponse[];
+  },
+): Promise<Result> {
+  if (forecast) {
+    return transactForecastRules(requireForecastScope(scope), change);
+  }
+  const {result, next} = change(await readAll(scope));
+  await writeAll(next, scope);
+  return result;
+}
+
 export async function addNotificationRule(
   notification: NotificationRequest,
   scope?: NotificationStoreScope,
 ): Promise<NotificationResponse> {
-  const all = await readAll(scope);
+  const forecast = notification.predicted_low_minutes !== undefined;
+  if (forecast && !isPredictedLowMinutes(notification.predicted_low_minutes)) {
+    throw new Error('Predicted low alert horizon is invalid.');
+  }
   const created: NotificationResponse = {
     ...sanitizeRequest(notification),
-    id: createId(),
-    related_user: null as any,
+    id: createId(forecast ? PREDICTED_LOW_RULE_ID_PREFIX : 'rule_'),
+    related_user: null,
     times_called: [],
     time_read: 0,
   };
-  const next = [created, ...all];
-  await writeAll(next, scope);
-  return created;
+  return changeRules(forecast, scope, all => ({
+    result: created,
+    next: [created, ...all],
+  }));
 }
 
 export async function updateNotificationRule(
@@ -97,25 +135,29 @@ export async function updateNotificationRule(
   notification: NotificationRequest,
   scope?: NotificationStoreScope,
 ): Promise<void> {
-  const all = await readAll(scope);
-  const next = all.map(item =>
-    item.id === id
-      ? {
-          ...item,
-          ...sanitizeRequest(notification),
-        }
-      : item,
-  );
-  await writeAll(next, scope);
+  const forecast = isPredictedLowRuleId(id);
+  if (forecast !== (notification.predicted_low_minutes !== undefined)) {
+    throw new Error('An alert rule cannot change its trigger type.');
+  }
+  if (forecast && !isPredictedLowMinutes(notification.predicted_low_minutes)) {
+    throw new Error('Predicted low alert horizon is invalid.');
+  }
+  return changeRules(forecast, scope, all => ({
+    result: undefined,
+    next: all.map(item =>
+      item.id === id ? {...item, ...sanitizeRequest(notification)} : item,
+    ),
+  }));
 }
 
 export async function deleteNotificationRule(
   id: string,
   scope?: NotificationStoreScope,
 ): Promise<void> {
-  const all = await readAll(scope);
-  const next = all.filter(item => item.id !== id);
-  await writeAll(next, scope);
+  return changeRules(isPredictedLowRuleId(id), scope, all => ({
+    result: undefined,
+    next: all.filter(item => item.id !== id),
+  }));
 }
 
 export async function markNotificationRuleCalled(
@@ -123,17 +165,22 @@ export async function markNotificationRuleCalled(
   calledAtMs: number,
   scope?: NotificationStoreScope,
 ): Promise<void> {
-  const all = await readAll(scope);
-  const next = all.map(item => {
-    if (item.id !== id) {
-      return item;
-    }
-    const times = [...(item.times_called ?? []), calledAtMs].slice(-50);
-    return {
-      ...item,
-      times_called: times,
-      time_read: calledAtMs,
-    };
-  });
-  await writeAll(next, scope);
+  const forecast = isPredictedLowRuleId(id);
+  return changeRules(forecast, scope, all => ({
+    result: undefined,
+    next: all.map(item => {
+      if (item.id !== id) {
+        return item;
+      }
+      const times = [...(item.times_called ?? []), calledAtMs];
+      const retained = forecast
+        ? [...new Set(times)].sort((left, right) => left - right).slice(-50)
+        : times.slice(-50);
+      return {
+        ...item,
+        times_called: retained,
+        time_read: retained[retained.length - 1] ?? 0,
+      };
+    }),
+  }));
 }
