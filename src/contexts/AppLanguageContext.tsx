@@ -1,14 +1,13 @@
 import React, {createContext, useContext, useEffect, useMemo, useState} from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {getReleaseSafetyPolicy} from 'app/modules/releaseSafety/policy';
-import {isE2E} from 'app/utils/e2e';
+import {e2eAppLanguage} from 'app/utils/e2e';
 
 export type AppLanguage = 'en' | 'he';
 const STORAGE_KEY = 'app.language.v1';
 
 function detectDeviceLanguage(): AppLanguage {
-  if (isE2E && getReleaseSafetyPolicy().channel === 'development') {
-    return 'he';
+  if (e2eAppLanguage !== undefined) {
+    return e2eAppLanguage;
   }
   try {
     const locale = Intl.DateTimeFormat().resolvedOptions().locale || 'en';

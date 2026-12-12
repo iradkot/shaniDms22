@@ -9,9 +9,10 @@ class E2EConfigModule(reactContext: ReactApplicationContext) :
 
   override fun getName(): String = "E2EConfig"
 
-  override fun getConstants(): MutableMap<String, Any> {
-    return hashMapOf(
-      "isE2E" to BuildConfig.E2E,
-    )
-  }
+  override fun getConstants(): MutableMap<String, Any> =
+    hashMapOf<String, Any>("isE2E" to BuildConfig.E2E).apply {
+      if (BuildConfig.E2E && BuildConfig.E2E_APP_LANGUAGE.isNotEmpty()) {
+        put("appLanguage", BuildConfig.E2E_APP_LANGUAGE)
+      }
+    }
 }

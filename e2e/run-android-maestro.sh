@@ -12,7 +12,7 @@ adb install -r "${apks[0]}"
 if [[ ${RUN_FORECAST_ALERTS:-false} = true ]]; then
   results=e2e/results/glucose-forecast
   mkdir -p "$results"
-  if maestro test e2e/maestro/development/glucose-forecast-alert.yaml \
+  if maestro test e2e/maestro/forecast/glucose-forecast-alert.yaml \
     --test-output-dir="$results" --format JUNIT --output "$results/report.xml"; then
     exit 0
   fi

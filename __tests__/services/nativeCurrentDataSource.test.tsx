@@ -122,6 +122,7 @@ it.each(['development', 'pilot', 'production'] as const)('shares latest transpor
     iob: -0.2,
     cob: 0,
   });
+  expect(hook?.snapshot?.deviceStatus).toEqual(load);
   expect(hook?.snapshot?.predictions).toHaveLength(channel === 'development' ? 3 : 0);
   expect(paths.sort()).toEqual([
     '/api/v1/devicestatus.json?count=12',

@@ -136,11 +136,17 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         def e2eEnabled = (System.getenv("E2E") ?: "false").toBoolean()
+        def e2eAppLanguage = e2eEnabled ? (System.getenv("E2E_APP_LANGUAGE") ?: "").trim() : ""
+        if (!(e2eAppLanguage in ["", "en", "he"])) {
+            throw new GradleException("E2E_APP_LANGUAGE must be en or he when specified.")
+        }
         buildConfigField "boolean", "E2E", e2eEnabled ? "true" : "false"
+        buildConfigField "String", "E2E_APP_LANGUAGE", JsonOutput.toJson(e2eAppLanguage)
         buildConfigField "String", "SHANI_BACKEND_BASE_URL", JsonOutput.toJson(configuredBackendBaseUrl)
         buildConfigField "int", "FIRESTORE_RULES_SCHEMA_VERSION", configuredFirestoreRulesSchemaVersion
         buildConfigField "String", "SHANI_RELEASE_CHANNEL", JsonOutput.toJson(configuredReleaseChannel)
         buildConfigField "boolean", "SHANI_EXPERIMENTAL_FEATURES_ENABLED", configuredReleaseChannel == "development" ? "true" : "false"
+        buildConfigField "boolean", "SHANI_LOOP_FORECAST_ALERTS_ENABLED", configuredReleaseChannel in ["pilot", "development"] ? "true" : "false"
     }
 
     splits {

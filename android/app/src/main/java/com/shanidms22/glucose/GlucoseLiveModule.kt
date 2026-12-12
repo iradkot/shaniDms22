@@ -174,7 +174,7 @@ class GlucoseLiveModule(reactContext: ReactApplicationContext) :
 
   @ReactMethod
   fun evaluateGlucoseForecastRules(workspaceScopeId: String, sourceIdentity: String, statusJson: String) {
-    if (!BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) return
+    if (!BuildConfig.SHANI_LOOP_FORECAST_ALERTS_ENABLED) return
     runCatching {
       val nowMs = System.currentTimeMillis()
       val forecast = parseWidgetLoad(org.json.JSONArray().put(org.json.JSONObject(statusJson)), nowMs).loopForecast

@@ -47,7 +47,10 @@ test('the actual native policy compiles to the chosen channel and ignores a chan
       assert.doesNotMatch(compiled, /__SHANI_RELEASE_CHANNEL__/);
       const exports = {};
       new Function('exports', '__SHANI_RELEASE_CHANNEL__', compiled)(exports, channel === 'development' ? 'pilot' : 'development');
-      assert.equal(exports.getReleaseSafetyPolicy().channel, channel);
+      const policy = exports.getReleaseSafetyPolicy();
+      assert.equal(policy.channel, channel);
+      assert.equal(policy.experimentalGlucoseForecasts, channel === 'development');
+      assert.equal(policy.loopForecastAlerts, channel !== 'production');
       assert.equal(exports.isRecommendationAllowed({kind: 'now'}), channel === 'development');
       assert.equal(exports.isRecommendationAllowed({kind: 'weekly'}), true);
     } finally {

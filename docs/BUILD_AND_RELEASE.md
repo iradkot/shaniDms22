@@ -75,11 +75,13 @@ Omitting it builds the restricted pilot experience. Only explicitly selected
 glucose forecasts. Native and Web bundles embed the value at compilation; a
 remote setting cannot turn the experiments on. Android also gates forecast
 storage and background/native widget rendering in the binary. Production
-signing rejects the development channel.
+signing rejects the development channel. Android Preview can use fresh Loop
+predictions published to Nightscout for device-local alerts.
 
 To build a versioned APK for internal testing in GitHub Actions, run **Android
-APK (Lite)** with `signing=preview` and `preview_channel=development`. Turn on
-`run_e2e` to also check the forecast alert form on an Android emulator.
+APK (Lite)** with `signing=preview` and `preview_channel=development`. Run
+**E2E (Android - Maestro)** with `forecast_alerts=true` to verify the same alert
+form in a pilot Preview build on an Android emulator.
 
 The day graph can display the next 30 minutes of a current prediction already
 published by Loop through Nightscout in every channel. This uses recent glucose

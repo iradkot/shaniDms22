@@ -9,9 +9,10 @@ export interface ReleaseSafetyPolicy {
   readonly channel: 'development' | 'pilot' | 'production';
   readonly currentRecommendations: boolean;
   readonly experimentalGlucoseForecasts: boolean;
+  readonly loopForecastAlerts: boolean;
 }
 
-/** An absent or unknown build declaration always has the pilot restrictions. */
+/** An absent or unknown build declaration disables release-gated capabilities. */
 export const getReleaseSafetyPolicy = (): ReleaseSafetyPolicy => {
   const declared = typeof __SHANI_RELEASE_CHANNEL__ === 'undefined'
     ? undefined : __SHANI_RELEASE_CHANNEL__;
@@ -21,6 +22,7 @@ export const getReleaseSafetyPolicy = (): ReleaseSafetyPolicy => {
     channel,
     currentRecommendations: channel === 'development',
     experimentalGlucoseForecasts: channel === 'development',
+    loopForecastAlerts: declared === 'pilot' || declared === 'development',
   };
 };
 

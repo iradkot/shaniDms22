@@ -2,12 +2,19 @@ import {NativeModules} from 'react-native';
 
 type E2EConfigNativeModule = {
   isE2E?: boolean;
+  appLanguage?: unknown;
 };
 
-const nativeIsE2E = Boolean(
-  (NativeModules as unknown as {E2EConfig?: E2EConfigNativeModule})?.E2EConfig
-    ?.isE2E,
-);
+const nativeConfig = (
+  NativeModules as unknown as {E2EConfig?: E2EConfigNativeModule}
+)?.E2EConfig;
+const nativeIsE2E = Boolean(nativeConfig?.isE2E);
+const nativeLanguage = nativeConfig?.appLanguage;
+
+export const e2eAppLanguage =
+  nativeIsE2E && (nativeLanguage === 'he' || nativeLanguage === 'en')
+    ? nativeLanguage
+    : undefined;
 
 const envIsE2E =
   (

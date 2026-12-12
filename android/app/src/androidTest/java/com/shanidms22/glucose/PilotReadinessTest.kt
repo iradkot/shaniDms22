@@ -43,6 +43,8 @@ class PilotReadinessTest {
     assertEquals("pilot", BuildConfig::class.java.getField("SHANI_RELEASE_CHANNEL").get(null))
     assertFalse("This suite must run against a restricted pilot binary",
       BuildConfig::class.java.getField("SHANI_EXPERIMENTAL_FEATURES_ENABLED").getBoolean(null))
+    assertTrue("Pilot supports alerts based on published Loop forecasts",
+      BuildConfig::class.java.getField("SHANI_LOOP_FORECAST_ALERTS_ENABLED").getBoolean(null))
     assertFalse("Acceptance checks must use the normal app, without an E2E login bypass",
       BuildConfig::class.java.getField("E2E").getBoolean(null))
     val context = IsolatedContext(instrumentation.targetContext)

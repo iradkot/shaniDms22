@@ -30,6 +30,12 @@ class GlucoseAlertRulesTest {
   private fun decide(rule: NativeAlertRule, value: Int, trend: String? = null, minute: Int = 600, last: Long? = null) =
     evaluateNativeAlertRule(rule, value, trend, nowMs, minute, NativeAlertTiming.COOLDOWN_MS, last)
 
+  @Test fun `pilot Loop alerts do not enable experimental widget forecasts`() {
+    val channel = BuildConfig.SHANI_RELEASE_CHANNEL
+    assertEquals(channel == "pilot" || channel == "development", BuildConfig.SHANI_LOOP_FORECAST_ALERTS_ENABLED)
+    assertEquals(channel == "development", BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED)
+  }
+
   @Test fun `below, above and outside-range limits are strict like the app rule`() {
     assertEquals(NativeAlertDecision.TRIGGER, decide(rule(lower = 70, upper = 1000), 69))
     assertEquals(NativeAlertDecision.INSIDE_RANGE, decide(rule(lower = 70, upper = 1000), 70))
@@ -279,7 +285,7 @@ class GlucoseAlertRulesTest {
     val parsed = parseNativeAlertConfiguration(raw)!!
     assertEquals("he", parsed.locale)
     assertEquals(NativeAlertDeliveryMode.ALARM, parsed.deliveryMode)
-    val expectedForecasts = if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) {
+    val expectedForecasts = if (BuildConfig.SHANI_LOOP_FORECAST_ALERTS_ENABLED) {
       listOf("forecast_rule_valid" to 5, "forecast_rule_new_low" to 5, "forecast_rule_high" to 15, "forecast_rule_range" to 10)
     } else emptyList()
     assertEquals(expectedForecasts, parsed.forecastRules.map { it.rule.id to it.minutes })
@@ -299,7 +305,7 @@ class GlucoseAlertRulesTest {
     val config = parseNativeAlertConfiguration(legacy.toString())!!
     val forecast = loopForecast(65.0)
     val plan = planNativeAlerts(config, source, NativeAlertState(), null, nowMs, 600, forecast)
-    if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) {
+    if (BuildConfig.SHANI_LOOP_FORECAST_ALERTS_ENABLED) {
       assertTrue(config.hasEnabledRules)
       assertEquals("forecast_rule_legacy", plan!!.forecastTriggers.single().rule.id)
       assertEquals("תחזית סוכר נמוך", plan.forecastTriggers.single().rule.name)

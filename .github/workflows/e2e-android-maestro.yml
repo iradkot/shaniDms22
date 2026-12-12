@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       forecast_alerts:
-        description: Run the glucose forecast alert smoke in a development build
+        description: Run the Loop forecast alert smoke in a pilot Preview build
         type: boolean
         default: false
   workflow_call:
@@ -85,7 +85,8 @@ jobs:
         working-directory: android
         env:
           E2E: 'true'
-          SHANI_RELEASE_CHANNEL: ${{ env.RUN_FORECAST_ALERTS == 'true' && 'development' || 'pilot' }}
+          E2E_APP_LANGUAGE: ${{ env.RUN_FORECAST_ALERTS == 'true' && 'he' || '' }}
+          SHANI_RELEASE_CHANNEL: pilot
           ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64
           ORG_GRADLE_PROJECT_TARGET_ABI: x86_64
         shell: bash
