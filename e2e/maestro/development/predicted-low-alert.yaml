@@ -17,42 +17,6 @@ tags:
     id: hub-filter-toggle
 - scrollUntilVisible:
     element:
-      id: hub-category-manage
-    direction: DOWN
-    timeout: 15000
-- tapOn:
-    id: hub-category-manage
-- scrollUntilVisible:
-    element:
-      id: hub-grid-manage-tile-core.settings
-    direction: DOWN
-    timeout: 15000
-- tapOn:
-    id: hub-grid-manage-tile-core.settings
-- scrollUntilVisible:
-    element:
-      id: settings-language-he
-    direction: DOWN
-    timeout: 15000
-- tapOn:
-    id: settings-language-he
-- tapOn:
-    id: shell-control-hub
-- extendedWaitUntil:
-    visible:
-      id: personal-home-view
-    timeout: 15000
-- tapOn:
-    id: home-tab-modules
-- runFlow:
-    when:
-      notVisible:
-        id: hub-category-grid
-    commands:
-      - tapOn:
-          id: hub-filter-toggle
-- scrollUntilVisible:
-    element:
       id: hub-category-updates
     direction: DOWN
     timeout: 15000
