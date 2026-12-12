@@ -5,6 +5,7 @@ import {
   type AlertDeliveryMode,
   type AlertRule,
   type AlertRuleTrend,
+  type PredictedLowMinutes,
 } from 'app/modules/alerts';
 
 /**
@@ -13,6 +14,7 @@ import {
  * native side is GlucoseAlertRules.kt / GlucoseLiveModule.kt.
  */
 type GlucoseAlertsNativeModule = {
+  evaluatePredictedLow?: (workspaceScopeId: string, sourceIdentity: string, statusJson: string) => void;
   configureGlucoseAlerts?: (configurationJson: string | null) => void;
   getGlucoseAlertingStatus?: (
     workspaceScopeId: string | null,
@@ -51,12 +53,31 @@ const nativeModule: GlucoseAlertsNativeModule | undefined =
 export const isNativeGlucoseAlertingAvailable = (): boolean =>
   typeof nativeModule?.configureGlucoseAlerts === 'function';
 
+export const isNativePredictedLowAlertingAvailable = (): boolean =>
+  typeof nativeModule?.evaluatePredictedLow === 'function';
+
+export function evaluateNativePredictedLow(
+  workspaceScopeId: string,
+  sourceIdentity: string,
+  status: unknown,
+): void {
+  if (status === null || status === undefined) {
+    return;
+  }
+  try {
+    nativeModule?.evaluatePredictedLow?.(workspaceScopeId, sourceIdentity, JSON.stringify(status));
+  } catch (error) {
+    console.warn('androidGlucoseAlerts: forecast evaluation failed', error);
+  }
+}
+
 export interface NativeGlucoseAlertConfigurationInput {
   readonly workspaceScopeId: string;
   readonly sourceIdentity: string;
   readonly locale: 'en' | 'he';
   readonly deliveryMode: AlertDeliveryMode;
   readonly rules: readonly AlertRule[];
+  readonly predictedLowMinutes?: PredictedLowMinutes;
 }
 
 /** Serialized shape read by parseNativeAlertConfiguration in Kotlin. */
@@ -69,6 +90,7 @@ export const buildNativeGlucoseAlertConfiguration = (
     sourceIdentity: input.sourceIdentity,
     locale: input.locale,
     deliveryMode: input.deliveryMode,
+    predictedLowMinutes: input.predictedLowMinutes,
     rules: input.rules.map(rule => ({
       id: rule.id,
       name: rule.name,
@@ -115,10 +137,17 @@ export async function isNativeGlucoseAlertingActive(
 }
 
 /** An alert that fired natively and still has to reach the Update Center. */
-export interface NativeGlucoseAlertOccurrence {
+interface NativeAlertOccurrenceIdentity {
   readonly id: string;
   readonly workspaceScopeId: string;
   readonly occurredAtMs: number;
+}
+
+export interface NativePredictedLowOccurrence extends NativeAlertOccurrenceIdentity {
+  readonly forecast: {readonly title: string; readonly body: string};
+}
+
+export interface NativeGlucoseAlertOccurrence extends NativeAlertOccurrenceIdentity {
   readonly valueMgDl: number;
   readonly observationTrend?: AlertRuleTrend;
   readonly rule: {
@@ -147,18 +176,34 @@ const isTrend = (value: unknown): value is AlertRuleTrend =>
   typeof value === 'string' &&
   (ALERT_RULE_TRENDS as readonly string[]).includes(value);
 
+type NativeAlertOccurrence = NativeGlucoseAlertOccurrence | NativePredictedLowOccurrence;
+
 const decodeOccurrence = (
   value: unknown,
-): NativeGlucoseAlertOccurrence | undefined => {
-  if (!isRecord(value) || !isRecord(value.rule)) {
-    return undefined;
-  }
-  const rule = value.rule;
+): NativeAlertOccurrence | undefined => {
   if (
+    !isRecord(value) ||
     typeof value.id !== 'string' ||
     !/^[A-Za-z0-9._:-]{1,240}$/.test(value.id) ||
     typeof value.workspaceScopeId !== 'string' ||
-    !isInteger(value.occurredAtMs, 1, Number.MAX_SAFE_INTEGER) ||
+    !isInteger(value.occurredAtMs, 1, Number.MAX_SAFE_INTEGER)
+  ) {
+    return undefined;
+  }
+  const identity = {
+    id: value.id,
+    workspaceScopeId: value.workspaceScopeId,
+    occurredAtMs: value.occurredAtMs,
+  };
+  if (isRecord(value.forecast)) {
+    const {title, body} = value.forecast;
+    return typeof title === 'string' && typeof body === 'string'
+      ? {...identity, forecast: {title, body}}
+      : undefined;
+  }
+  const rule = value.rule;
+  if (
+    !isRecord(rule) ||
     !isInteger(value.valueMgDl, 1, 1000) ||
     typeof rule.id !== 'string' ||
     typeof rule.name !== 'string' ||
@@ -171,9 +216,7 @@ const decodeOccurrence = (
     return undefined;
   }
   return {
-    id: value.id,
-    workspaceScopeId: value.workspaceScopeId,
-    occurredAtMs: value.occurredAtMs,
+    ...identity,
     valueMgDl: value.valueMgDl,
     ...(isTrend(value.observationTrend)
       ? {observationTrend: value.observationTrend}
@@ -194,7 +237,7 @@ const decodeOccurrence = (
 export const decodeNativeGlucoseAlertOccurrences = (
   raw: string,
 ): {
-  readonly occurrences: readonly NativeGlucoseAlertOccurrence[];
+  readonly occurrences: readonly NativeAlertOccurrence[];
   readonly invalidIds: readonly string[];
 } => {
   let parsed: unknown;
@@ -206,7 +249,7 @@ export const decodeNativeGlucoseAlertOccurrences = (
   if (!Array.isArray(parsed)) {
     return {occurrences: [], invalidIds: []};
   }
-  const occurrences: NativeGlucoseAlertOccurrence[] = [];
+  const occurrences: NativeAlertOccurrence[] = [];
   const invalidIds: string[] = [];
   for (const item of parsed) {
     const decoded = decodeOccurrence(item);

@@ -115,9 +115,14 @@ internal fun parseWidgetLoad(arr: JSONArray, nowMs: Long): WidgetLoadData {
     }
     readLoad("iob")?.let { if (it.first >= (iob?.first ?: 0L)) iob = it }
     readLoad("cob")?.let { if (it.first >= (cob?.first ?: 0L)) cob = it }
-    val loopTs = widgetForecastTimestamp(loop?.opt("timestamp")) ?: continue
-    val predicted = loop?.optJSONObject("predicted") ?: continue
-    val startMs = widgetForecastTimestamp(predicted.opt("startDate")) ?: continue
+    val loopTs = widgetForecastTimestamp(loop?.opt("timestamp") ?: row.opt("loopTimestampMs")) ?: continue
+    val predicted = loop?.optJSONObject("predicted") ?: row.optJSONObject("loopPrediction") ?: continue
+    val startMs = widgetForecastTimestamp(predicted.opt("startDate") ?: predicted.opt("startMs")) ?: continue
+    val uploadMs = sequenceOf("ts", "created_at", "mills")
+      .mapNotNull { widgetForecastTimestamp(row.opt(it)) }
+      .firstOrNull()
+    val alertSourceMs = uploadMs?.takeIf { it in 1..nowMs && loopTs <= nowMs && startMs <= nowMs }
+      ?.let { minOf(it, loopTs, startMs) }
     if (!widgetTimestampIsFresh(loopTs, nowMs) || !widgetTimestampIsFresh(startMs, nowMs)) continue
     val values = predicted.optJSONArray("values") ?: continue
     val rawValues = (0 until minOf(values.length(), 73)).map { values.optDouble(it, Double.NaN) }
@@ -125,12 +130,18 @@ internal fun parseWidgetLoad(arr: JSONArray, nowMs: Long): WidgetLoadData {
     // A distant, nonphysical Loop tail must not discard useful near-term predictions.
     // Stop before that tail; never bridge an impossible glucose value with interpolation.
     val points = rawValues.takeWhile { it >= 10 }.mapIndexed { pointIndex, value ->
-      WidgetForecastPoint(startMs + pointIndex * WIDGET_FORECAST_STEP_MS, value.roundToInt())
+      WidgetForecastPoint(startMs + pointIndex * WIDGET_FORECAST_STEP_MS, value.roundToInt(), rawSgv = value)
     }
     if (points.size < 2 || points.none { it.ts > nowMs }) continue
     if (loopTs > forecastLoopTimestamp) {
       // Loop uploads mg/dL values; values[0] belongs to startDate (not the next reading).
-      forecast = WidgetForecastSeries("loop", "Loop", minOf(loopTs, startMs), points)
+      val alertClock = alertSourceMs?.takeIf {
+        values.length() in 2..289 && (0 until values.length()).all { index ->
+          val value = (values.opt(index) as? Number)?.toDouble()
+          value != null && value in -1000.0..1000.0
+        }
+      }
+      forecast = WidgetForecastSeries("loop", "Loop", minOf(loopTs, startMs), points, alertSourceTimestampMs = alertClock)
       forecastLoopTimestamp = loopTs
     }
   }

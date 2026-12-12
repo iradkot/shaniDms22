@@ -1,5 +1,6 @@
 package com.shanidms22.glucose
 
+import com.shanidms22.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -100,6 +101,46 @@ class GlucoseAlertRulesTest {
     assertNull(awake.nextState.snoozedUntilMs["low"])
   }
 
+  @Test fun `published forecasts use raw values and an inclusive horizon independently of the reading`() {
+    val config = configuration().copy(predictedLowMinutes = 5)
+    val highAndRising = NativeAlertSample(180, nowMs, "DoubleUp")
+    val forecast = loopForecast(70.0, 69.8)
+    assertNull(planNativeAlerts(config, source, NativeAlertState(), null, nowMs, 600, forecast))
+    val measured = planNativeAlerts(config, source, NativeAlertState(), highAndRising, nowMs, 600)!!
+    val longer = config.copy(predictedLowMinutes = 10)
+    val plan = planNativeAlerts(longer, source, measured.nextState, highAndRising, nowMs, 600, forecast)!!
+    assertEquals(69.8, plan.predictedLow!!.rawSgv, 0.0)
+    assertEquals(nowMs + 10 * 60_000L, plan.predictedLow.ts)
+    assertEquals(nowMs, plan.nextState.lastEvaluatedSampleMs)
+    assertTrue(plan.triggered.isEmpty())
+    assertNull(planNativeAlerts(longer, source, plan.nextState, null, nowMs + 1, 600, forecast))
+  }
+
+  @Test fun `forecast-only checks respect snooze, source, freshness and an off setting`() {
+    val config = configuration().copy(predictedLowMinutes = 5)
+    val forecast = loopForecast(65.0)
+    val id = predictedLowRuleId(config)
+    val snoozed = NativeAlertState(snoozedUntilMs = mapOf(id to nowMs + 60_000L))
+    assertNull(planNativeAlerts(config, source, snoozed, null, nowMs, 600, forecast))
+    assertNull(planNativeAlerts(config, "b".repeat(40), NativeAlertState(), null, nowMs, 600, forecast))
+    assertNull(planNativeAlerts(config, source, NativeAlertState(), null, nowMs, 600,
+      loopForecast(65.0, uploadedAtMs = nowMs - 15 * 60_000L)))
+    assertNull(planNativeAlerts(config.copy(predictedLowMinutes = 0), source, NativeAlertState(), null, nowMs, 600, forecast))
+    val otherWorkspace = config.copy(workspaceScopeId = "workspace_beta")
+    assertNotNull(planNativeAlerts(otherWorkspace, source, snoozed, null, nowMs, 600, forecast)?.predictedLow)
+  }
+
+  private fun loopForecast(vararg predictions: Double, uploadedAtMs: Long = nowMs): WidgetForecastSeries {
+    val row = JSONObject()
+      .put("mills", uploadedAtMs)
+      .put("loop", JSONObject().put("timestamp", nowMs).put(
+        "predicted", JSONObject().put("startDate", nowMs).put(
+          "values", JSONArray(listOf(100.0) + predictions.toList()),
+        ),
+      ))
+    return parseWidgetLoad(JSONArray().put(row), nowMs).loopForecast!!
+  }
+
   @Test fun `other sources, stale readings and future readings are ignored`() {
     val config = configuration(rule())
     val fresh = NativeAlertSample(60, nowMs - 60_000L, null)
@@ -123,6 +164,7 @@ class GlucoseAlertRulesTest {
       .put("sourceIdentity", source)
       .put("locale", "he")
       .put("deliveryMode", "alarm")
+      .put("predictedLowMinutes", 10)
       .put(
         "rules",
         JSONArray()
@@ -136,6 +178,7 @@ class GlucoseAlertRulesTest {
     val parsed = parseNativeAlertConfiguration(raw)!!
     assertEquals("he", parsed.locale)
     assertEquals(NativeAlertDeliveryMode.ALARM, parsed.deliveryMode)
+    assertEquals(if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) 10 else 0, parsed.predictedLowMinutes)
     assertEquals(listOf("valid"), parsed.rules.map { it.id })
     assertEquals(1_725_667_100_000L, parsed.rules.single().lastTriggeredAtMs)
     assertTrue(parsed.hasEnabledRules)

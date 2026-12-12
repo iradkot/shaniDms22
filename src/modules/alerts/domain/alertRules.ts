@@ -10,6 +10,9 @@ export const ALERT_RULE_TRENDS = [
 
 export type AlertRuleTrend = (typeof ALERT_RULE_TRENDS)[number];
 
+export const PREDICTED_LOW_OPTIONS = [0, 5, 10] as const;
+export type PredictedLowMinutes = (typeof PREDICTED_LOW_OPTIONS)[number];
+
 export const ALERT_RULE_CONDITIONS = [
   'below',
   'above',

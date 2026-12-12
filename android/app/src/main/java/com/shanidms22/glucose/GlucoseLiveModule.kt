@@ -172,6 +172,19 @@ class GlucoseLiveModule(reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
+  fun evaluatePredictedLow(workspaceScopeId: String, sourceIdentity: String, statusJson: String) {
+    runCatching {
+      val nowMs = System.currentTimeMillis()
+      val forecast = parseWidgetLoad(org.json.JSONArray().put(org.json.JSONObject(statusJson)), nowMs).loopForecast
+        ?: return
+      GlucoseAlertEngine.onGlucoseSample(
+        reactApplicationContext, sourceIdentity, sample = null, nowMs = nowMs,
+        forecast = forecast, workspaceScopeId = workspaceScopeId,
+      )
+    }
+  }
+
+  @ReactMethod
   fun getPendingGlucoseAlertOccurrences(promise: Promise) {
     runCatching { GlucoseAlertStore.pendingOccurrencesJson(reactApplicationContext) }
       .onSuccess { promise.resolve(it) }

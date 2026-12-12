@@ -50,6 +50,28 @@ describe('Android native glucose alert contract', () => {
     });
   });
 
+  it('carries the forecast preference and retains a forecast without a measured observation', () => {
+    const json = JSON.parse(buildNativeGlucoseAlertConfiguration({
+      workspaceScopeId: 'workspace_alpha',
+      sourceIdentity: 'a'.repeat(40),
+      locale: 'en',
+      deliveryMode: 'alarm',
+      predictedLowMinutes: 10,
+      rules: [],
+    }));
+    expect(json.predictedLowMinutes).toBe(10);
+    const occurrence = {
+      id: 'native-alert.prediction',
+      workspaceScopeId: 'workspace_alpha',
+      occurredAtMs: 1_725_667_200_000,
+      forecast: {title: 'Predicted low glucose', body: 'Loop estimates 69.8 mg/dL in about 5 min.'},
+    };
+    expect(decodeNativeGlucoseAlertOccurrences(JSON.stringify([occurrence]))).toEqual({
+      occurrences: [occurrence],
+      invalidIds: [],
+    });
+  });
+
   it('decodes native occurrences and reports malformed ones for removal', () => {
     const valid = {
       id: 'native-alert.3f1c-11',

@@ -13,10 +13,12 @@ import type {
   AlertRule,
   AlertRuleInput,
   AlertRulesRepository,
+  PredictedLowMinutes,
 } from '../../modules/alerts';
 import {
   ALERT_DELIVERY_MODES,
   DEFAULT_ALERT_DELIVERY_MODE,
+  PREDICTED_LOW_OPTIONS,
   formatClockTime,
   inferAlertRuleCondition,
 } from '../../modules/alerts';
@@ -31,11 +33,20 @@ import type {
   AlertAlarmRuntime,
   AlertBackgroundMonitoringRuntime,
   AlertRuleDraftInterpreter,
+  PredictedLowAlertSettings,
 } from './runtime';
 
 const COPY = {
   en: {
     title: 'Glucose alerts',
+    predictedLowTitle: 'Predicted low glucose',
+    predictedLowHelp: 'Alert if a fresh Loop forecast from Nightscout shows glucose below 70 mg/dL within the selected time. Android can also deliver it when background monitoring is active.',
+    predictedLowOff: 'Off',
+    predictedLowMinutes: (minutes: number) => `${minutes} minutes`,
+    predictedLowError: 'Could not save the predicted low alert setting.',
+    predictedLowLoadError: 'Could not load the predicted low alert setting.',
+    predictedLowRetry: 'Try again',
+    predictedLowLoading: 'Loading setting…',
     subtitle:
       'Create clear rules for the glucose situations that matter to you.',
     explanationTitle: 'No more confusing upper and lower limits',
@@ -114,6 +125,14 @@ const COPY = {
     actionFailed: 'The change could not be saved. Try again.',
   },
   he: {
+    predictedLowTitle: 'תחזית סוכר נמוך',
+    predictedLowHelp: 'התראה אם תחזית עדכנית של Loop מ־Nightscout צופה סוכר מתחת ל־70 mg/dL בזמן שנבחר. באנדרואיד אפשר לקבל אותה גם ברקע כשהניטור ברקע פעיל.',
+    predictedLowOff: 'כבוי',
+    predictedLowMinutes: (minutes: number) => `${minutes} דקות`,
+    predictedLowError: 'לא הצלחנו לשמור את ההגדרה להתראת תחזית.',
+    predictedLowLoadError: 'לא הצלחנו לטעון את ההגדרה להתראת תחזית.',
+    predictedLowRetry: 'לנסות שוב',
+    predictedLowLoading: 'טוען הגדרה…',
     title: 'התראות סוכר',
     subtitle: 'יוצרים כללים ברורים למצבי הסוכר שחשובים לך.',
     explanationTitle: 'בלי לנחש מהו גבול עליון או תחתון',
@@ -201,6 +220,7 @@ type EditorState =
 export interface AlertRulesViewProps {
   readonly locale: DestinationLocale;
   readonly repository: AlertRulesRepository;
+  readonly predictedLow?: PredictedLowAlertSettings;
   readonly interpreter?: AlertRuleDraftInterpreter;
   readonly deliveryMode?: AlertDeliveryMode;
   readonly deliveryModeReady?: boolean;
@@ -496,6 +516,118 @@ const RuleCard = ({
   );
 };
 
+const AlertChoices = <Value extends string | number>({
+  options,
+  selected,
+  choose,
+  label,
+  name,
+  prefix,
+  disabled,
+  rtl,
+}: {
+  options: readonly Value[];
+  selected: Value;
+  choose: (value: Value) => void;
+  label: (value: Value) => string;
+  name: string;
+  prefix: string;
+  disabled: boolean;
+  rtl: boolean;
+}) => (
+  <View
+    accessibilityLabel={name}
+    accessibilityRole="radiogroup"
+    style={[styles.modeChoices, rtl && styles.rowReverse]}>
+    {options.map(value => (
+      <Pressable
+        accessibilityRole="radio"
+        accessibilityState={{selected: selected === value}}
+        disabled={disabled}
+        key={value}
+        onPress={() => {
+          choose(value);
+        }}
+        style={({pressed}) => [
+          styles.modeChoice,
+          selected === value && styles.modeChoiceSelected,
+          disabled && styles.disabled,
+          pressed && styles.pressed,
+        ]}
+        testID={prefix + value}>
+        <Text style={[styles.modeChoiceText, selected === value && styles.modeChoiceTextSelected]}>
+          {label(value)}
+        </Text>
+      </Pressable>
+    ))}
+  </View>
+);
+
+const PredictedLowCard = ({
+  locale,
+  settings,
+}: {
+  locale: DestinationLocale;
+  settings: PredictedLowAlertSettings;
+}) => {
+  const copy = COPY[locale];
+  const rtl = locale === 'he';
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+  const saveInProgress = useRef(false);
+  const choose = async (minutes: PredictedLowMinutes) => {
+    if (saveInProgress.current || minutes === settings.minutes) {
+      return;
+    }
+    saveInProgress.current = true;
+    setSaving(true);
+    setError(false);
+    try {
+      await settings.setMinutes(minutes);
+    } catch {
+      setError(true);
+    } finally {
+      setSaving(false);
+      saveInProgress.current = false;
+    }
+  };
+
+  return (
+    <View style={styles.soundCard} testID="predicted-low-settings">
+      <Text style={[styles.cardTitle, rtl && styles.rtlText]}>{copy.predictedLowTitle}</Text>
+      <Text style={[styles.help, rtl && styles.rtlText]}>{copy.predictedLowHelp}</Text>
+      {settings.loadError ? (
+        <View>
+          <Text accessibilityRole="alert" style={[styles.error, rtl && styles.rtlText]}>
+            {copy.predictedLowLoadError}
+          </Text>
+          <Pressable accessibilityRole="button" onPress={settings.retry} style={styles.secondaryButton}>
+            <Text style={styles.secondaryButtonText}>{copy.predictedLowRetry}</Text>
+          </Pressable>
+        </View>
+      ) : settings.minutes === undefined ? (
+        <Text style={[styles.noticeText, rtl && styles.rtlText]}>{copy.predictedLowLoading}</Text>
+      ) : (
+        <AlertChoices
+          options={PREDICTED_LOW_OPTIONS}
+          selected={settings.minutes}
+          choose={choose}
+          label={minutes => minutes === 0 ? copy.predictedLowOff : copy.predictedLowMinutes(minutes)}
+          name={copy.predictedLowTitle}
+          prefix="predicted-low-minutes-"
+          disabled={saving}
+          rtl={rtl}
+        />
+      )}
+      {error ? (
+        <Text accessibilityRole="alert" style={[styles.error, rtl && styles.rtlText]}>
+          {copy.predictedLowError}
+        </Text>
+      ) : null}
+    </View>
+  );
+};
+
 export const AlertRulesView = ({
   locale,
   repository,
@@ -505,6 +637,7 @@ export const AlertRulesView = ({
   deliveryModeLoadError = false,
   retryDeliveryMode,
   setDeliveryMode,
+  predictedLow,
   alarm,
   backgroundMonitoring,
 }: AlertRulesViewProps) => {
@@ -649,6 +782,8 @@ export const AlertRulesView = ({
           ) : null}
         </View>
 
+        {predictedLow ? <PredictedLowCard locale={locale} settings={predictedLow} /> : null}
+
         {setDeliveryMode ? (
           <View style={styles.soundCard} testID="alert-delivery-settings">
             <Text style={[styles.cardTitle, rtl && styles.rtlText]}>
@@ -685,36 +820,16 @@ export const AlertRulesView = ({
                 {copy.soundLoading}
               </Text>
             ) : (
-              <View
-                accessibilityLabel={copy.soundTitle}
-                accessibilityRole="radiogroup"
-                style={[styles.modeChoices, rtl && styles.rowReverse]}>
-                {availableDeliveryModes.map(mode => (
-                  <Pressable
-                    accessibilityRole="radio"
-                    accessibilityState={{selected: deliveryMode === mode}}
-                    disabled={deliveryBusy}
-                    key={mode}
-                    onPress={() => {
-                      chooseDeliveryMode(mode).catch(() => undefined);
-                    }}
-                    style={({pressed}) => [
-                      styles.modeChoice,
-                      deliveryMode === mode && styles.modeChoiceSelected,
-                      deliveryBusy && styles.disabled,
-                      pressed && styles.pressed,
-                    ]}
-                    testID={`alert-delivery-mode-${mode}`}>
-                    <Text
-                      style={[
-                        styles.modeChoiceText,
-                        deliveryMode === mode && styles.modeChoiceTextSelected,
-                      ]}>
-                      {copy.soundModes[mode]}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
+              <AlertChoices
+                options={availableDeliveryModes}
+                selected={deliveryMode}
+                choose={chooseDeliveryMode}
+                label={mode => copy.soundModes[mode]}
+                name={copy.soundTitle}
+                prefix="alert-delivery-mode-"
+                disabled={deliveryBusy}
+                rtl={rtl}
+              />
             )}
             {deliveryError ? (
               <Text

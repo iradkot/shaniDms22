@@ -30,6 +30,15 @@ JavaScript soon after the app leaves the screen.
    open, as before. Native rules are cleared when their Workspace stops being
    active, on sign-out and on account deletion.
 
+## Predicted low glucose
+
+Development builds can enable a device-local alert for a published Loop forecast
+from Nightscout. The setting is off by default and checks for a published point
+strictly below 70 mg/dL within 5 or 10 minutes. The same native evaluator checks
+status already read by background sync and status received by the open app. A
+forecast can update between CGM readings. Its alert uses the same delivery,
+snooze and cooldown settings, and the Update Center labels it as a forecast.
+
 ## Alarm mode
 
 The `alarm` delivery mode rings like an alarm clock. `GlucoseAlarmPlayer`

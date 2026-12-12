@@ -13,6 +13,8 @@ import androidx.core.app.NotificationManagerCompat
 import com.shanidms22.MainActivity
 import com.shanidms22.R
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /** Posts glucose alert notifications. In alarm mode it also starts the ringing sound. */
 internal object GlucoseAlertNotifier {
@@ -74,20 +76,36 @@ internal object GlucoseAlertNotifier {
 
   fun notificationIdFor(ruleId: String): Int = NOTIFICATION_ID_BASE + abs(ruleId.hashCode() % NOTIFICATION_ID_RANGE)
 
+  data class AlertText(val title: String, val body: String)
+
+  fun predictedLowText(locale: String, point: WidgetForecastPoint, nowMs: Long): AlertText {
+    val decimals = floor(point.rawSgv * 10) / 10
+    val value = if (decimals % 1 == 0.0) decimals.toInt().toString() else decimals.toString()
+    val minutes = ceil((point.ts - nowMs) / 60_000.0).toInt()
+    return if (locale == "he") {
+      AlertText("תחזית סוכר נמוך", "לפי תחזית Loop, הסוכר צפוי להגיע ל־$value mg/dL בעוד כ־$minutes דקות.")
+    } else {
+      AlertText("Predicted low glucose", "Loop estimates $value mg/dL in about $minutes min.")
+    }
+  }
+
   fun deliver(
     context: Context,
     configuration: NativeAlertConfiguration,
     rules: List<NativeAlertRule>,
-    sample: NativeAlertSample,
+    sample: NativeAlertSample?,
+    predicted: AlertText? = null,
   ) {
-    if (rules.isEmpty()) return
+    if (rules.isEmpty() && predicted == null) return
     val mode = configuration.deliveryMode
     val copy = copyFor(configuration.locale)
     val channelId = ensureChannel(context, mode, copy)
-    rules.forEach { rule ->
+    val title = if (mode == NativeAlertDeliveryMode.ALARM) copy.alarmTitle else copy.title
+    if (sample != null) rules.forEach { rule ->
       val body = "${sample.sgv} mg/dL • ${directionSymbol(sample.direction)} • ${rule.name}"
-      post(context, mode, copy, channelId, rule, body)
+      post(context, mode, copy, channelId, rule.id, AlertText(title, body))
     }
+    if (predicted != null) post(context, mode, copy, channelId, predictedLowRuleId(configuration), predicted)
     if (mode == NativeAlertDeliveryMode.ALARM) {
       GlucoseAlarmPlayer.start(context, GlucoseAlertStore.alarmSoundUri(context))
     }
@@ -98,16 +116,16 @@ internal object GlucoseAlertNotifier {
     mode: NativeAlertDeliveryMode,
     copy: Copy,
     channelId: String,
-    rule: NativeAlertRule,
-    body: String,
+    ruleId: String,
+    text: AlertText,
   ) {
-    val notificationId = notificationIdFor(rule.id)
+    val notificationId = notificationIdFor(ruleId)
     val alarm = mode == NativeAlertDeliveryMode.ALARM
     val builder = NotificationCompat.Builder(context, channelId)
       .setSmallIcon(R.mipmap.ic_launcher)
-      .setContentTitle(if (alarm) copy.alarmTitle else copy.title)
-      .setContentText(body)
-      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+      .setContentTitle(text.title)
+      .setContentText(text.body)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(text.body))
       .setContentIntent(openAppIntent(context, notificationId))
       .setAutoCancel(true)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -117,23 +135,23 @@ internal object GlucoseAlertNotifier {
       NativeAlertDeliveryMode.ALARM -> {
         // The channel has no sound: the alarm player rings instead. Not setSilent(), which
         // would also suppress the heads-up banner that carries the Stop button.
-        builder.setDeleteIntent(actionIntent(context, GlucoseAlertActionReceiver.ACTION_STOP, rule.id, notificationId, 0))
-        builder.addAction(0, copy.stop, actionIntent(context, GlucoseAlertActionReceiver.ACTION_STOP, rule.id, notificationId, 0))
+        builder.setDeleteIntent(actionIntent(context, GlucoseAlertActionReceiver.ACTION_STOP, ruleId, notificationId, 0))
+        builder.addAction(0, copy.stop, actionIntent(context, GlucoseAlertActionReceiver.ACTION_STOP, ruleId, notificationId, 0))
         listOf(30, 60).forEach { minutes ->
-          builder.addAction(0, copy.snoozeMinutes(minutes), actionIntent(context, GlucoseAlertActionReceiver.ACTION_SNOOZE, rule.id, notificationId, minutes))
+          builder.addAction(0, copy.snoozeMinutes(minutes), actionIntent(context, GlucoseAlertActionReceiver.ACTION_SNOOZE, ruleId, notificationId, minutes))
         }
       }
       NativeAlertDeliveryMode.SOUND_AND_VIBRATE -> {
         builder.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))
         builder.setVibrate(longArrayOf(0L, 300L, 500L))
-        addSnoozeActions(context, builder, copy, rule.id, notificationId)
+        addSnoozeActions(context, builder, copy, ruleId, notificationId)
       }
       NativeAlertDeliveryMode.VIBRATE_ONLY -> {
         builder.setVibrate(longArrayOf(0L, 300L, 500L))
-        addSnoozeActions(context, builder, copy, rule.id, notificationId)
+        addSnoozeActions(context, builder, copy, ruleId, notificationId)
       }
       NativeAlertDeliveryMode.SILENT -> {
-        addSnoozeActions(context, builder, copy, rule.id, notificationId)
+        addSnoozeActions(context, builder, copy, ruleId, notificationId)
       }
     }
     try {
