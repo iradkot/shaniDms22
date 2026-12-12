@@ -90,6 +90,16 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --no-daemon --stacktrace -PALLOW_DEBUG_RELEASE_SIGNING=true :app:assembleRelease
 
+      - name: Enable emulator acceleration for the forecast smoke
+        if: env.RUN_PREDICTED_LOW == 'true'
+        id: kvm
+        shell: bash
+        run: |
+          if [ -c /dev/kvm ]; then
+            sudo chown "$(id -u):$(id -g)" /dev/kvm
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Run Android UI checks (emulator)
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -97,7 +107,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -accel off -gpu swiftshader_indirect -partition-size 2048
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim ${{ steps.kvm.outputs.available == 'true' && '-accel on' || '-accel off' }} -gpu swiftshader_indirect -partition-size 2048
           script: |
             set -euo pipefail
             APK_PATH="android/app/build/outputs/apk/release/app-x86_64-release.apk"
@@ -106,8 +116,13 @@ jobs:
             adb install -r "${APK_PATH}"
             if [ "$RUN_PREDICTED_LOW" = true ]; then
               mkdir -p e2e/results/predicted-low
-              maestro test e2e/maestro/development/predicted-low-alert.yaml --test-output-dir=e2e/results/predicted-low --format JUNIT --output e2e/results/predicted-low/report.xml
-              exit 0
+              if maestro test e2e/maestro/development/predicted-low-alert.yaml --test-output-dir=e2e/results/predicted-low --format JUNIT --output e2e/results/predicted-low/report.xml; then
+                exit 0
+              fi
+              if adb shell uiautomator dump /sdcard/forecast-smoke-ui.xml; then
+                adb pull /sdcard/forecast-smoke-ui.xml e2e/results/predicted-low/
+              fi
+              exit 1
             fi
             # Release gate: prove the rebuilt ProductExperience/Hub path first.
             maestro test e2e/maestro/product-hub-smoke.yaml
