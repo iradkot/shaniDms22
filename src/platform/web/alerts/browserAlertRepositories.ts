@@ -1,3 +1,5 @@
+import {isRecord} from '../../../modules/shared/values';
+import {decodeLocalList} from '../storage/decodeLocalList';
 import {
   ALERT_RULE_TRENDS,
   type AlertRuleLocalReplica,
@@ -52,9 +54,6 @@ const ownerStamp = (input: AccountAlertStorageInput) => input.accountScope === u
   workspaceId: input.accountScope.workspaceId,
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const safeScope = (value: string): string => {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(value)) {
     throw new Error('Alert repository scope is invalid.');
@@ -102,27 +101,13 @@ const decodeRule = (value: unknown): AlertRule | null => {
     : null;
 };
 
-const decodeRules = (raw: string | null): readonly AlertRule[] => {
-  if (raw === null) {
-    return [];
-  }
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (
-      !isRecord(value) ||
-      value.schemaVersion !== 1 ||
-      !Array.isArray(value.rules)
-    ) {
-      return [];
-    }
-    return value.rules
+const decodeRules = (raw: string | null): readonly AlertRule[] =>
+  decodeLocalList<AlertRule>(raw, 'rules', items =>
+    items
       .slice(0, 100)
       .map(decodeRule)
-      .filter((rule): rule is AlertRule => rule !== null);
-  } catch {
-    return [];
-  }
-};
+      .filter((rule): rule is AlertRule => rule !== null),
+  );
 
 export const createBrowserAlertRulesLocalReplica = (input: AccountAlertStorageInput & {
   readonly createId?: () => string;
@@ -236,20 +221,9 @@ const LOCAL_DECODE_SCOPE = {
   workspaceId: 'local_workspace',
 } as const;
 
-const decodeUpdates = (raw: string | null): readonly UpdateCenterItem[] => {
-  if (raw === null) {
-    return [];
-  }
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (
-      !isRecord(value) ||
-      value.schemaVersion !== 1 ||
-      !Array.isArray(value.items)
-    ) {
-      return [];
-    }
-    return value.items
+const decodeUpdates = (raw: string | null): readonly UpdateCenterItem[] =>
+  decodeLocalList<UpdateCenterItem>(raw, 'items', items =>
+    items
       .flatMap(item => {
         if (
           !isRecord(item) ||
@@ -278,11 +252,8 @@ const decodeUpdates = (raw: string | null): readonly UpdateCenterItem[] => {
           return [];
         }
       })
-      .slice(0, 250);
-  } catch {
-    return [];
-  }
-};
+      .slice(0, 250),
+  );
 
 export const createBrowserUpdateCenterLocalReplica = (input: AccountAlertStorageInput & {
   readonly createId?: () => string;

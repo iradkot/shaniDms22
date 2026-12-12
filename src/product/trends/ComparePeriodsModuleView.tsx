@@ -1,31 +1,20 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import React from 'react';
+import {StyleSheet, Text, View} from 'react-native';
 import type {
   MatchedPeriodComparison,
-  TrendsDataSource,
   TrendsOverview,
-  TrendsPeriod,
-  TrendsRangeThresholds,
 } from '../../modules/trends';
 import {
-  buildMatchedPeriodComparison,
-  buildTrendsEvidenceMetadata,
-  previousMatchedPeriod,
-} from '../../modules/trends';
+  RANGE_DAYS,
+  useMatchedPeriods,
+  type MatchedPeriodOptions,
+} from './useMatchedPeriods';
 import type {DestinationLocale} from '../destinations';
 import {ProductPage, ProductSection, productUiTokens} from '../ui';
 import {TrendsEvidenceMetadataView} from './TrendsEvidenceMetadataView';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-const DEFAULT_SAMPLE_INTERVAL_MS = 5 * 60 * 1000;
-const PERIOD_DAYS = [7, 14, 30] as const;
-type PeriodDays = (typeof PERIOD_DAYS)[number];
+import {formatReportRange} from './trendsTime';
+import {DayRangeSelector} from './DayRangeSelector';
+import {TrendsLoadState} from './TrendsLoadState';
 
 const COPY = {
   en: {
@@ -101,23 +90,9 @@ const COPY = {
   },
 } as const;
 
-type LoadState =
-  | {readonly kind: 'loading'}
-  | {readonly kind: 'error'; readonly message: string}
-  | {readonly kind: 'ready'; readonly comparison: MatchedPeriodComparison};
-
-export interface ComparePeriodsModuleViewProps {
+export interface ComparePeriodsModuleViewProps extends MatchedPeriodOptions {
   readonly locale: DestinationLocale;
-  readonly dataSource: TrendsDataSource;
-  readonly thresholds: TrendsRangeThresholds;
-  readonly expectedSampleIntervalMs?: number;
-  readonly now?: () => number;
-  readonly timeZoneOffsetMinutes?: number;
 }
-
-const systemNow = (): number => Date.now();
-const systemTimeZoneOffsetMinutes = (): number =>
-  -new Date().getTimezoneOffset();
 
 const signed = (value: number, suffix: string): string =>
   `${value > 0 ? '+' : ''}${value}${suffix}`;
@@ -133,11 +108,11 @@ const PeriodCard = ({
 }) => {
   const copy = COPY[locale];
   const rtl = locale === 'he';
-  const dateLocale = rtl ? 'he-IL' : 'en-US';
-  const dateRange = `${new Date(overview.period.startMs).toLocaleDateString(
-    dateLocale,
-  )} – ${new Date(overview.period.endMs).toLocaleDateString(dateLocale)}`;
-
+  const dateRange = formatReportRange(
+    overview.period,
+    locale,
+    overview.timeZoneOffsetMinutes,
+  );
   return (
     <View style={styles.periodCard} testID={`compare-periods-${label}`}>
       <Text style={[styles.periodTitle, rtl && styles.rtlText]}>{label}</Text>
@@ -247,7 +222,9 @@ const ComparisonDeltaRows = ({
   return (
     <>
       {rows.map(row => (
-        <View key={row.testID} style={[styles.deltaRow, rtl && styles.rowReverse]}>
+        <View
+          key={row.testID}
+          style={[styles.deltaRow, rtl && styles.rowReverse]}>
           <Text style={[styles.deltaLabel, rtl && styles.rtlText]}>
             {row.label}
           </Text>
@@ -260,85 +237,16 @@ const ComparisonDeltaRows = ({
   );
 };
 
-export const ComparePeriodsModuleView = ({
-  locale,
-  dataSource,
-  thresholds,
-  expectedSampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS,
-  now = systemNow,
-  timeZoneOffsetMinutes = systemTimeZoneOffsetMinutes(),
-}: ComparePeriodsModuleViewProps) => {
+export const ComparePeriodsModuleView = (
+  props: ComparePeriodsModuleViewProps,
+) => {
+  const {locale, thresholds} = props;
   const copy = COPY[locale];
   const rtl = locale === 'he';
-  const [periodDays, setPeriodDays] = useState<PeriodDays>(14);
-  const [reload, setReload] = useState(0);
-  const [state, setState] = useState<LoadState>({kind: 'loading'});
-  const requestSequence = useRef(0);
-  const selectedPeriod = useMemo<TrendsPeriod>(() => {
-    const endMs = now();
-    return {startMs: endMs - periodDays * DAY_MS, endMs};
-  }, [now, periodDays]);
-
-  useEffect(() => {
-    const request = requestSequence.current + 1;
-    requestSequence.current = request;
-    let active = true;
-    const previousPeriod = previousMatchedPeriod(selectedPeriod);
-    setState({kind: 'loading'});
-
-    Promise.all([
-      dataSource.loadGlucoseSamples(selectedPeriod),
-      dataSource.loadGlucoseSamples(previousPeriod),
-    ])
-      .then(([selectedSamples, previousSamples]) => {
-        if (!active || requestSequence.current !== request) {
-          return;
-        }
-        setState({
-          kind: 'ready',
-          comparison: buildMatchedPeriodComparison({
-            current: {
-              period: selectedPeriod,
-              expectedSampleIntervalMs,
-              thresholds,
-              samples: selectedSamples,
-              timeZoneOffsetMinutes,
-            },
-            previous: {
-              period: previousPeriod,
-              expectedSampleIntervalMs,
-              thresholds,
-              samples: previousSamples,
-              timeZoneOffsetMinutes,
-            },
-          }),
-        });
-      })
-      .catch(error => {
-        if (!active || requestSequence.current !== request) {
-          return;
-        }
-        setState({
-          kind: 'error',
-          message:
-            error instanceof Error && error.message.trim().length > 0
-              ? error.message
-              : copy.failed,
-        });
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [
-    copy.failed,
-    dataSource,
-    expectedSampleIntervalMs,
-    reload,
-    selectedPeriod,
-    thresholds,
-    timeZoneOffsetMinutes,
-  ]);
+  const {rangeDays, setRangeDays, retry, state} = useMatchedPeriods({
+    ...props,
+    errorMessage: copy.failed,
+  });
 
   return (
     <ProductPage
@@ -347,77 +255,30 @@ export const ComparePeriodsModuleView = ({
       testID="compare-periods-view"
       title={copy.title}>
       <ProductSection locale={locale} title={copy.period}>
-        <View style={[styles.selector, rtl && styles.rowReverse]}>
-          {PERIOD_DAYS.map(days => (
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{selected: days === periodDays}}
-              key={days}
-              onPress={() => setPeriodDays(days)}
-              style={({pressed}) => [
-                styles.selectorButton,
-                days === periodDays && styles.selectorButtonSelected,
-                pressed && styles.pressed,
-              ]}
-              testID={`compare-periods-range-${days}`}>
-              <Text
-                style={[
-                  styles.selectorText,
-                  days === periodDays && styles.selectorTextSelected,
-                ]}>
-                {days} {copy.days}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        <DayRangeSelector
+          options={RANGE_DAYS}
+          selected={rangeDays}
+          onSelect={setRangeDays}
+          daysLabel={copy.days}
+          rtl={rtl}
+          testIDPrefix="compare-periods-range"
+        />
       </ProductSection>
 
-      {state.kind === 'loading' ? (
-        <View style={styles.stateCard} testID="compare-periods-loading">
-          <ActivityIndicator color={productUiTokens.colors.action} />
-          <Text style={[styles.stateText, rtl && styles.rtlText]}>
-            {copy.loading}
-          </Text>
-        </View>
-      ) : state.kind === 'error' ? (
-        <View style={styles.stateCard} testID="compare-periods-error">
-          <Text style={[styles.errorText, rtl && styles.rtlText]}>
-            {copy.failed}
-          </Text>
-          <Text style={[styles.stateText, rtl && styles.rtlText]}>
-            {state.message}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setReload(value => value + 1)}
-            style={({pressed}) => [
-              styles.retryButton,
-              pressed && styles.pressed,
-            ]}
-            testID="compare-periods-retry">
-            <Text style={styles.retryText}>{copy.retry}</Text>
-          </Pressable>
-        </View>
+      {state.kind !== 'ready' ? (
+        <TrendsLoadState
+          state={state}
+          copy={copy}
+          rtl={rtl}
+          testIDPrefix="compare-periods"
+          onRetry={retry}
+        />
       ) : (
         <>
           <ProductSection locale={locale} title={copy.evidence}>
             <TrendsEvidenceMetadataView
               locale={locale}
-              metadata={buildTrendsEvidenceMetadata({
-                period: state.comparison.current.period,
-                coveragePercent: state.comparison.current.coveragePercent,
-                coverageQuality: state.comparison.current.coverageQuality,
-                daysWithData: state.comparison.current.daysWithData,
-                expectedSampleIntervalMs,
-                lastReadingTimestampMs:
-                  state.comparison.current.lastReadingTimestampMs,
-                targetRange: {
-                  minMgDl: thresholds.targetMinMgDl,
-                  maxMgDl: thresholds.targetMaxMgDl,
-                },
-                timeZoneOffsetMinutes:
-                  state.comparison.current.timeZoneOffsetMinutes,
-              })}
+              metadata={state.evidence}
             />
           </ProductSection>
           <Text style={[styles.thresholdText, rtl && styles.rtlText]}>
@@ -467,44 +328,12 @@ export const ComparePeriodsModuleView = ({
 const styles = StyleSheet.create({
   rowReverse: {flexDirection: 'row-reverse'},
   rtlText: {textAlign: 'right', writingDirection: 'rtl'},
-  pressed: {opacity: productUiTokens.opacity.pressed},
-  selector: {flexDirection: 'row', flexWrap: 'wrap'},
-  selectorButton: {
-    alignItems: 'center',
-    borderColor: productUiTokens.colors.border,
-    borderRadius: productUiTokens.radii.pill,
-    borderWidth: 1,
-    justifyContent: 'center',
-    marginBottom: productUiTokens.spacing.sm,
-    marginEnd: productUiTokens.spacing.sm,
-    minHeight: 42,
-    paddingHorizontal: productUiTokens.spacing.lg,
-  },
-  selectorButtonSelected: {backgroundColor: productUiTokens.colors.action},
-  selectorText: {color: productUiTokens.colors.text, fontWeight: '700'},
-  selectorTextSelected: {color: productUiTokens.colors.actionText},
-  stateCard: {
-    alignItems: 'center',
-    backgroundColor: productUiTokens.colors.surface,
-    borderRadius: productUiTokens.radii.card,
-    marginTop: productUiTokens.spacing.lg,
-    padding: productUiTokens.spacing.xl,
-  },
   stateText: {
     color: productUiTokens.colors.textMuted,
     fontSize: 14,
     lineHeight: 20,
     marginTop: productUiTokens.spacing.sm,
   },
-  errorText: {color: productUiTokens.colors.danger, fontWeight: '700'},
-  retryButton: {
-    backgroundColor: productUiTokens.colors.action,
-    borderRadius: productUiTokens.radii.pill,
-    marginTop: productUiTokens.spacing.md,
-    paddingHorizontal: productUiTokens.spacing.lg,
-    paddingVertical: productUiTokens.spacing.md,
-  },
-  retryText: {color: productUiTokens.colors.actionText, fontWeight: '700'},
   thresholdText: {
     color: productUiTokens.colors.textMuted,
     fontSize: 13,

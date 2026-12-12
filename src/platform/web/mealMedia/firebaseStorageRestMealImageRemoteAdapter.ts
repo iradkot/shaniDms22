@@ -1,6 +1,11 @@
+import {isRecord} from '../../../modules/shared/values';
 import {capturePrivacyAuthorization} from '../../../modules/privacy';
 import {
+  mealImageObjectMetadata,
+  parseMealImageObjectPath,
+  type MealImageObjectPathParts,
   MEAL_IMAGE_MAX_BYTES,
+  MEAL_IMAGE_EXTENSIONS,
   type MealImageRemoteAdapter,
   type MealImageRemoteMutationResult,
 } from '../../../modules/mealMedia';
@@ -8,23 +13,6 @@ import type {JournalWorkspaceScope} from '../../../modules/journal';
 import type {BrowserFirebaseAuth} from '../auth';
 import type {BrowserMealImageBlobRepository} from './browserMealImageBlobStore';
 import {isBrowserMealImageLocalUri} from './browserMealImageFileAdapter';
-
-const OBJECT_PATH =
-  /^users\/([A-Za-z0-9_-]{1,128})\/workspaces\/([A-Za-z0-9_-]{1,128})\/mealImages\/([A-Za-z0-9_-]{1,128})\/(image_[0-9a-f]{32}\.(?:jpg|png|webp|heic|heif))$/;
-const MIME_TYPES = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/heic',
-  'image/heif',
-]);
-
-interface ParsedObjectPath {
-  readonly ownerProductUserId: string;
-  readonly workspaceId: string;
-  readonly mealId: string;
-  readonly objectName: string;
-}
 
 interface RemoteMetadata {
   readonly contentType: string;
@@ -39,24 +27,16 @@ class BrowserStorageError extends Error {
   }
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const parseObjectPath = (objectPath: string): ParsedObjectPath => {
-  const match = OBJECT_PATH.exec(objectPath);
-  if (!match?.[1] || !match[2] || !match[3] || !match[4]) {
+const parseObjectPath = (objectPath: string): MealImageObjectPathParts => {
+  const parsed = parseMealImageObjectPath(objectPath);
+  if (!parsed) {
     throw new BrowserStorageError(
       400,
       'invalid-object-path',
       'The Meal Image object path is invalid.',
     );
   }
-  return {
-    ownerProductUserId: match[1],
-    workspaceId: match[2],
-    mealId: match[3],
-    objectName: match[4],
-  };
+  return parsed;
 };
 
 const safeBucket = (value: string): string => {
@@ -72,21 +52,11 @@ const safeBucket = (value: string): string => {
   return normalized;
 };
 
-const expectedMetadata = (
-  parsed: ParsedObjectPath,
-): Readonly<Record<string, string>> => ({
-  schemaVersion: '1',
-  ownerProductUserId: parsed.ownerProductUserId,
-  workspaceId: parsed.workspaceId,
-  mealId: parsed.mealId,
-  objectName: parsed.objectName,
-});
-
 const decodeMetadata = (value: unknown): RemoteMetadata => {
   if (
     !isRecord(value) ||
     typeof value.contentType !== 'string' ||
-    !MIME_TYPES.has(value.contentType.toLocaleLowerCase('en-US')) ||
+    !MEAL_IMAGE_EXTENSIONS.has(value.contentType.toLocaleLowerCase('en-US')) ||
     !isRecord(value.metadata)
   ) {
     throw new BrowserStorageError(
@@ -155,10 +125,10 @@ export const createFirebaseStorageRestMealImageRemoteAdapter = (input: {
     )}/o${
       objectPath === undefined ? '' : `/${encodeURIComponent(objectPath)}`
     }`;
-  const scopedObjectPath = (objectPath: string): ParsedObjectPath => {
+  const scopedObjectPath = (objectPath: string): MealImageObjectPathParts => {
     const parsed = parseObjectPath(objectPath);
     if (
-      parsed.ownerProductUserId !== input.scope.productUserId ||
+      parsed.productUserId !== input.scope.productUserId ||
       parsed.workspaceId !== input.scope.workspaceId
     ) {
       throw new BrowserStorageError(
@@ -256,7 +226,7 @@ export const createFirebaseStorageRestMealImageRemoteAdapter = (input: {
   }): Promise<MealImageRemoteMutationResult> => {
     try {
       const parsed = scopedObjectPath(uploadInput.objectPath);
-      const customMetadata = expectedMetadata(parsed);
+      const customMetadata = mealImageObjectMetadata(parsed);
       if (!isBrowserMealImageLocalUri(input.scope, uploadInput.localUri)) {
         throw new BrowserStorageError(
           403,
@@ -273,7 +243,7 @@ export const createFirebaseStorageRestMealImageRemoteAdapter = (input: {
         );
       }
       const mimeType = uploadInput.mimeType.toLocaleLowerCase('en-US');
-      if (!MIME_TYPES.has(mimeType) || blob.type !== mimeType) {
+      if (!MEAL_IMAGE_EXTENSIONS.has(mimeType) || blob.type !== mimeType) {
         throw new BrowserStorageError(
           400,
           'invalid-content-type',
@@ -367,8 +337,8 @@ export const createFirebaseStorageRestMealImageRemoteAdapter = (input: {
     if (
       blob.size <= 0 ||
       blob.size > MEAL_IMAGE_MAX_BYTES ||
-      (responseMimeType !== undefined && !MIME_TYPES.has(responseMimeType)) ||
-      !MIME_TYPES.has(blobMimeType)
+      (responseMimeType !== undefined && !MEAL_IMAGE_EXTENSIONS.has(responseMimeType)) ||
+      !MEAL_IMAGE_EXTENSIONS.has(blobMimeType)
     ) {
       throw new BrowserStorageError(
         blob.size > MEAL_IMAGE_MAX_BYTES ? 413 : 502,

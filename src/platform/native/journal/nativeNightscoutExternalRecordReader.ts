@@ -1,3 +1,12 @@
+import {getRecordedBolusUnits} from '../../../services/insulin/recordedInsulin';
+import {
+  eventTimestamp,
+  finiteNumber,
+  isRecord,
+  optionalText,
+  timestampMs,
+  type UnknownRecord,
+} from '../../nightscout/eventFields';
 import {fetchTreatmentsForDateRangeUncached} from '../../../api/apiRequests';
 import {getNightscoutBaseUrl} from '../../../api/shaniNightscoutInstances';
 import {
@@ -43,53 +52,10 @@ export interface NativeNightscoutExternalRecordReaderDependencies {
   readonly assertActiveScope?: (scope: JournalWorkspaceScope) => void;
 }
 
-type UnknownRecord = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is UnknownRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const finiteNumber = (value: unknown): number | undefined => {
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    return value;
-  }
-  if (typeof value === 'string' && value.trim().length > 0) {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }
-  return undefined;
-};
-
-const timestampMs = (value: unknown): number | undefined => {
-  const numeric = finiteNumber(value);
-  if (numeric !== undefined && numeric > 0) {
-    const milliseconds = numeric < 100_000_000_000 ? numeric * 1000 : numeric;
-    return Number.isSafeInteger(Math.trunc(milliseconds))
-      ? Math.trunc(milliseconds)
-      : undefined;
-  }
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-  const parsed = Date.parse(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-};
-
-const eventTimestamp = (record: UnknownRecord): number | undefined =>
-  timestampMs(record.date) ??
-  timestampMs(record.mills) ??
-  timestampMs(record.timestamp) ??
-  timestampMs(record.created_at) ??
-  timestampMs(record.createdAt);
-
 const entryTimestamp = (record: UnknownRecord): number | undefined =>
   timestampMs(record.userCreatedDate) ??
   timestampMs(record.created_at) ??
   timestampMs(record.createdAt);
-
-const optionalText = (value: unknown): string | undefined =>
-  typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : undefined;
 
 const inWindow = (timestamp: number, window: NightscoutCandidateWindow) =>
   timestamp >= window.startMs && timestamp <= window.endMs;
@@ -111,9 +77,6 @@ const recordReference = (
   const reference = toExternalRecordReference(decoded.value);
   return reference.ok ? reference.value : undefined;
 };
-
-const eventTypeOf = (record: UnknownRecord) => optionalText(record.eventType);
-const enteredByOf = (record: UnknownRecord) => optionalText(record.enteredBy);
 
 const uniqueByRecordIdentity = <
   TCandidate extends MealExternalCandidate | ActivityExternalCandidate,
@@ -151,6 +114,68 @@ const sortByReference = <
     );
   });
 
+const candidateFacts = (
+  value: unknown,
+  sourceId: NightscoutSourceId,
+  window: NightscoutCandidateWindow,
+  referenceMs: number,
+) => {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const timestamp = eventTimestamp(value);
+  if (timestamp === undefined || !inWindow(timestamp, window)) {
+    return undefined;
+  }
+  const record = recordReference(value, sourceId);
+  if (!record) {
+    return undefined;
+  }
+  const eventType = optionalText(value.eventType);
+  const enteredBy = optionalText(value.enteredBy);
+  const externalEntryTime = entryTimestamp(value);
+  return {
+    value,
+    timestamp,
+    source: {record, reason: reasonFor(timestamp, referenceMs)},
+    metadata: {
+      ...(eventType === undefined ? {} : {eventType}),
+      ...(enteredBy === undefined ? {} : {enteredBy}),
+    },
+    entryTime: externalEntryTime === undefined ? {} : {externalEntryTime},
+  };
+};
+
+const supportingTreatment = ({
+  value,
+  timestamp,
+  source,
+  metadata,
+  entryTime,
+}: NonNullable<ReturnType<typeof candidateFacts>>):
+  | Extract<MealExternalCandidate, {kind: 'treatment'}>
+  | undefined => {
+  // A basal can also carry deliveredUnits. Keep the journal's untyped insulin records.
+  if (value.insulin == null && !/bolus/i.test(metadata.eventType ?? '')) {
+    return undefined;
+  }
+  const insulinUnits = getRecordedBolusUnits(value);
+  if (insulinUnits === undefined || insulinUnits <= 0) {
+    return undefined;
+  }
+  return {
+    kind: 'treatment',
+    ...source,
+    snapshot: {
+      kind: 'treatment',
+      treatmentTime: timestamp,
+      ...entryTime,
+      insulinUnits,
+      ...metadata,
+    },
+  };
+};
+
 /**
  * Projects source facts only. Equal time/value records remain separate unless
  * they carry the exact same stable Nightscout identity.
@@ -162,56 +187,31 @@ export const projectNightscoutMealCandidates = (
   referenceMs: number,
 ): readonly MealExternalCandidate[] => {
   const candidates: MealExternalCandidate[] = [];
-  values.forEach(value => {
-    if (!isRecord(value)) {
+  values.forEach(raw => {
+    const facts = candidateFacts(raw, sourceId, window, referenceMs);
+    if (!facts) {
       return;
     }
-    const timestamp = eventTimestamp(value);
-    const reference = recordReference(value, sourceId);
-    if (
-      timestamp === undefined ||
-      reference === undefined ||
-      !inWindow(timestamp, window)
-    ) {
-      return;
-    }
+    const {value, timestamp, source, metadata} = facts;
     const carbohydrates = finiteNumber(value.carbs);
-    const eventType = eventTypeOf(value);
-    const enteredBy = enteredByOf(value);
-    const externalEntryTime = entryTimestamp(value);
     if (carbohydrates !== undefined && carbohydrates > 0) {
       candidates.push({
         kind: 'carbohydrate',
-        record: reference,
+        ...source,
         snapshot: {
           kind: 'carbohydrate',
           externalCarbTime: timestamp,
-          ...(externalEntryTime === undefined ? {} : {externalEntryTime}),
+          ...facts.entryTime,
           carbohydratesGrams: carbohydrates,
-          ...(eventType === undefined ? {} : {eventType}),
-          ...(enteredBy === undefined ? {} : {enteredBy}),
+          ...metadata,
         },
-        reason: reasonFor(timestamp, referenceMs),
       });
       return;
     }
-    const insulin = finiteNumber(value.insulin);
-    if (insulin === undefined || insulin <= 0) {
-      return;
+    const treatment = supportingTreatment(facts);
+    if (treatment) {
+      candidates.push(treatment);
     }
-    candidates.push({
-      kind: 'treatment',
-      record: reference,
-      snapshot: {
-        kind: 'treatment',
-        treatmentTime: timestamp,
-        ...(externalEntryTime === undefined ? {} : {externalEntryTime}),
-        insulinUnits: insulin,
-        ...(eventType === undefined ? {} : {eventType}),
-        ...(enteredBy === undefined ? {} : {enteredBy}),
-      },
-      reason: reasonFor(timestamp, referenceMs),
-    });
   });
   return sortByReference(
     uniqueByRecordIdentity(candidates),
@@ -234,23 +234,13 @@ export const projectNightscoutActivityCandidates = (
   referenceMs: number,
 ): readonly ActivityExternalCandidate[] => {
   const candidates: ActivityExternalCandidate[] = [];
-  values.forEach(value => {
-    if (!isRecord(value)) {
+  values.forEach(raw => {
+    const facts = candidateFacts(raw, sourceId, window, referenceMs);
+    if (!facts) {
       return;
     }
-    const timestamp = eventTimestamp(value);
-    const reference = recordReference(value, sourceId);
-    if (
-      timestamp === undefined ||
-      reference === undefined ||
-      !inWindow(timestamp, window)
-    ) {
-      return;
-    }
-    const eventType = eventTypeOf(value);
-    const enteredBy = enteredByOf(value);
-    const externalEntryTime = entryTimestamp(value);
-    if (isActivityEvent(eventType)) {
+    const {value, timestamp, source, metadata} = facts;
+    if (isActivityEvent(metadata.eventType)) {
       const durationMinutes = finiteNumber(value.duration);
       const validDuration =
         durationMinutes !== undefined &&
@@ -260,37 +250,22 @@ export const projectNightscoutActivityCandidates = (
           : undefined;
       candidates.push({
         kind: 'activity',
-        record: reference,
+        ...source,
         snapshot: {
           kind: 'activity',
           startedAt: timestamp,
           ...(validDuration === undefined
             ? {}
             : {endedAt: timestamp + validDuration * 60_000}),
-          ...(eventType === undefined ? {} : {eventType}),
-          ...(enteredBy === undefined ? {} : {enteredBy}),
+          ...metadata,
         },
-        reason: reasonFor(timestamp, referenceMs),
       });
       return;
     }
-    const insulin = finiteNumber(value.insulin);
-    if (insulin === undefined || insulin <= 0) {
-      return;
+    const treatment = supportingTreatment(facts);
+    if (treatment) {
+      candidates.push(treatment);
     }
-    candidates.push({
-      kind: 'treatment',
-      record: reference,
-      snapshot: {
-        kind: 'treatment',
-        treatmentTime: timestamp,
-        ...(externalEntryTime === undefined ? {} : {externalEntryTime}),
-        insulinUnits: insulin,
-        ...(eventType === undefined ? {} : {eventType}),
-        ...(enteredBy === undefined ? {} : {enteredBy}),
-      },
-      reason: reasonFor(timestamp, referenceMs),
-    });
   });
   return sortByReference(
     uniqueByRecordIdentity(candidates),

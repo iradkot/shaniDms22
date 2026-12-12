@@ -1,3 +1,5 @@
+import {moveLocalDays, startOfLocalDay} from '../../shared/localDay';
+import {roundTo} from '../../shared/roundTo';
 import {
   buildDailyInsulinSummary,
   type DailyInsulinSourceSummary,
@@ -224,11 +226,6 @@ export class PreviousDaySummaryInputError extends Error {
   }
 }
 
-const roundTo = (value: number, digits = 2): number => {
-  const multiplier = 10 ** digits;
-  return Math.round((value + Number.EPSILON) * multiplier) / multiplier;
-};
-
 const assertFiniteTimestamp = (value: number, label: string): void => {
   if (!Number.isFinite(value)) {
     throw new PreviousDaySummaryInputError(`${label} must be finite.`);
@@ -236,16 +233,8 @@ const assertFiniteTimestamp = (value: number, label: string): void => {
 };
 
 const systemLocalCalendar: PreviousDayLocalCalendar = {
-  startOfDay: timestampMs => {
-    const value = new Date(timestampMs);
-    value.setHours(0, 0, 0, 0);
-    return value.getTime();
-  },
-  moveDays: (dayStartMs, dayDelta) => {
-    const value = new Date(dayStartMs);
-    value.setDate(value.getDate() + dayDelta);
-    return value.getTime();
-  },
+  startOfDay: startOfLocalDay,
+  moveDays: moveLocalDays,
   atHour: (dayStartMs, hour) => {
     const value = new Date(dayStartMs);
     value.setHours(hour, 0, 0, 0);

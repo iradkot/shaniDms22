@@ -1,3 +1,9 @@
+import {formatSigned} from './comparisonFormatters';
+import {
+  diffNullable,
+  hasCompleteBolusEvidenceInBothPeriods,
+  hasEnoughCoverage,
+} from './comparisonMetrics';
 import {
   AgpComparisonEvidence,
   AgpComparisonInsight,
@@ -8,44 +14,48 @@ export function analyzeMealComparisons(
   evidence: AgpComparisonEvidence,
 ): AgpComparisonInsight[] {
   return evidence.meals
+    .map(mealChanges)
     .filter(hasMealSignal)
     .sort((a, b) => mealScore(b) - mealScore(a))
     .slice(0, 3)
-    .map(meal => buildMealInsight(meal, evidence));
+    .map(changes => buildMealInsight(changes, evidence));
 }
 
-function hasMealSignal(meal: AgpMealComparison) {
+function mealChanges(meal: AgpMealComparison) {
+  return {
+    meal,
+    riseDelta: diffNullable(meal.currentAvgRise, meal.previousAvgRise),
+    peakDelta: diffNullable(meal.currentAvgPeak, meal.previousAvgPeak),
+    timingDelta: diffNullable(
+      meal.currentAvgBolusMinutesBefore,
+      meal.previousAvgBolusMinutesBefore,
+    ),
+  };
+}
+
+type MealChanges = ReturnType<typeof mealChanges>;
+
+function hasMealSignal({meal, riseDelta, peakDelta, timingDelta}: MealChanges) {
   if (meal.currentCount < 3 || meal.previousCount < 3) {
     return false;
   }
   return (
-    Math.abs(diff(meal.currentAvgRise, meal.previousAvgRise) ?? 0) >= 25 ||
-    Math.abs(diff(meal.currentAvgPeak, meal.previousAvgPeak) ?? 0) >= 25 ||
-    Math.abs(
-      diff(
-        meal.currentAvgBolusMinutesBefore,
-        meal.previousAvgBolusMinutesBefore,
-      ) ?? 0,
-    ) >= 12
+    Math.abs(riseDelta ?? 0) >= 25 ||
+    Math.abs(peakDelta ?? 0) >= 25 ||
+    Math.abs(timingDelta ?? 0) >= 12
   );
 }
 
 function buildMealInsight(
-  meal: AgpMealComparison,
+  {meal, riseDelta, peakDelta, timingDelta}: MealChanges,
   evidence: AgpComparisonEvidence,
 ): AgpComparisonInsight {
-  const riseDelta = diff(meal.currentAvgRise, meal.previousAvgRise);
-  const peakDelta = diff(meal.currentAvgPeak, meal.previousAvgPeak);
-  const timingDelta = diff(
-    meal.currentAvgBolusMinutesBefore,
-    meal.previousAvgBolusMinutesBefore,
-  );
   const worse = (riseDelta ?? peakDelta ?? 0) > 0;
   const labelHe = mealLabel(meal.mealType, 'he');
   const labelEn = mealLabel(meal.mealType, 'en');
-  const completeBolusEvidence =
-    evidence.dataQuality.currentBolusEvidenceComplete &&
-    evidence.dataQuality.previousBolusEvidenceComplete;
+  const completeBolusEvidence = hasCompleteBolusEvidenceInBothPeriods(
+    evidence.dataQuality,
+  );
 
   const possibleDriversHe = completeBolusEvidence
     ? [
@@ -144,22 +154,15 @@ function mealConfidence(
   evidence: AgpComparisonEvidence,
 ) {
   const enoughMeals = meal.currentCount >= 6 && meal.previousCount >= 6;
-  const enoughCoverage =
-    evidence.dataQuality.currentCoveragePct >= 70 &&
-    evidence.dataQuality.previousCoveragePct >= 70;
+  const enoughCoverage = hasEnoughCoverage(evidence.dataQuality);
   return enoughMeals && enoughCoverage ? 'medium' : 'low';
 }
 
-function mealScore(meal: AgpMealComparison) {
+function mealScore({riseDelta, peakDelta, timingDelta}: MealChanges) {
   return (
-    Math.abs(diff(meal.currentAvgRise, meal.previousAvgRise) ?? 0) +
-    Math.abs(diff(meal.currentAvgPeak, meal.previousAvgPeak) ?? 0) +
-    Math.abs(
-      diff(
-        meal.currentAvgBolusMinutesBefore,
-        meal.previousAvgBolusMinutesBefore,
-      ) ?? 0,
-    )
+    Math.abs(riseDelta ?? 0) +
+    Math.abs(peakDelta ?? 0) +
+    Math.abs(timingDelta ?? 0)
   );
 }
 
@@ -180,15 +183,6 @@ function mealLabel(
     snack: 'Snacks',
   };
   return language === 'he' ? he[mealType] : en[mealType];
-}
-
-function diff(current: number | null, previous: number | null) {
-  return current == null || previous == null ? null : current - previous;
-}
-
-function formatSigned(value: number) {
-  const rounded = Math.abs(value) >= 10 ? value.toFixed(0) : value.toFixed(1);
-  return `${value > 0 ? '+' : ''}${rounded}`;
 }
 
 function formatNullable(value: number | null) {

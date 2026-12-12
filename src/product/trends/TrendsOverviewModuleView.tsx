@@ -1,26 +1,14 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import React from 'react';
+import {Pressable, StyleSheet, Text, View} from 'react-native';
+import type {TrendsPeriod} from '../../modules/trends';
 import {
-  ActivityIndicator,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import type {
-  MatchedPeriodComparison,
-  TrendsDataSource,
-  TrendsPeriod,
-  TrendsRangeThresholds,
-} from '../../modules/trends';
-import {
-  buildMatchedPeriodComparison,
-  buildTrendsEvidenceMetadata,
-  previousMatchedPeriod,
-} from '../../modules/trends';
+  RANGE_DAYS,
+  useMatchedPeriods,
+  type MatchedPeriodOptions,
+} from './useMatchedPeriods';
 import type {DestinationLocale} from '../destinations';
 import {ProductPage, ProductSection, productUiTokens} from '../ui';
 import {TrendsEvidenceMetadataView} from './TrendsEvidenceMetadataView';
-import {buildDailyTrends, type TrendsDaySummary} from './buildDailyTrends';
 import {
   TrendsComparisonCard,
   TrendsDailyCard,
@@ -29,121 +17,33 @@ import {
   trendsDateLabel,
 } from './TrendsOverviewCards';
 import {TRENDS_OVERVIEW_COPY} from './trendsOverviewCopy';
+import {DayRangeSelector} from './DayRangeSelector';
+import {TrendsLoadState} from './TrendsLoadState';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-const DEFAULT_SAMPLE_INTERVAL_MS = 5 * 60 * 1000;
-const RANGE_DAYS = [7, 14, 30] as const;
-type RangeDays = (typeof RANGE_DAYS)[number];
-
-type LoadState =
-  | {readonly kind: 'loading'}
-  | {readonly kind: 'error'; readonly message: string}
-  | {
-      readonly kind: 'ready';
-      readonly comparison: MatchedPeriodComparison;
-      readonly days: readonly TrendsDaySummary[];
-    };
-
-export interface TrendsOverviewModuleViewProps {
+export interface TrendsOverviewModuleViewProps extends MatchedPeriodOptions {
   readonly locale: DestinationLocale;
-  readonly dataSource: TrendsDataSource;
-  readonly thresholds: TrendsRangeThresholds;
   readonly onOpenHypoInvestigation: (period: TrendsPeriod) => void;
-  readonly expectedSampleIntervalMs?: number;
-  readonly now?: () => number;
   readonly showGri?: boolean;
-  readonly timeZoneOffsetMinutes?: number;
 }
 
-const systemNow = (): number => Date.now();
-const systemTimeZoneOffsetMinutes = (): number =>
-  -new Date().getTimezoneOffset();
-export const TrendsOverviewModuleView = ({
-  locale,
-  dataSource,
-  thresholds,
-  onOpenHypoInvestigation,
-  expectedSampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS,
-  now = systemNow,
-  showGri = false,
-  timeZoneOffsetMinutes = systemTimeZoneOffsetMinutes(),
-}: TrendsOverviewModuleViewProps) => {
+export const TrendsOverviewModuleView = (
+  props: TrendsOverviewModuleViewProps,
+) => {
+  const {locale, thresholds, onOpenHypoInvestigation, showGri = false} = props;
   const copy = TRENDS_OVERVIEW_COPY[locale];
   const rtl = locale === 'he';
-  const [rangeDays, setRangeDays] = useState<RangeDays>(14);
-  const [reload, setReload] = useState(0);
-  const [state, setState] = useState<LoadState>({kind: 'loading'});
-  const requestSequence = useRef(0);
-  const currentPeriod = useMemo<TrendsPeriod>(() => {
-    const endMs = now();
-    return {startMs: endMs - rangeDays * DAY_MS, endMs};
-  }, [now, rangeDays]);
-
-  useEffect(() => {
-    const request = requestSequence.current + 1;
-    requestSequence.current = request;
-    let active = true;
-    const previousPeriod = previousMatchedPeriod(currentPeriod);
-    setState({kind: 'loading'});
-    Promise.all([
-      dataSource.loadGlucoseSamples(currentPeriod),
-      dataSource.loadGlucoseSamples(previousPeriod),
-    ])
-      .then(([currentSamples, previousSamples]) => {
-        if (!active || requestSequence.current !== request) {
-          return;
-        }
-        setState({
-          kind: 'ready',
-          days: buildDailyTrends({
-            period: currentPeriod,
-            expectedSampleIntervalMs,
-            thresholds,
-            samples: currentSamples,
-            timeZoneOffsetMinutes,
-          }),
-          comparison: buildMatchedPeriodComparison({
-            current: {
-              period: currentPeriod,
-              expectedSampleIntervalMs,
-              thresholds,
-              samples: currentSamples,
-              timeZoneOffsetMinutes,
-            },
-            previous: {
-              period: previousPeriod,
-              expectedSampleIntervalMs,
-              thresholds,
-              samples: previousSamples,
-              timeZoneOffsetMinutes,
-            },
-          }),
-        });
-      })
-      .catch(error => {
-        if (!active || requestSequence.current !== request) {
-          return;
-        }
-        setState({
-          kind: 'error',
-          message:
-            error instanceof Error && error.message.trim().length > 0
-              ? error.message
-              : copy.failed,
-        });
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    copy.failed,
+  const {
+    rangeDays,
+    setRangeDays,
     currentPeriod,
-    dataSource,
-    expectedSampleIntervalMs,
-    reload,
-    thresholds,
     timeZoneOffsetMinutes,
-  ]);
+    retry,
+    state,
+  } = useMatchedPeriods({
+    ...props,
+    errorMessage: copy.failed,
+    includeDailyTrends: true,
+  });
 
   const current = state.kind === 'ready' ? state.comparison.current : undefined;
   const qualityMessage =
@@ -162,30 +62,15 @@ export const TrendsOverviewModuleView = ({
       testID="trends-overview-view"
       title={copy.title}>
       <View style={styles.periodCard}>
-        <View style={[styles.rangeSelector, rtl && styles.rowReverse]}>
-          {RANGE_DAYS.map(days => (
-            <Pressable
-              accessibilityRole="tab"
-              aria-selected={days === rangeDays}
-              accessibilityState={{selected: days === rangeDays}}
-              key={days}
-              onPress={() => setRangeDays(days)}
-              style={({pressed}) => [
-                styles.rangeButton,
-                days === rangeDays && styles.rangeButtonSelected,
-                pressed && styles.pressed,
-              ]}
-              testID={`trends-range-${days}`}>
-              <Text
-                style={[
-                  styles.rangeButtonText,
-                  days === rangeDays && styles.rangeButtonTextSelected,
-                ]}>
-                {days} {copy.days}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
+        <DayRangeSelector
+          options={RANGE_DAYS}
+          selected={rangeDays}
+          onSelect={setRangeDays}
+          daysLabel={copy.days}
+          rtl={rtl}
+          testIDPrefix="trends-range"
+          segmented
+        />
         <Text style={[styles.periodDates, rtl && styles.rtlText]}>
           {trendsDateLabel(
             currentPeriod.startMs,
@@ -197,31 +82,14 @@ export const TrendsOverviewModuleView = ({
         </Text>
       </View>
 
-      {state.kind === 'loading' ? (
-        <View style={styles.stateCard} testID="trends-overview-loading">
-          <ActivityIndicator color={productUiTokens.colors.action} />
-          <Text style={[styles.stateText, rtl && styles.rtlText]}>
-            {copy.loading}
-          </Text>
-        </View>
-      ) : state.kind === 'error' ? (
-        <View style={styles.stateCard} testID="trends-overview-error">
-          <Text style={[styles.errorText, rtl && styles.rtlText]}>
-            {copy.failed}
-          </Text>
-          <Text style={[styles.stateText, rtl && styles.rtlText]}>
-            {state.message}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setReload(value => value + 1)}
-            style={({pressed}) => [
-              styles.retryButton,
-              pressed && styles.pressed,
-            ]}>
-            <Text style={styles.retryText}>{copy.retry}</Text>
-          </Pressable>
-        </View>
+      {state.kind !== 'ready' ? (
+        <TrendsLoadState
+          state={state}
+          copy={copy}
+          rtl={rtl}
+          testIDPrefix="trends-overview"
+          onRetry={retry}
+        />
       ) : (
         <>
           <View style={styles.coverageCard}>
@@ -399,21 +267,7 @@ export const TrendsOverviewModuleView = ({
           <ProductSection locale={locale} title={copy.evidence}>
             <TrendsEvidenceMetadataView
               locale={locale}
-              metadata={buildTrendsEvidenceMetadata({
-                period: state.comparison.current.period,
-                coveragePercent: state.comparison.current.coveragePercent,
-                coverageQuality: state.comparison.current.coverageQuality,
-                daysWithData: state.comparison.current.daysWithData,
-                expectedSampleIntervalMs,
-                lastReadingTimestampMs:
-                  state.comparison.current.lastReadingTimestampMs,
-                targetRange: {
-                  minMgDl: thresholds.targetMinMgDl,
-                  maxMgDl: thresholds.targetMaxMgDl,
-                },
-                timeZoneOffsetMinutes:
-                  state.comparison.current.timeZoneOffsetMinutes,
-              })}
+              metadata={state.evidence}
             />
             {state.comparison.current.excludedSampleCount > 0 ||
             state.comparison.current.duplicateSampleCount > 0 ? (
@@ -438,48 +292,13 @@ const styles = StyleSheet.create({
   ltrText: {writingDirection: 'ltr'},
   pressed: {opacity: productUiTokens.opacity.pressed},
   periodCard: {marginTop: 22},
-  rangeSelector: {
-    flexDirection: 'row',
-    backgroundColor: '#EAF0F4',
-    borderRadius: 16,
-    padding: 4,
-    gap: 4,
-  },
-  rangeButton: {
-    alignItems: 'center',
-    borderRadius: 12,
-    justifyContent: 'center',
-    flex: 1,
-    minHeight: 46,
-    paddingHorizontal: 8,
-  },
-  rangeButtonSelected: {backgroundColor: '#255E7F'},
-  rangeButtonText: {color: '#536C7D', fontWeight: '700', fontSize: 14},
-  rangeButtonTextSelected: {color: '#FFFFFF'},
   periodDates: {color: '#536C7D', fontSize: 12, marginTop: 12},
-  stateCard: {
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    marginTop: 16,
-    padding: 24,
-  },
   stateText: {
     color: productUiTokens.colors.textMuted,
     fontSize: 14,
     lineHeight: 20,
     marginTop: 8,
   },
-  errorText: {color: productUiTokens.colors.danger, fontWeight: '700'},
-  retryButton: {
-    backgroundColor: productUiTokens.colors.action,
-    borderRadius: 16,
-    marginTop: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    minHeight: 44,
-  },
-  retryText: {color: productUiTokens.colors.actionText, fontWeight: '700'},
   coverageCard: {
     backgroundColor: '#F2F7F5',
     borderColor: '#DFEAE4',

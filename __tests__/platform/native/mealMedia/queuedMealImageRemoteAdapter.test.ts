@@ -1,9 +1,9 @@
 import {
+  createQueuedMealImageRemoteAdapter,
   DurableMealImageDeletionQueue,
   type MealImageRemoteAdapter,
   type MealImageStringStore,
 } from '../../../../src/modules/mealMedia';
-import {createQueuedMealImageRemoteAdapter} from '../../../../src/platform/native/mealMedia/queuedMealImageRemoteAdapter';
 
 const OBJECT_PATH =
   'users/owner-1/workspaces/workspace-1/mealImages/meal-1/image_1234567890abcdef1234567890abcdef.jpg';

@@ -20,6 +20,7 @@ import type {DestinationLocale} from '../destinations';
 import type {DestinationFocus} from '../shell';
 import {ProductPage, productUiTokens} from '../ui';
 import type {LoopChangesModuleRuntime} from './runtime';
+import {formatDateTime} from '../time/formatEventTime';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_HISTORY_DAYS = 90;
@@ -148,18 +149,6 @@ const startOfLocalDay = (timestampMs: number): number => {
   date.setHours(0, 0, 0, 0);
   return date.getTime();
 };
-
-const formatDateTime = (
-  timestampMs: number,
-  locale: DestinationLocale,
-): string =>
-  new Intl.DateTimeFormat(locale === 'he' ? 'he-IL' : 'en-GB', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(timestampMs));
 
 const formatValue = (
   value: LoopSettingValue,

@@ -1,3 +1,5 @@
+import {largestSampleGapMs} from '../../shared/sampleGaps';
+import {roundTo} from '../../shared/roundTo';
 import type {
   TrendsCoverageQuality,
   TrendsDurationQuality,
@@ -16,9 +18,8 @@ export class TrendsOverviewInputError extends Error {
   }
 }
 
-export interface PreparedTrendsSampleSet {
-  readonly validSamples: readonly TrendsGlucoseSample[];
-  readonly valuesMgDl: readonly number[];
+export interface TrendsSampleQuality {
+  readonly daysWithData: number;
   readonly validSampleCount: number;
   readonly excludedSampleCount: number;
   readonly duplicateSampleCount: number;
@@ -31,16 +32,17 @@ export interface PreparedTrendsSampleSet {
   readonly lastReadingTimestampMs: number | undefined;
 }
 
+export interface PreparedTrendsSampleSet
+  extends Omit<TrendsSampleQuality, 'daysWithData'> {
+  readonly validSamples: readonly TrendsGlucoseSample[];
+  readonly valuesMgDl: readonly number[];
+}
+
 export interface PrepareTrendsSampleSetInput {
   readonly period: TrendsPeriod;
   readonly expectedSampleIntervalMs: number;
   readonly samples: readonly TrendsGlucoseSample[];
 }
-
-const roundTo = (value: number, digits = 2): number => {
-  const multiplier = 10 ** digits;
-  return Math.round((value + Number.EPSILON) * multiplier) / multiplier;
-};
 
 export const assertTrendsPeriod = (period: TrendsPeriod): void => {
   if (!Number.isFinite(period.startMs) || !Number.isFinite(period.endMs)) {
@@ -59,6 +61,65 @@ export const assertTrendsSampleInterval = (intervalMs: number): void => {
       'Expected sample interval must be positive.',
     );
   }
+};
+
+export const assertTrendsTimeZoneOffset = (minutes: number): void => {
+  if (!Number.isInteger(minutes) || Math.abs(minutes) > 14 * 60) {
+    throw new TrendsOverviewInputError(
+      'The time-zone offset must be a whole number of minutes between -840 and 840.',
+    );
+  }
+};
+
+/** Fixed offsets are used for Trends charts, independent of the host timezone. */
+export const countDaysWithData = (
+  samples: readonly TrendsGlucoseSample[],
+  offsetMinutes: number,
+): number => {
+  const offsetMs = offsetMinutes * 60_000;
+  const days = new Set<number>();
+  for (const sample of samples) {
+    days.add(Math.floor((sample.timestampMs + offsetMs) / 86_400_000));
+  }
+  return days.size;
+};
+
+export const trendsSampleQuality = (
+  prepared: PreparedTrendsSampleSet,
+  offsetMinutes: number,
+): TrendsSampleQuality => ({
+  daysWithData: countDaysWithData(prepared.validSamples, offsetMinutes),
+  validSampleCount: prepared.validSampleCount,
+  excludedSampleCount: prepared.excludedSampleCount,
+  duplicateSampleCount: prepared.duplicateSampleCount,
+  expectedSampleCount: prepared.expectedSampleCount,
+  coveragePercent: prepared.coveragePercent,
+  coverageQuality: prepared.coverageQuality,
+  durationQuality: prepared.durationQuality,
+  interpretationQuality: prepared.interpretationQuality,
+  largestGapMs: prepared.largestGapMs,
+  lastReadingTimestampMs: prepared.lastReadingTimestampMs,
+});
+
+/** Sample-count coverage for a half-open interval, distinct from elapsed coverage. */
+export const sampleCoverage = (
+  count: number,
+  durationMs: number,
+  intervalMs: number,
+) => {
+  const expectedSampleCount = Math.max(1, Math.ceil(durationMs / intervalMs));
+  const rawCoveragePercent = Math.min(100, (count / expectedSampleCount) * 100);
+  const coverageQuality: TrendsCoverageQuality =
+    count === 0
+      ? 'no-data'
+      : rawCoveragePercent >= MINIMUM_ADEQUATE_COVERAGE_PERCENT
+      ? 'adequate'
+      : 'low';
+  return {
+    expectedSampleCount,
+    coveragePercent: roundTo(rawCoveragePercent),
+    coverageQuality,
+  };
 };
 
 /**
@@ -99,21 +160,11 @@ export const prepareTrendsSampleSet = (
   );
   const valuesMgDl = validSamples.map(sample => sample.valueMgDl);
   const periodDurationMs = input.period.endMs - input.period.startMs;
-  const expectedSampleCount = Math.max(
-    1,
-    Math.ceil(periodDurationMs / input.expectedSampleIntervalMs),
+  const coverage = sampleCoverage(
+    validSamples.length,
+    periodDurationMs,
+    input.expectedSampleIntervalMs,
   );
-  const rawCoveragePercent = Math.min(
-    100,
-    (validSamples.length / expectedSampleCount) * 100,
-  );
-  const coveragePercent = roundTo(rawCoveragePercent);
-  const coverageQuality: TrendsCoverageQuality =
-    validSamples.length === 0
-      ? 'no-data'
-      : rawCoveragePercent >= MINIMUM_ADEQUATE_COVERAGE_PERCENT
-      ? 'adequate'
-      : 'low';
   const durationQuality: TrendsDurationQuality =
     periodDurationMs >= MINIMUM_REPRESENTATIVE_DURATION_MS
       ? 'representative'
@@ -121,24 +172,10 @@ export const prepareTrendsSampleSet = (
   const interpretationQuality: TrendsInterpretationQuality =
     validSamples.length === 0
       ? 'no-data'
-      : coverageQuality === 'adequate' && durationQuality === 'representative'
+      : coverage.coverageQuality === 'adequate' &&
+        durationQuality === 'representative'
       ? 'representative'
       : 'partial';
-
-  let largestGapMs: number | undefined;
-  if (validSamples.length > 0) {
-    largestGapMs = validSamples[0]!.timestampMs - input.period.startMs;
-    for (let index = 1; index < validSamples.length; index += 1) {
-      largestGapMs = Math.max(
-        largestGapMs,
-        validSamples[index]!.timestampMs - validSamples[index - 1]!.timestampMs,
-      );
-    }
-    largestGapMs = Math.max(
-      largestGapMs,
-      input.period.endMs - validSamples[validSamples.length - 1]!.timestampMs,
-    );
-  }
 
   return {
     validSamples,
@@ -146,12 +183,14 @@ export const prepareTrendsSampleSet = (
     validSampleCount: validSamples.length,
     excludedSampleCount,
     duplicateSampleCount,
-    expectedSampleCount,
-    coveragePercent,
-    coverageQuality,
+    ...coverage,
     durationQuality,
     interpretationQuality,
-    largestGapMs,
+    largestGapMs: largestSampleGapMs(
+      validSamples,
+      input.period.startMs,
+      input.period.endMs,
+    ),
     lastReadingTimestampMs:
       validSamples.length > 0
         ? validSamples[validSamples.length - 1]!.timestampMs

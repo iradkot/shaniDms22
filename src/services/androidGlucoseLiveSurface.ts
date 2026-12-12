@@ -1,3 +1,5 @@
+import {finiteNumber} from '../modules/shared/values';
+import {glucoseDirection} from '../utils/glucose/direction';
 import {NativeModules, Platform} from 'react-native';
 
 import {BgSample} from 'app/types/day_bgs.types';
@@ -15,27 +17,7 @@ type GlucoseNativeModule = {
     accountBaseUrl: string,
     snapshotJson: string,
   ) => void;
-  updateLiveSurface: (
-    value: number,
-    trend: string,
-    timestampMs: number,
-    iob: number,
-    cob: number,
-    totalBasal: number,
-    totalBolus: number,
-    basalBolusRatio: number,
-    totalInsulin: number,
-    tir: number,
-    projected1: number,
-    projected2: number,
-    projected3: number,
-    low: number,
-    high: number,
-    iobTimestampMs: number,
-    cobTimestampMs: number,
-    sourceBaseUrl: string,
-    configurationRevision: number,
-  ) => void;
+  updateLiveSurface: (...args: AndroidGlucoseWidgetUpdateArgs) => void;
   deleteAccountData?: (ownerUserId: string, sourceIdentities: readonly string[]) => Promise<void>;
   clearLiveSurface: () => void;
   setWidgetThresholds: (low: number, high: number) => void;
@@ -117,12 +99,6 @@ export function publishAndroidGlucoseForecast(
   }
 }
 
-function finiteNumber(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value)
-    ? value
-    : undefined;
-}
-
 export function calculateWidgetTir(
   samples: BgSample[] | undefined,
   thresholds?: RangeThresholds,
@@ -149,27 +125,6 @@ export function calculateWidgetTir(
   return total > 0 ? Math.round((inRange / total) * 100) : undefined;
 }
 
-function trendToSymbol(direction?: string): string {
-  switch (direction) {
-    case 'DoubleUp':
-      return '⇈';
-    case 'SingleUp':
-      return '↑';
-    case 'FortyFiveUp':
-      return '↗';
-    case 'Flat':
-      return '→';
-    case 'FortyFiveDown':
-      return '↘';
-    case 'SingleDown':
-      return '↓';
-    case 'DoubleDown':
-      return '⇊';
-    default:
-      return '•';
-  }
-}
-
 export function buildAndroidGlucoseWidgetUpdateArgs(
   snapshot?: GlucoseWidgetSnapshot | null,
   thresholds?: RangeThresholds,
@@ -187,7 +142,9 @@ export function buildAndroidGlucoseWidgetUpdateArgs(
   }
 
   const value = Math.round(sgv);
-  const trend = trendToSymbol(sample.direction);
+  const symbol = glucoseDirection(sample.direction)?.symbol;
+  // The compact native surface uses a single glyph for a double arrow.
+  const trend = symbol === '↑↑' ? '⇈' : symbol === '↓↓' ? '⇊' : symbol ?? '•';
   const timestampMs = finiteNumber(sample.date);
   if (timestampMs === undefined || timestampMs <= 0 || timestampMs > nowMs) {
     return;

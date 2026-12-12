@@ -6,13 +6,12 @@ import {
   stat,
   unlink,
 } from '@dr.pogodin/react-native-fs';
-import type {MealImageFileAdapter} from '../../../modules/mealMedia';
+import {isMealImageObjectName, type MealImageFileAdapter} from '../../../modules/mealMedia';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {getApp} from '@react-native-firebase/app';
 import {getAuth} from '@react-native-firebase/auth';
 
 const DIRECTORY = `${DocumentDirectoryPath}/meal-images`;
-const OBJECT_NAME = /^image_[0-9a-f]{32}\.(?:jpg|png|webp|heic|heif)$/;
 
 const blockedOwners = new Set<string>();
 const stageTails = new Map<string, Promise<void>>();
@@ -66,7 +65,7 @@ const managedFilePathFromUri = (uri: string): string => {
   const prefix = `${DIRECTORY}/`;
   if (
     !path.startsWith(prefix) ||
-    !OBJECT_NAME.test(path.slice(prefix.length))
+    !isMealImageObjectName(path.slice(prefix.length))
   ) {
     throw new Error('The Meal Image local URI is not managed by the app.');
   }
@@ -80,7 +79,7 @@ export const createReactNativeFsMealImageFileAdapter =
       if (!uid) {
         throw new Error('Sign in before saving a Meal Image.');
       }
-      if (!OBJECT_NAME.test(input.destinationName)) {
+      if (!isMealImageObjectName(input.destinationName)) {
         throw new Error('The Meal Image destination is invalid.');
       }
       await mkdir(DIRECTORY);

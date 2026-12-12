@@ -1,9 +1,9 @@
+import {glucoseDirection} from '../../../utils/glucose/direction';
 import type {JournalWorkspace} from '../../../modules/journal';
 import type {
   DayGraphActiveLoadSample,
   DayGraphBasalScheduleEntry,
   DayGraphDataSource,
-  DayGraphInsulinEvent,
   DayGraphTimelineItem,
 } from '../../../modules/dayGraph';
 import type {DailyOverviewDataSource} from '../../../modules/dailyOverview';
@@ -12,7 +12,6 @@ import {
   type PreviousDaySummaryDataSource,
 } from '../../../modules/previousDaySummary';
 import {
-  buildTherapyContextSnapshot,
   type TherapyContextDataSource,
   type TrendsDataSource,
   type TrendsRangeThresholds,
@@ -29,7 +28,7 @@ import {
   createBrowserInvestigationDataSources,
   type BrowserInvestigationDataSources,
 } from './browserInvestigationDataSources';
-import {projectNightscoutTherapyContext} from '../../nightscout/therapyContextProjection';
+import {buildNightscoutTherapyContext} from '../../nightscout/therapyContextProjection';
 import {mapNightscoutTreatmentsToInsulinDataEntries} from '../../../utils/nightscoutTreatments.utils';
 import {
   createRecordedInsulinDataSource,
@@ -37,10 +36,10 @@ import {
 } from '../../../services/insulin/createRecordedInsulinDataSource';
 import {buildEstimatedBasalProfileHistoryFromSchedules} from '../../../services/insulin/estimatedBasalProfile';
 import {
-  buildRecordedInsulinSummary,
   deduplicateInsulinRecords,
   getFinalizedTreatmentInsulinUnits,
 } from '../../../services/insulin/recordedInsulin';
+import {projectDayGraphInsulinEvents} from '../../nightscout/dayGraphInsulinEvents';
 import {loadCalendarGlucoseRange} from '../../nightscout/loadCalendarGlucoseRange';
 import type {CurrentDataSource} from '../../../modules/currentData';
 import {
@@ -159,54 +158,6 @@ const activeLoadSamples = (
       : {basalIobUnits: value.basalIobUnits}),
     ...(value.cobGrams === undefined ? {} : {cobGrams: value.cobGrams}),
   }));
-
-const insulinEvents = (
-  values: readonly BrowserNightscoutTreatment[],
-  observedAtMs: number,
-): readonly DayGraphInsulinEvent[] => {
-  const result: DayGraphInsulinEvent[] = [];
-  mapNightscoutTreatmentsToInsulinDataEntries(
-    [...values],
-    observedAtMs,
-  ).forEach(entry => {
-    if (entry.type === 'bolus') {
-      const timestampMs = Date.parse(entry.timestamp ?? '');
-      if (entry.amount !== undefined && Number.isFinite(timestampMs)) {
-        result.push({kind: 'bolus', timestampMs, units: entry.amount});
-      }
-      return;
-    }
-    const startMs = Date.parse(entry.startTime ?? entry.timestamp ?? '');
-    if (!Number.isFinite(startMs)) {
-      return;
-    }
-    const explicitEndMs = Date.parse(entry.endTime ?? '');
-    const durationEndMs =
-      entry.duration === undefined
-        ? Number.NaN
-        : startMs + entry.duration * MINUTE_MS;
-    const endMs = Number.isFinite(explicitEndMs)
-      ? explicitEndMs
-      : durationEndMs;
-    if (entry.type === 'tempBasal') {
-      if (entry.rate !== undefined && Number.isFinite(endMs)) {
-        result.push({
-          kind: 'temp-basal',
-          startMs,
-          endMs,
-          rateUnitsPerHour: entry.rate,
-        });
-      }
-      return;
-    }
-    result.push({
-      kind: 'suspend',
-      startMs,
-      ...(Number.isFinite(endMs) ? {endMs} : {}),
-    });
-  });
-  return result;
-};
 
 export interface BrowserNightscoutDataSources {
   readonly trends: TrendsDataSource;
@@ -380,9 +331,11 @@ export const createBrowserNightscoutDataSources = (input: {
             item.timestampMs < period.dayEndMs,
         ),
         activeLoadSamples: activeLoadSamples(deviceStatuses?.records ?? []),
-        insulinEvents: insulinEvents(
-          chartTreatments,
-          treatments?.freshness.fetchedAtMs ?? Date.now(),
+        insulinEvents: projectDayGraphInsulinEvents(
+          mapNightscoutTreatmentsToInsulinDataEntries(
+            [...chartTreatments],
+            treatments?.freshness.fetchedAtMs ?? Date.now(),
+          ),
         ),
         basalSchedule: (profile?.records[0]?.entries ??
           []) satisfies readonly DayGraphBasalScheduleEntry[],
@@ -536,54 +489,21 @@ export const createBrowserNightscoutDataSources = (input: {
         ),
       ]);
       input.client.assertCurrentSource?.();
-      if (
-        treatments.freshness.kind !== 'fresh' ||
-        treatments.complete === false
-      ) {
-        throw new Error(
-          'Therapy Context requires fresh, complete treatment history.',
-        );
-      }
       if (glucose.freshness.kind !== 'fresh' || glucose.complete === false) {
         throw new Error(
           'Therapy Context requires fresh, complete glucose history.',
         );
       }
-      const projected = projectNightscoutTherapyContext(treatments.records);
-      const timeRange = {
-        fromInclusive: period.startMs,
-        toExclusive: period.endMs,
-      };
-      const meals = input.journal.meals.getListSnapshot({timeRange}).items;
-      const activities = input.journal.activities.getListSnapshot({
-        timeRange,
-      }).items;
-      return buildTherapyContextSnapshot({
+      return buildNightscoutTherapyContext({
         period,
-        ...(input.thresholds === undefined ? {} : {
-          targetMinMgDl: input.thresholds.targetMinMgDl,
-          targetMaxMgDl: input.thresholds.targetMaxMgDl,
-        }),
+        treatmentRange: treatments,
         glucoseSamples: glucose.records.map(record => ({
           timestampMs: record.date,
           valueMgDl: record.sgv,
         })),
         sourceReliability: 'reliable',
-        treatments: projected.treatments,
-        recordedInsulin: buildRecordedInsulinSummary(
-          treatments.records,
-          period,
-          treatments.freshness.fetchedAtMs,
-        ),
-        mealStartedAtMs: meals.map(meal => meal.mealStart),
-        activities: activities.map(activity => ({
-          startedAtMs: activity.startedAt,
-          ...(activity.endedAt === undefined
-            ? {}
-            : {endedAtMs: activity.endedAt}),
-        })),
-        modeChanges: projected.modeChanges,
-        timeZoneOffsetMinutes: -new Date().getTimezoneOffset(),
+        journal: input.journal,
+        thresholds: input.thresholds,
       });
     },
   };
@@ -600,16 +520,6 @@ export const createBrowserNightscoutDataSources = (input: {
     therapyContext,
     ...investigations,
   };
-};
-
-const TREND_LABELS: Readonly<Record<string, string>> = {
-  DoubleUp: '↑↑',
-  SingleUp: '↑',
-  FortyFiveUp: '↗',
-  Flat: '→',
-  FortyFiveDown: '↘',
-  SingleDown: '↓',
-  DoubleDown: '↓↓',
 };
 
 export const loadBrowserCurrentSnapshot = async (input: {
@@ -656,7 +566,7 @@ export const loadBrowserCurrentSnapshot = async (input: {
       glucoseLabel: `${Math.round(latest.sgv)} mg/dL`,
       ...(latest.direction === undefined
         ? {}
-        : {trendLabel: TREND_LABELS[latest.direction] ?? latest.direction}),
+        : {trendLabel: glucoseDirection(latest.direction)?.symbol ?? latest.direction}),
       ...(current.iob.status !== 'fresh' || current.iob.value === null
         ? {}
         : {iobLabel: `IOB ${measurement(current.iob.value)} U`}),

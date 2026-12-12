@@ -1,3 +1,6 @@
+import {largestSampleGapMs} from '../../shared/sampleGaps';
+import {roundTo} from '../../shared/roundTo';
+
 export type EventOutcomeKind = 'meal' | 'activity';
 
 export interface EventOutcomeSubject {
@@ -96,11 +99,6 @@ const DEFAULT_MEAL_FOLLOW_UP_MS = 3 * HOUR_MS;
 const DEFAULT_ACTIVITY_FOLLOW_UP_MS = 2 * HOUR_MS;
 const MINIMUM_COVERAGE_PERCENT = 70;
 
-const round = (value: number, digits = 2): number => {
-  const multiplier = 10 ** digits;
-  return Math.round((value + Number.EPSILON) * multiplier) / multiplier;
-};
-
 const finitePositive = (value: number): boolean =>
   Number.isFinite(value) && value > 0;
 
@@ -152,7 +150,7 @@ const integratePositiveArea = (
     const rightHeight = Math.max(0, right.valueMgDl - baselineMgDl);
     area += ((leftHeight + rightHeight) / 2) * (widthMs / HOUR_MS);
   }
-  return round(area);
+  return roundTo(area);
 };
 
 const overlapsWindow = (
@@ -231,26 +229,16 @@ export const buildEventOutcome = (
         input.expectedSampleIntervalMs,
     ) + 1,
   );
-  const coveragePercent = round(
+  const coveragePercent = roundTo(
     Math.min(100, (observationSamples.length / expectedSampleCount) * 100),
   );
 
-  let largestGapMs: number | null = null;
-  if (observationSamples.length > 0) {
-    largestGapMs = Math.max(
-      0,
-      observationSamples[0]!.timestampMs - input.subject.startedAtMs,
-      observationEndMs -
-        observationSamples[observationSamples.length - 1]!.timestampMs,
-    );
-    for (let index = 1; index < observationSamples.length; index += 1) {
-      largestGapMs = Math.max(
-        largestGapMs,
-        observationSamples[index]!.timestampMs -
-          observationSamples[index - 1]!.timestampMs,
-      );
-    }
-  }
+  const largestGapMs =
+    largestSampleGapMs(
+      observationSamples,
+      input.subject.startedAtMs,
+      observationEndMs,
+    ) ?? null;
 
   const peak = observationSamples.reduce<
     EventOutcomeGlucoseSample | undefined
@@ -341,7 +329,7 @@ export const buildEventOutcome = (
       peakRiseMgDl:
         peak === undefined || baselineMgDl === null
           ? null
-          : round(peak.valueMgDl - baselineMgDl),
+          : roundTo(peak.valueMgDl - baselineMgDl),
     },
     advanced: {mealIauc0To2h: iauc},
     quality: {

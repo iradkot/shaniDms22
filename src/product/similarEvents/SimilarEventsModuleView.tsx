@@ -18,6 +18,7 @@ import type {DestinationLocale} from '../destinations';
 import type {DestinationFocus} from '../shell';
 import {ProductPage, ProductSection, productUiTokens} from '../ui';
 import type {SimilarEventsModuleRuntime} from './runtime';
+import {formatDateTime} from '../time/formatEventTime';
 
 const MINUTE_MS = 60 * 1000;
 const DEFAULT_SAMPLE_INTERVAL_MS = 5 * MINUTE_MS;
@@ -138,18 +139,6 @@ const focusedPeriod = (
   focus.endMs > focus.startMs
     ? {startMs: focus.startMs, endMs: focus.endMs}
     : undefined;
-
-const formatDateTime = (
-  timestampMs: number,
-  locale: DestinationLocale,
-): string =>
-  new Intl.DateTimeFormat(locale === 'he' ? 'he-IL' : 'en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(timestampMs));
 
 const eventTitle = (
   event: ObservedGlucoseEvent,

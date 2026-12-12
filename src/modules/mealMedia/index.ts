@@ -10,6 +10,9 @@ export type {
 export {
   buildMealImageObjectPath,
   isManagedMealImageObjectPath,
+  isMealImageObjectName,
+  MEAL_IMAGE_EXTENSIONS,
+  mealImageObjectMetadata,
   mealImageStorageUri,
   parseMealImageObjectPath,
 } from './objectPath';
@@ -17,3 +20,4 @@ export type {MealImageObjectPathParts} from './objectPath';
 export {OfflineFirstMealImageStore} from './offlineFirstMealImageStore';
 export {DurableMealImageDeletionQueue} from './deletionQueue';
 export type {MealImageStringStore} from './deletionQueue';
+export {createQueuedMealImageRemoteAdapter} from './queuedMealImageRemoteAdapter';

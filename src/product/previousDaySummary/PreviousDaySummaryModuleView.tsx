@@ -27,7 +27,7 @@ import {
 import type {TrendsRangeThresholds} from '../../modules/trends';
 import {DAILY_OVERVIEW_COPY} from '../dailyOverview/copy';
 import {
-  formatDailyValue,
+  formatInsulinUnits,
   recordedInsulinDisplay,
 } from '../dailyOverview/dailyOverviewPresentation';
 import type {DestinationLocale} from '../destinations';
@@ -39,6 +39,7 @@ import {
   ResponsiveGrid,
   productUiTokens,
 } from '../ui';
+import {formatTime} from '../time/formatEventTime';
 
 const MINUTE_MS = 60 * 1000;
 const DEFAULT_SAMPLE_INTERVAL_MS = 5 * MINUTE_MS;
@@ -258,12 +259,6 @@ const eventAccent = (event: PreviousDaySummaryEvent): string => {
   }
 };
 
-const formatClock = (timestampMs: number, locale: DestinationLocale): string =>
-  new Date(timestampMs).toLocaleTimeString(
-    locale === 'he' ? 'he-IL' : 'en-GB',
-    {hour: '2-digit', minute: '2-digit', hour12: false},
-  );
-
 const formatDate = (timestampMs: number, locale: DestinationLocale): string =>
   new Date(timestampMs).toLocaleDateString(
     locale === 'he' ? 'he-IL' : 'en-US',
@@ -387,8 +382,8 @@ const SegmentCard = ({
         ) : null}
       </View>
       <Text style={[styles.segmentTime, rtl && styles.rtlText]}>
-        {formatClock(segment.period.startMs, locale)}–
-        {formatClock(segment.period.endMs, locale)}
+        {formatTime(segment.period.startMs, locale)}–
+        {formatTime(segment.period.endMs, locale)}
       </Text>
       <GlucoseMetrics copy={copy} locale={locale} metrics={segment} />
     </View>
@@ -416,7 +411,7 @@ const EventRow = ({
         <View style={[styles.eventHeader, rtl && styles.rowReverse]}>
           <Text style={styles.eventKind}>{copy[event.kind]}</Text>
           <Text style={styles.eventTime}>
-            {formatClock(event.timestampMs, locale)}
+            {formatTime(event.timestampMs, locale)}
           </Text>
         </View>
         <Text style={[styles.eventTitle, rtl && styles.rtlText]}>
@@ -1087,13 +1082,13 @@ export const PreviousDaySummaryModuleView = ({
                   {estimate.estimatedTotal !== undefined ? (
                     <Metric
                       label={daily.estimatedTotal}
-                      value={`≈${formatDailyValue(estimate.estimatedTotal)} U`}
+                      value={`≈${formatInsulinUnits(estimate.estimatedTotal)}`}
                       valueTestID="previous-day-summary-insulin-estimated-total"
                     />
                   ) : null}
                   <Metric
                     label={daily.estimatedBasal}
-                    value={`≈${formatDailyValue(estimate.estimatedBasal)} U`}
+                    value={`≈${formatInsulinUnits(estimate.estimatedBasal)}`}
                     valueTestID="previous-day-summary-insulin-estimated-basal"
                   />
                   <Metric

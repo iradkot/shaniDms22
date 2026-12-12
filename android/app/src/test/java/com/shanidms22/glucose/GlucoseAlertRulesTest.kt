@@ -63,13 +63,28 @@ class GlucoseAlertRulesTest {
     assertEquals(NativeAlertDecision.INVALID_OBSERVATION, decide(rule(), 0))
   }
 
-  @Test fun `Nightscout directions and widget arrows map to rule trends`() {
-    assertEquals("double-down", nativeAlertObservationTrend("DoubleDown"))
-    assertNull(nativeAlertObservationTrend("Flat"))
+  @Test fun `widget arrows alert trends and notification symbols agree on each Nightscout reading`() {
+    val directions = listOf("DoubleDown", "SingleDown", "FortyFiveDown", "Flat", "FortyFiveUp", "SingleUp", "DoubleUp")
+    val arrows = listOf("⇊", "↓", "↘", "→", "↗", "↑", "⇈")
+    val trends = listOf("double-down", "single-down", "forty-five-down", null, "forty-five-up", "single-up", "double-up")
+    val notifications = listOf("↓↓", "↓", "↘", "→", "↗", "↑", "↑↑")
+    assertEquals(trends.filterNotNull().toSet() + "any", NATIVE_ALERT_RULE_TRENDS)
+    fun widgetArrow(direction: String) = latestWidgetBgFromEntries(JSONArray().put(
+      JSONObject().put("sgv", 110).put("date", nowMs).put("direction", direction)
+    ), nowMs)!!.trend
+    directions.forEachIndexed { index, direction ->
+      val symbol = widgetArrow(direction)
+      assertEquals(arrows[index], symbol)
+      assertEquals(direction, nativeAlertDirectionFromSymbol(" $symbol "))
+      assertEquals(trends[index], nativeAlertObservationTrend(direction))
+      assertEquals(notifications[index], notificationDirectionSymbol(direction))
+    }
+    assertEquals("•", widgetArrow("NOT COMPUTABLE"))
     assertNull(nativeAlertObservationTrend("NOT COMPUTABLE"))
-    assertEquals("SingleDown", nativeAlertDirectionFromSymbol("↓"))
-    assertEquals("DoubleUp", nativeAlertDirectionFromSymbol("⇈"))
     assertNull(nativeAlertDirectionFromSymbol("•"))
+    assertEquals("NOT COMPUTABLE", notificationDirectionSymbol("NOT COMPUTABLE"))
+    assertEquals("—", notificationDirectionSymbol(null))
+    assertEquals("—", notificationDirectionSymbol(""))
   }
 
   @Test fun `each reading is evaluated once and fires each matching rule`() {

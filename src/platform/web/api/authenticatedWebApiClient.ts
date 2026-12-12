@@ -1,3 +1,4 @@
+import {isRecord} from '../../../modules/shared/values';
 import type {BrowserFirebaseAuth} from '../auth';
 import {createRequestAbortScope} from '../../../utils/requestAbortScope';
 import {capturePrivacyAuthorization} from '../../../modules/privacy';
@@ -16,9 +17,6 @@ export interface AuthenticatedWebApiClientOptions {
   readonly fetch?: typeof globalThis.fetch;
   readonly timeoutMs?: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export class AuthenticatedWebApiClient {
   private readonly request: typeof globalThis.fetch;

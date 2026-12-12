@@ -1,3 +1,5 @@
+import {isRecord} from '../../../modules/shared/values';
+import {legacyRuleDirection, legacyRuleTrend} from '../../../utils/glucose/direction';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {sha1} from 'js-sha1';
 import {isGlucoseForecastRuleId} from '../../../modules/alerts/domain/forecastRuleIdentity';
@@ -32,44 +34,12 @@ import type {NotificationStoreScope} from '../../../services/notifications/local
 import type {
   NotificationRequest,
   NotificationResponse,
-  TrendDirectionString,
 } from '../../../types/notifications';
 
 const LEGACY_UPDATE_HISTORY_KEY = 'product:update-center:history:v1';
 const LEGACY_READ_STATE_KEY = 'product:update-center:legacy-state:v1';
 const LEGACY_RULES_KEY = 'notifications:rules:v1';
 const MAX_STORED_UPDATES = 250;
-
-const LEGACY_TO_DOMAIN_TREND: Readonly<
-  Record<TrendDirectionString, AlertRuleTrend>
-> = {
-  DoubleDown: 'double-down',
-  SingleDown: 'single-down',
-  FortyFiveDown: 'forty-five-down',
-  Flat: 'any',
-  FortyFiveUp: 'forty-five-up',
-  SingleUp: 'single-up',
-  DoubleUp: 'double-up',
-  'NOT COMPUTABLE': 'any',
-  'RATE OUT OF RANGE': 'any',
-};
-
-const DOMAIN_TO_LEGACY_TREND: Readonly<
-  Record<AlertRuleTrend, TrendDirectionString>
-> = {
-  any: 'Flat',
-  'double-down': 'DoubleDown',
-  'single-down': 'SingleDown',
-  'forty-five-down': 'FortyFiveDown',
-  'forty-five-up': 'FortyFiveUp',
-  'single-up': 'SingleUp',
-  'double-up': 'DoubleUp',
-};
-
-type UnknownRecord = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is UnknownRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isNonEmptyString = (
   value: unknown,
@@ -107,7 +77,7 @@ export const decodeLegacyAlertRule = (
   ) {
     throw new Error(`Alert rule ${rule.id} has an invalid trigger type.`);
   }
-  const trend = LEGACY_TO_DOMAIN_TREND[rule.trend];
+  const trend = legacyRuleTrend(rule.trend);
   if (!trend) {
     throw new Error(`Alert rule ${rule.id} has an unsupported trend.`);
   }
@@ -153,7 +123,7 @@ const encodeRule = (input: AlertRuleInput): NotificationRequest => {
     range_end: result.value.upperBoundMgDl,
     hour_from_in_minutes: result.value.activeFromMinute,
     hour_to_in_minutes: result.value.activeToMinute,
-    trend: DOMAIN_TO_LEGACY_TREND[result.value.trend],
+    trend: legacyRuleDirection(result.value.trend),
     ...(result.value.forecastMinutes === undefined
       ? {}
       : {forecast_minutes: result.value.forecastMinutes}),

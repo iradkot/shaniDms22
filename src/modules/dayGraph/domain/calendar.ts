@@ -1,6 +1,9 @@
+import {moveLocalDays, startOfLocalDay} from '../../shared/localDay';
+import {DEFAULT_GLUCOSE_RANGE_THRESHOLDS} from '../../settings/glucoseRanges';
 import {
   buildTrendsRangeSummary,
-  MINIMUM_ADEQUATE_COVERAGE_PERCENT,
+  DEFAULT_DAILY_CGM_INTERVAL_MS,
+  measureElapsedCoverage,
   type TrendsRangeThresholds,
 } from '../../trends';
 import type {
@@ -9,24 +12,9 @@ import type {
   DayGraphPeriod,
 } from '../contracts';
 
-export const DEFAULT_DAY_GRAPH_RANGE_THRESHOLDS: TrendsRangeThresholds = {
-  veryLowMaxMgDl: 54,
-  targetMinMgDl: 70,
-  targetMaxMgDl: 180,
-  highMaxMgDl: 250,
-};
-
-export const startOfLocalDay = (timestampMs: number): number => {
-  const date = new Date(timestampMs);
-  date.setHours(0, 0, 0, 0);
-  return date.getTime();
-};
-
-export const moveLocalDays = (timestampMs: number, days: number): number => {
-  const date = new Date(startOfLocalDay(timestampMs));
-  date.setDate(date.getDate() + days);
-  return date.getTime();
-};
+export {moveLocalDays, startOfLocalDay};
+export const DEFAULT_DAY_GRAPH_RANGE_THRESHOLDS =
+  DEFAULT_GLUCOSE_RANGE_THRESHOLDS;
 
 export const startOfLocalMonth = (timestampMs: number): number => {
   const date = new Date(startOfLocalDay(timestampMs));
@@ -47,7 +35,7 @@ export const buildDayGraphCalendar = ({
   nowMs,
   snapshot,
   thresholds = DEFAULT_DAY_GRAPH_RANGE_THRESHOLDS,
-  expectedSampleIntervalMs = 5 * 60_000,
+  expectedSampleIntervalMs = DEFAULT_DAILY_CGM_INTERVAL_MS,
 }: {
   readonly monthStartMs: number;
   readonly nowMs: number;
@@ -91,36 +79,25 @@ export const buildDayGraphCalendar = ({
         : undefined;
     const prepared = summary?.sampleSet;
     const hasData = (prepared?.validSampleCount ?? 0) > 0;
-    // Dense uploads cannot fill unrelated gaps. Count each observed interval once,
-    // cap its duration at one expected sample, and never infer glucose across gaps.
-    const observedMs =
-      prepared?.validSamples.reduce(
-        (total, sample, index, samples) =>
-          total +
-          Math.max(
-            0,
-            Math.min(
-              endMs,
-              sample.timestampMs + expectedSampleIntervalMs,
-              samples[index + 1]?.timestampMs ?? endMs,
-            ) - sample.timestampMs,
-          ),
-        0,
-      ) ?? 0;
-    const coveragePct =
-      endMs > day ? Math.round((observedMs / (endMs - day)) * 10000) / 100 : 0;
+    const coverage = prepared
+      ? measureElapsedCoverage(
+          prepared.validSamples,
+          {startMs: day, endMs},
+          expectedSampleIntervalMs,
+        )
+      : undefined;
     const verified =
       snapshot?.complete === true && snapshot.freshness.kind === 'fresh';
     days.push({
       dayStartMs: day,
       status: hasData ? 'data' : verified && day <= nowMs ? 'empty' : 'unknown',
       timeInRangePct: summary?.ranges?.targetPercent ?? null,
-      coveragePct,
+      coveragePct: coverage?.coveragePercent ?? 0,
       partial:
         hasData &&
         (!verified ||
           dayEndMs > nowMs ||
-          coveragePct < MINIMUM_ADEQUATE_COVERAGE_PERCENT),
+          coverage?.coverageQuality !== 'adequate'),
     });
   }
   return days;

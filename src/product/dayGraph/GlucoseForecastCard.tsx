@@ -12,6 +12,7 @@ import {
   forecastSourceLabel,
   type ForecastSeriesId,
 } from '../../components/charts/glucoseForecastPresentation';
+import {formatTime} from '../time/formatEventTime';
 
 const SOURCES: readonly ForecastSeriesId[] = ['loop', 'nightscout', 'personalized', 'ensemble'];
 const HORIZONS = [5, 15, 30] as const;
@@ -66,9 +67,7 @@ export const GlucoseForecastCard = ({
             <View style={styles.row} testID="glucose-forecast-summary-loop">
               {selected.map(point => (
                 <View key={point.ts} style={styles.recordedValue}>
-                  <Text style={styles.detail}>{new Date(point.ts).toLocaleTimeString(
-                    he ? 'he-IL' : 'en-GB', {hour: '2-digit', minute: '2-digit'},
-                  )}</Text>
+                  <Text style={styles.detail}>{formatTime(point.ts, locale)}</Text>
                   <Text style={[styles.recordedNumber, {color: loopColor}]}>{Math.round(point.sgv)}</Text>
                 </View>
               ))}
@@ -97,7 +96,7 @@ export const GlucoseForecastCard = ({
         <>
           <Text style={[styles.detail, he && styles.rtl]}>
             {he ? 'דקות מהקריאה האחרונה ב־' : 'Minutes from the last reading at '}
-            {new Date(snapshot!.glucoseTimestampMs).toLocaleTimeString(he ? 'he-IL' : 'en-GB', {hour: '2-digit', minute: '2-digit'})}
+            {formatTime(snapshot!.glucoseTimestampMs, locale)}
           </Text>
           <View style={styles.row}>
             <Text style={[styles.source, styles.muted]}>{he ? 'מקור' : 'Source'}</Text>

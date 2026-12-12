@@ -1,3 +1,4 @@
+import {roundTo} from '../../shared/roundTo';
 import {prepareTrendsSampleSet} from '../../trends';
 import type {
   PreparedTrendsSampleSet,
@@ -236,11 +237,6 @@ const distanceFromFocusCenter = (
     (event.startMs + event.endMs) / 2 -
       (focusPeriod.startMs + focusPeriod.endMs) / 2,
   );
-
-const roundTo = (value: number, digits = 2): number => {
-  const multiplier = 10 ** digits;
-  return Math.round((value + Number.EPSILON) * multiplier) / multiplier;
-};
 
 const localMinuteOfDay = (
   timestampMs: number,

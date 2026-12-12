@@ -1,3 +1,4 @@
+import {isRecord} from '../../../modules/shared/values';
 import type {IndexedDbKeyValueStore} from '../storage';
 
 const SESSION_KEY = 'shani.web.firebase-session.v1';
@@ -36,9 +37,6 @@ export interface BrowserFirebaseAuthOptions {
   readonly now?: () => number;
   readonly timeoutMs?: number;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const safeToken = (value: unknown): value is string =>
   typeof value === 'string' && value.length >= 20 && value.length <= 20_000;

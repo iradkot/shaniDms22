@@ -1,3 +1,5 @@
+import {DEFAULT_GLUCOSE_RANGE_THRESHOLDS} from 'app/modules/settings/glucoseRanges';
+import {buildTrendsOverview} from 'app/modules/trends/domain/overview';
 import {buildAgpProfile} from 'app/modules/trends/domain/agp';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -57,12 +59,18 @@ describe('AGP domain', () => {
         Object.freeze({timestampMs: startMs - 1, valueMgDl: 140}),
         Object.freeze({timestampMs: thirdDay, valueMgDl: Number.NaN}),
       ]);
-      const profile = buildAgpProfile({
+      const input = {
         period: {startMs, endMs},
         expectedSampleIntervalMs: HOUR_MS,
         timeZoneOffsetMinutes,
         samples,
+      };
+      const profile = buildAgpProfile(input);
+      const overview = buildTrendsOverview({
+        ...input,
+        thresholds: DEFAULT_GLUCOSE_RANGE_THRESHOLDS,
       });
+      expect(overview).toMatchObject(profile.quality);
       expect(profile.quality).toMatchObject({
         validSampleCount: 3,
         excludedSampleCount: 3,

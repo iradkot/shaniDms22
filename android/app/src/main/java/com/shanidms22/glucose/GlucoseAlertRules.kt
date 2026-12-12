@@ -79,39 +79,6 @@ internal enum class NativeAlertDecision {
   COOLDOWN,
 }
 
-internal val NATIVE_ALERT_RULE_TRENDS = setOf(
-  "any",
-  "double-down",
-  "single-down",
-  "forty-five-down",
-  "forty-five-up",
-  "single-up",
-  "double-up",
-)
-
-/** Nightscout direction to domain trend. Flat and unknown directions have no domain trend. */
-internal fun nativeAlertObservationTrend(direction: String?): String? = when (direction) {
-  "DoubleDown" -> "double-down"
-  "SingleDown" -> "single-down"
-  "FortyFiveDown" -> "forty-five-down"
-  "FortyFiveUp" -> "forty-five-up"
-  "SingleUp" -> "single-up"
-  "DoubleUp" -> "double-up"
-  else -> null
-}
-
-/** The live surface receives arrows from JavaScript; map them back to Nightscout directions. */
-internal fun nativeAlertDirectionFromSymbol(symbol: String?): String? = when (symbol?.trim()) {
-  "⇈" -> "DoubleUp"
-  "↑" -> "SingleUp"
-  "↗" -> "FortyFiveUp"
-  "→" -> "Flat"
-  "↘" -> "FortyFiveDown"
-  "↓" -> "SingleDown"
-  "⇊" -> "DoubleDown"
-  else -> null
-}
-
 private fun isMinuteInWindow(minute: Int, from: Int, to: Int): Boolean =
   if (from <= to) minute in from..to else minute >= from || minute <= to
 

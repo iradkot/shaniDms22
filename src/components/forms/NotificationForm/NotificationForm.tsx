@@ -1,10 +1,10 @@
+import {glucoseDirections} from '../../../utils/glucose/direction';
 import {Controller, useForm} from 'react-hook-form';
 import * as S from 'app/components/forms/NotificationForm/NotificationForm.styles';
 import DateTimePickerModal from 'react-native-modal-datetime-picker';
 
 import {
   NotificationRequest,
-  TrendDirectionString,
 } from 'app/types/notifications';
 import React, {MutableRefObject, useEffect, useMemo, useState} from 'react';
 import {
@@ -38,16 +38,6 @@ interface InputControllerProps {
   onSubmitEditing: () => void;
   rules: any;
 }
-
-const TREND_OPTIONS: TrendDirectionString[] = [
-  'DoubleDown',
-  'SingleDown',
-  'FortyFiveDown',
-  'Flat',
-  'FortyFiveUp',
-  'SingleUp',
-  'DoubleUp',
-];
 
 function getErrorText(type: string | undefined, label: string, language: 'en' | 'he') {
   if (!type) return '';
@@ -316,7 +306,7 @@ const NotificationForm = ({
           defaultValue="Flat"
           render={({field: {onChange, value}}) => (
             <S.TrendSelectorScroll horizontal showsHorizontalScrollIndicator={false}>
-              {TREND_OPTIONS.map(opt => (
+              {glucoseDirections.map(opt => (
                 <S.TrendOptionButton
                   key={opt}
                   selected={value === opt}

@@ -1,8 +1,9 @@
+import {isRecord, finiteNumber} from '../../../modules/shared/values';
+import {glucoseDirection} from '../../../utils/glucose/direction';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type {
   PreMealAssistanceDataSource,
   PreMealAssistanceFacts,
-  PreMealTrend,
 } from '../../../modules/preMealAssistance';
 import type {LatestNightscoutSnapshotState} from './LatestNightscoutSnapshotStateContext';
 import {selectLatestNightscoutSample} from './latestNightscoutSample';
@@ -25,12 +26,6 @@ export interface NativePreMealIntentStore {
   readonly start: (nowMs?: number) => Promise<NativePreMealIntent>;
   readonly clear: () => Promise<void>;
 }
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const finiteNumber = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
 const decodeIntent = (
   raw: unknown,
@@ -101,16 +96,6 @@ export const createNativePreMealIntentStore = ({
   };
 };
 
-const NIGHTSCOUT_TRENDS: Readonly<Record<string, PreMealTrend>> = {
-  DoubleUp: 'double-up',
-  SingleUp: 'up',
-  FortyFiveUp: 'forty-five-up',
-  Flat: 'flat',
-  FortyFiveDown: 'forty-five-down',
-  SingleDown: 'down',
-  DoubleDown: 'double-down',
-};
-
 const boundedNumber = (
   value: unknown,
   minimum: number,
@@ -135,10 +120,7 @@ const parseFacts = (
     return undefined;
   }
   const glucoseMgDl = boundedNumber(source.sgv, 20, 600);
-  const direction =
-    typeof source.direction === 'string'
-      ? NIGHTSCOUT_TRENDS[source.direction]
-      : undefined;
+  const direction = glucoseDirection(source.direction)?.preMeal;
   const iobUnits = boundedNumber(source.iob, -100, 100);
   const cobGrams = boundedNumber(source.cob, 0, 1000);
   if (

@@ -1,3 +1,4 @@
+import {finiteNumberOrNull as finiteNumber} from '../modules/shared/values';
 import type {BgSample} from 'app/types/day_bgs.types';
 
 export type ChartLoadValues = Pick<
@@ -21,10 +22,6 @@ function finiteNonNegative(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value)
     ? Math.max(0, value)
     : null;
-}
-
-function finiteNumber(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 /** A total needs an explicit reading or both components; missing is not zero. */

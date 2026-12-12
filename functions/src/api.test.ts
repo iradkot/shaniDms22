@@ -153,7 +153,7 @@ const request = (
   ...overrides,
 });
 
-const dependencies = () => {
+const dependencies = (privacy = grantedPrivacy()) => {
   const vault = new MemoryVault();
   const nightscoutVault = new MemoryNightscoutVault();
   const upstream = new FakeUpstream();
@@ -180,7 +180,7 @@ const dependencies = () => {
     nightscoutUpstream,
     upstream,
     handler: createShaniApiHandler({
-      privacy: grantedPrivacy(),
+      privacy,
       auth: {
         verify: async token => {
           assert.equal(token, TOKEN);
@@ -453,6 +453,51 @@ test('rate limiter bounds identities without evicting an active budget', () => {
   assert.equal(limiter.consume('A', '/route', 61_000), false);
 });
 
+const mealImage = {
+  version: 1,
+  provider: 'openai',
+  model: 'gpt-5-mini',
+  instruction: 'estimate carbs',
+  image: {mimeType: 'image/jpeg', base64: 'YWJj'},
+} as const;
+
+test('routes a meal image only to image analysis and returns just its result', async () => {
+  const setup = dependencies();
+  const missing = new CapturedResponse();
+  await setup.handler(request('/v1/llm/meal-image', mealImage), missing);
+  assert.equal(missing.statusCode, 409);
+  assert.deepEqual(setup.upstream.imageCalls, []);
+
+  await setup.vault.put('user-1', 'openai', 'vault-only-secret');
+  const response = new CapturedResponse();
+  await setup.handler(request('/v1/llm/meal-image', mealImage), response);
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body, {
+    version: 1,
+    provider: 'openai',
+    model: 'gpt-5-mini',
+    content: '{"carbs": 24}',
+  });
+  assert.deepEqual(setup.upstream.chatCalls, []);
+  assert.deepEqual(setup.upstream.imageCalls, [
+    {credential: 'vault-only-secret', request: mealImage},
+  ]);
+});
+
+test('withholds AI output when consent changes during the upstream call', async () => {
+  const privacy = grantedPrivacy();
+  const setup = dependencies(privacy);
+  await setup.vault.put('user-1', 'openai', 'vault-only-secret');
+  setup.upstream.analyzeMealImage = async () => {
+    privacy.readConsent = async () => null;
+    return 'withheld';
+  };
+  const response = new CapturedResponse();
+  await setup.handler(request('/v1/llm/meal-image', mealImage), response);
+  assert.equal(response.statusCode, 403);
+  assert.equal(JSON.stringify(response.body).includes('withheld'), false);
+});
+
 test('rejects oversized meal images before the provider call', async () => {
   const setup = dependencies();
   await setup.vault.put('user-1', 'openai', 'vault-only-secret');
@@ -461,11 +506,8 @@ test('rejects oversized meal images before the provider call', async () => {
 
   await setup.handler(
     request('/v1/llm/meal-image', {
-      version: 1,
-      provider: 'openai',
-      model: 'gpt-5-mini',
-      instruction: 'estimate carbs',
-      image: {mimeType: 'image/jpeg', base64: oversizedBase64},
+      ...mealImage,
+      image: {...mealImage.image, base64: oversizedBase64},
     }),
     response,
   );
@@ -502,6 +544,9 @@ test('validates and stores a raw Nightscout subject token', async () => {
   assert.equal(stored?.accessToken, rawSecret);
   assert.deepEqual(setup.nightscoutCalls.validate, [stored]);
   assert.equal(JSON.stringify(response.body).includes(rawSecret), false);
+  const status = new CapturedResponse();
+  await setup.handler(request('/v1/vault/nightscout/status'), status);
+  assert.deepEqual(status.body, response.body);
 });
 
 test('accepts master secrets and hashes with automatic detection and bare hostnames', async () => {

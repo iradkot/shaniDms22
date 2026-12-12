@@ -1,9 +1,15 @@
-import {TrendsOverviewInputError, prepareTrendsSampleSet} from './sampleSet';
+import {roundTo} from '../../shared/roundTo';
+import {largestSampleGapMs} from '../../shared/sampleGaps';
+import {
+  assertTrendsTimeZoneOffset,
+  prepareTrendsSampleSet,
+  sampleCoverage,
+  trendsSampleQuality,
+  type TrendsSampleQuality,
+} from './sampleSet';
 import type {
   TrendsCoverageQuality,
-  TrendsDurationQuality,
   TrendsGlucoseSample,
-  TrendsInterpretationQuality,
   TrendsPeriod,
 } from './overview';
 
@@ -21,19 +27,7 @@ export interface AgpHourBucket {
   readonly p90MgDl: number | undefined;
 }
 
-export interface AgpDataQuality {
-  readonly validSampleCount: number;
-  readonly excludedSampleCount: number;
-  readonly duplicateSampleCount: number;
-  readonly expectedSampleCount: number;
-  readonly coveragePercent: number;
-  readonly coverageQuality: TrendsCoverageQuality;
-  readonly durationQuality: TrendsDurationQuality;
-  readonly interpretationQuality: TrendsInterpretationQuality;
-  readonly daysWithData: number;
-  readonly largestGapMs: number | undefined;
-  readonly lastReadingTimestampMs: number | undefined;
-}
+export type AgpDataQuality = TrendsSampleQuality;
 
 export interface AgpProfile {
   readonly period: TrendsPeriod;
@@ -71,11 +65,6 @@ export interface BuildAgpProfileInput {
   readonly samples: readonly TrendsGlucoseSample[];
 }
 
-const roundTo = (value: number, digits = 2): number => {
-  const multiplier = 10 ** digits;
-  return Math.round((value + Number.EPSILON) * multiplier) / multiplier;
-};
-
 const percentile = (
   sortedValues: readonly number[],
   quantile: number,
@@ -90,19 +79,12 @@ const percentile = (
   );
 };
 
-const localTimestamp = (
-  timestampMs: number,
-  timeZoneOffsetMinutes: number,
-): number => timestampMs + timeZoneOffsetMinutes * MINUTE_MS;
-
-const localHour = (
+const localMinuteOfDay = (
   timestampMs: number,
   timeZoneOffsetMinutes: number,
 ): number => {
-  const localTimeOfDay =
-    ((localTimestamp(timestampMs, timeZoneOffsetMinutes) % DAY_MS) + DAY_MS) %
-    DAY_MS;
-  return Math.floor(localTimeOfDay / HOUR_MS);
+  const localMs = timestampMs + timeZoneOffsetMinutes * MINUTE_MS;
+  return Math.floor((((localMs % DAY_MS) + DAY_MS) % DAY_MS) / MINUTE_MS);
 };
 
 const dailyProfiles = (
@@ -124,86 +106,52 @@ const dailyProfiles = (
       const visibleStartMs = Math.max(dayStartMs, input.period.startMs);
       const visibleEndMs = Math.min(dayEndMs, input.period.endMs);
       const points: AgpDailyPoint[] = [];
-      let previousTimestampMs = visibleStartMs;
-      let largestGapMs = 0;
       while (sampleIndex < validSamples.length) {
         const sample = validSamples[sampleIndex]!;
         const timestampMs = sample.timestampMs;
         if (timestampMs >= visibleEndMs) {
           break;
         }
-        largestGapMs = Math.max(
-          largestGapMs,
-          timestampMs - previousTimestampMs,
-        );
-        previousTimestampMs = timestampMs;
         points.push({
           timestampMs,
-          minuteOfDay: Math.floor(
-            ((((timestampMs + offsetMs) % DAY_MS) + DAY_MS) % DAY_MS) /
-              MINUTE_MS,
+          minuteOfDay: localMinuteOfDay(
+            timestampMs,
+            input.timeZoneOffsetMinutes,
           ),
           valueMgDl: sample.valueMgDl,
         });
         sampleIndex++;
       }
-      largestGapMs = Math.max(largestGapMs, visibleEndMs - previousTimestampMs);
-      const expectedSampleCount = Math.max(
-        1,
-        Math.ceil(
-          (visibleEndMs - visibleStartMs) / input.expectedSampleIntervalMs,
-        ),
-      );
-      const rawCoveragePercent = (points.length / expectedSampleCount) * 100;
-      const coveragePercent = roundTo(Math.min(100, rawCoveragePercent));
-      const coverageQuality: TrendsCoverageQuality =
-        points.length === 0
-          ? 'no-data'
-          : rawCoveragePercent >= 70
-          ? 'adequate'
-          : 'low';
+      const visibleDurationMs = visibleEndMs - visibleStartMs;
       return {
         dayStartMs,
         dayEndMs,
         sampleCount: points.length,
-        expectedSampleCount,
-        coveragePercent,
-        coverageQuality,
-        largestGapMs,
+        ...sampleCoverage(
+          points.length,
+          visibleDurationMs,
+          input.expectedSampleIntervalMs,
+        ),
+        largestGapMs:
+          largestSampleGapMs(points, visibleStartMs, visibleEndMs) ??
+          visibleDurationMs,
         points,
       };
     },
   );
 };
 
-const assertInput = (input: BuildAgpProfileInput): void => {
-  if (
-    !Number.isFinite(input.timeZoneOffsetMinutes) ||
-    !Number.isInteger(input.timeZoneOffsetMinutes) ||
-    Math.abs(input.timeZoneOffsetMinutes) > 14 * 60
-  ) {
-    throw new TrendsOverviewInputError(
-      'The AGP time-zone offset must be a whole number of minutes between -840 and 840.',
-    );
-  }
-};
-
 export const buildAgpProfile = (input: BuildAgpProfileInput): AgpProfile => {
-  assertInput(input);
+  assertTrendsTimeZoneOffset(input.timeZoneOffsetMinutes);
   const prepared = prepareTrendsSampleSet(input);
   const validSamples = prepared.validSamples;
   const valuesByHour = Array.from({length: 24}, () => [] as number[]);
-  const localDays = new Set<number>();
   validSamples.forEach(sample => {
-    valuesByHour[
-      localHour(sample.timestampMs, input.timeZoneOffsetMinutes)
-    ]!.push(sample.valueMgDl);
-    localDays.add(
-      Math.floor(
-        localTimestamp(sample.timestampMs, input.timeZoneOffsetMinutes) /
-          DAY_MS,
-      ),
+    const minute = localMinuteOfDay(
+      sample.timestampMs,
+      input.timeZoneOffsetMinutes,
     );
+    valuesByHour[Math.floor(minute / 60)]!.push(sample.valueMgDl);
   });
 
   const buckets = valuesByHour.map((values, hour): AgpHourBucket => {
@@ -233,19 +181,7 @@ export const buildAgpProfile = (input: BuildAgpProfileInput): AgpProfile => {
   return {
     period: input.period,
     timeZoneOffsetMinutes: input.timeZoneOffsetMinutes,
-    quality: {
-      validSampleCount: validSamples.length,
-      excludedSampleCount: prepared.excludedSampleCount,
-      duplicateSampleCount: prepared.duplicateSampleCount,
-      expectedSampleCount: prepared.expectedSampleCount,
-      coveragePercent: prepared.coveragePercent,
-      coverageQuality: prepared.coverageQuality,
-      durationQuality: prepared.durationQuality,
-      interpretationQuality: prepared.interpretationQuality,
-      daysWithData: localDays.size,
-      largestGapMs: prepared.largestGapMs,
-      lastReadingTimestampMs: prepared.lastReadingTimestampMs,
-    },
+    quality: trendsSampleQuality(prepared, input.timeZoneOffsetMinutes),
     buckets,
     dailyProfiles: dailyProfiles(input, validSamples),
   };

@@ -1,3 +1,4 @@
+import {isRecord} from '../modules/shared/values';
 import axios from 'axios';
 import {getNightscoutRequestAuthentication} from '../api/nightscoutAuthentication';
 import {decodeNightscoutGlucose} from '../api/nightscoutGlucose';
@@ -40,9 +41,6 @@ export class NightscoutConnectionTestError extends Error {
     this.name = 'NightscoutConnectionTestError';
   }
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const classifyFailure = (failure: unknown): NightscoutConnectionTestError => {
   if (failure instanceof NightscoutConnectionTestError) {

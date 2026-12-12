@@ -519,12 +519,7 @@ function buildStrategies(matches: OracleMatchTrace[]): OracleStrategyCard[] {
   return top;
 }
 
-/**
- * Computes Oracle insights given an anchor and the local cache.
- *
- * This function is pure and synchronous to keep UI recomputation predictable.
- */
-export function computeOracleInsights(params: {
+type OracleInsightsInput = {
   anchor: BgSample;
   recentBg: BgSample[];
   history: OracleCachedBgEntry[];
@@ -534,33 +529,24 @@ export function computeOracleInsights(params: {
   includeLoadInMatching?: boolean;
   /** Number of sample points ("dots") for slope regression. */
   slopePointCount?: number;
-}): OracleInsights {
+};
+
+function validReading(entry: OracleCachedBgEntry): boolean {
+  return Number.isFinite(entry?.date) && Number.isFinite(entry?.sgv);
+}
+
+function prepareOracleScan(params: OracleInsightsInput) {
   const {anchor, recentBg, history, treatments, deviceStatus} = params;
   const includeLoadInMatching = params.includeLoadInMatching !== false;
-  const slopePointCount = params.slopePointCount;
+  const regression = slopeOptions(params.slopePointCount);
 
-  // Defensive: caches may contain null/partial items across app upgrades.
-  const historyClean: OracleCachedBgEntry[] = Array.isArray(history)
-    ? (history.filter(
-        e =>
-          !!e &&
-          typeof (e as any).date === 'number' &&
-          Number.isFinite((e as any).date) &&
-          typeof (e as any).sgv === 'number' &&
-          Number.isFinite((e as any).sgv),
-      ) as OracleCachedBgEntry[])
+  // Caches may contain null or partial items after an upgrade.
+  const historyClean = Array.isArray(history) ? history.filter(validReading) : [];
+  const treatmentsClean = Array.isArray(treatments)
+    ? treatments.filter(t => Number.isFinite(t?.ts))
     : [];
-
-  const treatmentsClean: OracleCachedTreatment[] = Array.isArray(treatments)
-    ? (treatments.filter(
-        t => !!t && typeof (t as any).ts === 'number' && Number.isFinite((t as any).ts),
-      ) as OracleCachedTreatment[])
-    : [];
-
-  const deviceStatusClean: OracleCachedDeviceStatus[] = Array.isArray(deviceStatus)
-    ? (deviceStatus.filter(
-        d => !!d && typeof (d as any).ts === 'number' && Number.isFinite((d as any).ts),
-      ) as OracleCachedDeviceStatus[])
+  const deviceStatusClean = Array.isArray(deviceStatus)
+    ? deviceStatus.filter(d => Number.isFinite(d?.ts))
     : [];
 
   const sortedHistory = isSortedBy(historyClean, e => e.date)
@@ -581,126 +567,131 @@ export function computeOracleInsights(params: {
 
   // Current slope from recent BG window (fallback to history if recent is empty).
   const recentSlim: OracleCachedBgEntry[] = (Array.isArray(recentBg) ? recentBg : [])
-    .filter(e => typeof e?.date === 'number' && Number.isFinite(e.date) && typeof e?.sgv === 'number' && Number.isFinite(e.sgv))
+    .filter(validReading)
     .map(e => ({date: e.date, sgv: e.sgv}))
     .sort((a, b) => a.date - b.date);
 
   const slopeSource = recentSlim.length ? recentSlim : sortedHistory;
   const currentSlope =
-    slopeAtLeastSquares(slopeSource, nowTs, slopeOptions(slopePointCount)) ?? 0;
+    slopeAtLeastSquares(slopeSource, nowTs, regression) ?? 0;
   const currentBucket = trendBucket(currentSlope);
 
   const nowMinutes = minutesFromMidnightLocal(nowTs);
   const bgTol = Math.max(ORACLE_BG_TOLERANCE_FIXED, nowSgv * ORACLE_BG_TOLERANCE_PERCENT);
 
-  const matches: OracleMatchTrace[] = [];
-
-  const anchorLoad = findLoadAtTs(sortedDeviceStatus, nowTs);
-
-  // Iterate history; for performance, skip entries outside the chart window
-  // availability (need at least -15m and +4h worth of data).
-  for (const entry of sortedHistory) {
-    const t0 = entry.date;
-
-    // We only want to show *previous* events relative to the anchor.
-    if (t0 >= nowTs) continue;
-
-    // Must be able to compute slope for the past entry.
-    const pastSlope = slopeAtLeastSquares(sortedHistory, t0, slopeOptions(slopePointCount));
-    if (pastSlope === null) continue;
-
-    // Filter A: Time of day.
-    const pastMinutes = minutesFromMidnightLocal(t0);
-    if (circularMinuteDiff(nowMinutes, pastMinutes) > ORACLE_TIME_WINDOW_MIN) continue;
-
-    // Filter B: Glucose proximity.
-    if (Math.abs(nowSgv - entry.sgv) > bgTol) continue;
-
-    // Filter C: Trend alignment.
-    const pastBucket = trendBucket(pastSlope);
-    if (pastBucket !== currentBucket) continue;
-    if (Math.abs(currentSlope - pastSlope) > ORACLE_SLOPE_TOLERANCE) continue;
-
-    // Ensure we can draw a future trace (at least some points past +4h).
-    const endNeedTs = t0 + ORACLE_CHART_FUTURE_MIN * ORACLE_MINUTE_MS;
-    const endIdx = lowerBoundByDate(sortedHistory, endNeedTs);
-    if (endIdx >= sortedHistory.length) continue;
-
-    const matchLoad = findLoadAtTs(sortedDeviceStatus, t0);
-    if (includeLoadInMatching) {
-      if (
-        typeof anchorLoad.iob === 'number' &&
-        typeof matchLoad.iob === 'number' &&
-        Math.abs(anchorLoad.iob - matchLoad.iob) > ORACLE_IOB_TOLERANCE_U
-      ) {
-        continue;
-      }
-
-      if (
-        typeof anchorLoad.cob === 'number' &&
-        typeof matchLoad.cob === 'number' &&
-        Math.abs(anchorLoad.cob - matchLoad.cob) > ORACLE_COB_TOLERANCE_G
-      ) {
-        continue;
-      }
-    }
-
-    const trace = buildTrace(sortedHistory, t0, entry.sgv, pastSlope, sortedDeviceStatus);
-
-    // Require at least a minimal amount of future data to avoid misleading one-point "matches".
-    let futurePoints = 0;
-    for (const p of trace.points) {
-      if (p.tMin > 0) futurePoints += 1;
-      if (futurePoints >= 10) break;
-    }
-    if (futurePoints < 10) continue;
-
-    const tir2h = computeTir(trace.points, 0, 120);
-
-    // Attach treatment markers and 30m action summary.
-    const actionEndTs = t0 + ORACLE_ACTION_WINDOW_MIN * ORACLE_MINUTE_MS;
-    const startIdx = lowerBoundByTs(sortedTreatments, t0);
-    const endIdx2 = lowerBoundByTs(sortedTreatments, actionEndTs + 1);
-    const relevant = [
-      ...intervalTreatments.filter(t => t.ts < t0 && t.endTs! > t0),
-      ...sortedTreatments.slice(startIdx, endIdx2),
-    ];
-    const recordedActions = summarizeRecordedActions(relevant, t0);
-
-    matches.push({
-      ...trace,
-      iob: typeof matchLoad.iob === 'number' ? matchLoad.iob : null,
-      cob: typeof matchLoad.cob === 'number' ? matchLoad.cob : null,
-      ...(relevant.length ? {treatments30m: relevant} : {}),
-      ...recordedActions,
-      tir2h,
-    });
-  }
-
-  // Prefer most recent matches first.
-  matches.sort((a, b) => b.anchorTs - a.anchorTs);
-
-  // Build current series for [-2h..0]
-  const currentSeries: OracleSeriesPoint[] = [];
-  const currentWindow = recentSlim.length ? recentSlim : history;
-
+  // Last reading per minute wins, with the anchor always overriding minute zero.
+  const currentWindow = recentSlim.length ? recentSlim : historyClean;
+  const byMinute = new Map<number, number>();
   for (const e of currentWindow) {
     const tMin = Math.round((e.date - nowTs) / ORACLE_MINUTE_MS);
-    if (tMin < -ORACLE_CHART_PAST_MIN || tMin > 0) continue;
-    currentSeries.push({tMin, sgv: e.sgv});
+    if (tMin >= -ORACLE_CHART_PAST_MIN && tMin <= 0) byMinute.set(tMin, e.sgv);
+  }
+  byMinute.set(0, nowSgv);
+  const currentSeries = Array.from(byMinute, ([tMin, sgv]) => ({tMin, sgv}))
+    .sort((a, b) => a.tMin - b.tMin);
+
+  return {
+    sortedHistory,
+    sortedTreatments,
+    intervalTreatments,
+    sortedDeviceStatus,
+    // Only events before the anchor are candidates. Later readings still support traces.
+    total: lowerBoundByDate(sortedHistory, nowTs),
+    anchorLoad: findLoadAtTs(sortedDeviceStatus, nowTs),
+    currentSeries,
+    currentBucket,
+    currentSlope,
+    regression,
+    nowMinutes,
+    nowSgv,
+    bgTol,
+    includeLoadInMatching,
+  };
+}
+
+type OracleScan = ReturnType<typeof prepareOracleScan>;
+
+function matchOracleEntry(scan: OracleScan, entry: OracleCachedBgEntry): OracleMatchTrace | null {
+  const {
+    sortedHistory, sortedTreatments, intervalTreatments, sortedDeviceStatus,
+    currentSlope, currentBucket, regression, nowMinutes, nowSgv, bgTol,
+    anchorLoad, includeLoadInMatching,
+  } = scan;
+  const t0 = entry.date;
+
+  // Must be able to compute slope for the past entry.
+  const pastSlope = slopeAtLeastSquares(sortedHistory, t0, regression);
+  if (pastSlope === null) return null;
+
+  // Filter A: Time of day.
+  const pastMinutes = minutesFromMidnightLocal(t0);
+  if (circularMinuteDiff(nowMinutes, pastMinutes) > ORACLE_TIME_WINDOW_MIN) return null;
+
+  // Filter B: Glucose proximity.
+  if (Math.abs(nowSgv - entry.sgv) > bgTol) return null;
+
+  // Filter C: Trend alignment.
+  const pastBucket = trendBucket(pastSlope);
+  if (pastBucket !== currentBucket) return null;
+  if (Math.abs(currentSlope - pastSlope) > ORACLE_SLOPE_TOLERANCE) return null;
+
+  // Ensure we can draw a future trace (at least some points past +4h).
+  const endNeedTs = t0 + ORACLE_CHART_FUTURE_MIN * ORACLE_MINUTE_MS;
+  const endIdx = lowerBoundByDate(sortedHistory, endNeedTs);
+  if (endIdx >= sortedHistory.length) return null;
+
+  const matchLoad = findLoadAtTs(sortedDeviceStatus, t0);
+  if (includeLoadInMatching) {
+    if (
+      typeof anchorLoad.iob === 'number' &&
+      typeof matchLoad.iob === 'number' &&
+      Math.abs(anchorLoad.iob - matchLoad.iob) > ORACLE_IOB_TOLERANCE_U
+    ) {
+      return null;
+    }
+
+    if (
+      typeof anchorLoad.cob === 'number' &&
+      typeof matchLoad.cob === 'number' &&
+      Math.abs(anchorLoad.cob - matchLoad.cob) > ORACLE_COB_TOLERANCE_G
+    ) {
+      return null;
+    }
   }
 
-  // Ensure t=0 point exists.
-  currentSeries.push({tMin: 0, sgv: nowSgv});
-  currentSeries.sort((a, b) => a.tMin - b.tMin);
+  const trace = buildTrace(sortedHistory, t0, entry.sgv, pastSlope, sortedDeviceStatus);
 
-  // Deduplicate by minute (keep the last value for each minute).
-  const deduped = new Map<number, number>();
-  for (const p of currentSeries) deduped.set(p.tMin, p.sgv);
-  currentSeries.length = 0;
-  for (const [tMin, sgv] of deduped.entries()) currentSeries.push({tMin, sgv});
-  currentSeries.sort((a, b) => a.tMin - b.tMin);
+  // Require at least a minimal amount of future data to avoid misleading one-point "matches".
+  let futurePoints = 0;
+  for (const p of trace.points) {
+    if (p.tMin > 0) futurePoints += 1;
+    if (futurePoints >= 10) break;
+  }
+  if (futurePoints < 10) return null;
 
+  const tir2h = computeTir(trace.points, 0, 120);
+
+  // Attach treatment markers and 30m action summary.
+  const actionEndTs = t0 + ORACLE_ACTION_WINDOW_MIN * ORACLE_MINUTE_MS;
+  const startIdx = lowerBoundByTs(sortedTreatments, t0);
+  const endIdx2 = lowerBoundByTs(sortedTreatments, actionEndTs + 1);
+  const relevant = [
+    ...intervalTreatments.filter(t => t.ts < t0 && t.endTs! > t0),
+    ...sortedTreatments.slice(startIdx, endIdx2),
+  ];
+  const recordedActions = summarizeRecordedActions(relevant, t0);
+
+  return {
+    ...trace,
+    iob: typeof matchLoad.iob === 'number' ? matchLoad.iob : null,
+    cob: typeof matchLoad.cob === 'number' ? matchLoad.cob : null,
+    ...(relevant.length ? {treatments30m: relevant} : {}),
+    ...recordedActions,
+    tir2h,
+  };
+}
+
+function buildMedianSeries(matches: OracleMatchTrace[]): OracleSeriesPoint[] {
   // Median series for [0..+4h]
   const medianSeries: OracleSeriesPoint[] = [];
   for (let tMin = 0; tMin <= ORACLE_CHART_FUTURE_MIN; tMin += 1) {
@@ -713,19 +704,38 @@ export function computeOracleInsights(params: {
     medianSeries.push({tMin, sgv: median(values)});
   }
 
-  const strategies = buildStrategies(matches);
+  return medianSeries;
+}
 
+function oracleInsights(
+  scan: OracleScan,
+  matches: OracleMatchTrace[],
+  stage: 'partial' | 'final',
+): OracleInsights {
+  const partial = stage === 'partial';
+  const {anchorLoad} = scan;
   return {
     matchCount: matches.length,
-    matches,
+    matches: partial ? [...matches] : matches,
     anchorIob: typeof anchorLoad.iob === 'number' ? anchorLoad.iob : null,
     anchorCob: typeof anchorLoad.cob === 'number' ? anchorLoad.cob : null,
-    usedLoadInMatching: includeLoadInMatching,
-    currentSeries,
-    medianSeries,
-    strategies,
+    usedLoadInMatching: scan.includeLoadInMatching,
+    currentSeries: scan.currentSeries,
+    medianSeries: partial ? [] : buildMedianSeries(matches),
+    strategies: partial ? [] : buildStrategies(matches),
     disclaimerText: ORACLE_DISCLAIMER_TEXT,
   };
+}
+
+/** Pure synchronous computation for callers that do not need progress updates. */
+export function computeOracleInsights(params: OracleInsightsInput): OracleInsights {
+  const scan = prepareOracleScan(params);
+  const matches: OracleMatchTrace[] = [];
+  for (let idx = scan.total - 1; idx >= 0; idx--) {
+    const match = matchOracleEntry(scan, scan.sortedHistory[idx]!);
+    if (match) matches.push(match);
+  }
+  return oracleInsights(scan, matches, 'final');
 }
 
 export type OracleComputeProgress = {
@@ -749,15 +759,7 @@ function clampPercent01(v: number): number {
  * so the UI can present incremental matches.
  */
 export async function computeOracleInsightsProgressive(
-  params: {
-    anchor: BgSample;
-    recentBg: BgSample[];
-    history: OracleCachedBgEntry[];
-    treatments: OracleCachedTreatment[];
-    deviceStatus: OracleCachedDeviceStatus[];
-    includeLoadInMatching?: boolean;
-    slopePointCount?: number;
-  },
+  params: OracleInsightsInput,
   opts?: {
     chunkSize?: number;
     /** Max frequency for `onPartialInsights` updates (ms). */
@@ -770,91 +772,11 @@ export async function computeOracleInsightsProgressive(
     shouldAbort?: () => boolean;
   },
 ): Promise<OracleInsights> {
-  const {anchor, recentBg, history, treatments, deviceStatus} = params;
-  const includeLoadInMatching = params.includeLoadInMatching !== false;
-  const slopePointCount = params.slopePointCount;
   const chunkSize = Math.max(50, Math.round(opts?.chunkSize ?? 600));
   const partialThrottleMs = Math.max(50, Math.round(opts?.partialThrottleMs ?? 300));
 
-  // --- Same preparation as computeOracleInsights (kept in-sync intentionally).
-  const historyClean: OracleCachedBgEntry[] = Array.isArray(history)
-    ? (history.filter(
-        e =>
-          !!e &&
-          typeof (e as any).date === 'number' &&
-          Number.isFinite((e as any).date) &&
-          typeof (e as any).sgv === 'number' &&
-          Number.isFinite((e as any).sgv),
-      ) as OracleCachedBgEntry[])
-    : [];
-
-  const treatmentsClean: OracleCachedTreatment[] = Array.isArray(treatments)
-    ? (treatments.filter(
-        t => !!t && typeof (t as any).ts === 'number' && Number.isFinite((t as any).ts),
-      ) as OracleCachedTreatment[])
-    : [];
-
-  const deviceStatusClean: OracleCachedDeviceStatus[] = Array.isArray(deviceStatus)
-    ? (deviceStatus.filter(
-        d => !!d && typeof (d as any).ts === 'number' && Number.isFinite((d as any).ts),
-      ) as OracleCachedDeviceStatus[])
-    : [];
-
-  const sortedHistory = isSortedBy(historyClean, e => e.date)
-    ? historyClean
-    : [...historyClean].sort((a, b) => a.date - b.date);
-  const sortedTreatments = isSortedBy(treatmentsClean, t => t.ts)
-    ? treatmentsClean
-    : [...treatmentsClean].sort((a, b) => a.ts - b.ts);
-  const intervalTreatments = sortedTreatments.filter(
-    t => typeof t.endTs === 'number' && t.endTs > t.ts,
-  );
-  const sortedDeviceStatus = isSortedBy(deviceStatusClean, d => d.ts)
-    ? deviceStatusClean
-    : [...deviceStatusClean].sort((a, b) => a.ts - b.ts);
-
-  const nowTs = anchor.date;
-  const nowSgv = anchor.sgv;
-
-  const recentSlim: OracleCachedBgEntry[] = (Array.isArray(recentBg) ? recentBg : [])
-    .filter(
-      e =>
-        typeof e?.date === 'number' &&
-        Number.isFinite(e.date) &&
-        typeof e?.sgv === 'number' &&
-        Number.isFinite(e.sgv),
-    )
-    .map(e => ({date: e.date, sgv: e.sgv}))
-    .sort((a, b) => a.date - b.date);
-
-  const slopeSource = recentSlim.length ? recentSlim : sortedHistory;
-  const currentSlope =
-    slopeAtLeastSquares(slopeSource, nowTs, slopeOptions(slopePointCount)) ?? 0;
-  const currentBucket = trendBucket(currentSlope);
-
-  const nowMinutes = minutesFromMidnightLocal(nowTs);
-  const bgTol = Math.max(ORACLE_BG_TOLERANCE_FIXED, nowSgv * ORACLE_BG_TOLERANCE_PERCENT);
-
-  const anchorLoad = findLoadAtTs(sortedDeviceStatus, nowTs);
-
-  const currentSeries: OracleSeriesPoint[] = [];
-  const currentWindow = recentSlim.length ? recentSlim : history;
-  for (const e of currentWindow) {
-    const tMin = Math.round((e.date - nowTs) / ORACLE_MINUTE_MS);
-    if (tMin < -ORACLE_CHART_PAST_MIN || tMin > 0) continue;
-    currentSeries.push({tMin, sgv: e.sgv});
-  }
-  currentSeries.push({tMin: 0, sgv: nowSgv});
-  currentSeries.sort((a, b) => a.tMin - b.tMin);
-  const deduped = new Map<number, number>();
-  for (const p of currentSeries) deduped.set(p.tMin, p.sgv);
-  currentSeries.length = 0;
-  for (const [tMin, sgv] of deduped.entries()) currentSeries.push({tMin, sgv});
-  currentSeries.sort((a, b) => a.tMin - b.tMin);
-
-  // --- Scan history in chunks.
-  const endExclusive = lowerBoundByDate(sortedHistory, nowTs);
-  const total = Math.max(0, endExclusive);
+  const scan = prepareOracleScan(params);
+  const {total} = scan;
   const matches: OracleMatchTrace[] = [];
 
   let lastPartialEmitMs = 0;
@@ -869,125 +791,18 @@ export async function computeOracleInsightsProgressive(
     const now = Date.now();
     if (now - lastPartialEmitMs < partialThrottleMs) return;
     lastPartialEmitMs = now;
-    opts?.onPartialInsights?.({
-      matchCount: matches.length,
-      // Copy so React state updates reliably.
-      matches: [...matches],
-      anchorIob: typeof anchorLoad.iob === 'number' ? anchorLoad.iob : null,
-      anchorCob: typeof anchorLoad.cob === 'number' ? anchorLoad.cob : null,
-      usedLoadInMatching: includeLoadInMatching,
-      currentSeries,
-      medianSeries: [],
-      strategies: [],
-      disclaimerText: ORACLE_DISCLAIMER_TEXT,
-    });
+    opts?.onPartialInsights?.(oracleInsights(scan, matches, 'partial'));
   };
 
   emitProgress('scanning');
   emitPartialInsights();
 
-  // Scan newest -> oldest so the UI can show recent matches first.
-  for (let idx = endExclusive - 1; idx >= 0; idx--) {
+  // Show recent matches first. Count rejections too so sparse scans still yield.
+  for (let idx = total - 1; idx >= 0; idx--) {
     if (opts?.shouldAbort?.()) break;
 
-    const entry = sortedHistory[idx];
-    if (!entry) continue;
-    const t0 = entry.date;
-
-    // Must be able to compute slope for the past entry.
-    const pastSlope = slopeAtLeastSquares(sortedHistory, t0, slopeOptions(slopePointCount));
-    if (pastSlope === null) {
-      scanned += 1;
-      continue;
-    }
-
-    // Filter A: Time of day.
-    const pastMinutes = minutesFromMidnightLocal(t0);
-    if (circularMinuteDiff(nowMinutes, pastMinutes) > ORACLE_TIME_WINDOW_MIN) {
-      scanned += 1;
-      continue;
-    }
-
-    // Filter B: Glucose proximity.
-    if (Math.abs(nowSgv - entry.sgv) > bgTol) {
-      scanned += 1;
-      continue;
-    }
-
-    // Filter C: Trend alignment.
-    const pastBucket = trendBucket(pastSlope);
-    if (pastBucket !== currentBucket) {
-      scanned += 1;
-      continue;
-    }
-    if (Math.abs(currentSlope - pastSlope) > ORACLE_SLOPE_TOLERANCE) {
-      scanned += 1;
-      continue;
-    }
-
-    // Ensure we can draw a future trace (at least some points past +4h).
-    const endNeedTs = t0 + ORACLE_CHART_FUTURE_MIN * ORACLE_MINUTE_MS;
-    const endIdx = lowerBoundByDate(sortedHistory, endNeedTs);
-    if (endIdx >= sortedHistory.length) {
-      scanned += 1;
-      continue;
-    }
-
-    const matchLoad = findLoadAtTs(sortedDeviceStatus, t0);
-    if (includeLoadInMatching) {
-      if (
-        typeof anchorLoad.iob === 'number' &&
-        typeof matchLoad.iob === 'number' &&
-        Math.abs(anchorLoad.iob - matchLoad.iob) > ORACLE_IOB_TOLERANCE_U
-      ) {
-        scanned += 1;
-        continue;
-      }
-
-      if (
-        typeof anchorLoad.cob === 'number' &&
-        typeof matchLoad.cob === 'number' &&
-        Math.abs(anchorLoad.cob - matchLoad.cob) > ORACLE_COB_TOLERANCE_G
-      ) {
-        scanned += 1;
-        continue;
-      }
-    }
-
-    const trace = buildTrace(sortedHistory, t0, entry.sgv, pastSlope, sortedDeviceStatus);
-
-    // Require at least a minimal amount of future data to avoid misleading one-point "matches".
-    let futurePoints = 0;
-    for (const p of trace.points) {
-      if (p.tMin > 0) futurePoints += 1;
-      if (futurePoints >= 10) break;
-    }
-    if (futurePoints < 10) {
-      scanned += 1;
-      continue;
-    }
-
-    const tir2h = computeTir(trace.points, 0, 120);
-
-    // Attach treatment markers and 30m action summary.
-    const actionEndTs = t0 + ORACLE_ACTION_WINDOW_MIN * ORACLE_MINUTE_MS;
-    const startIdx = lowerBoundByTs(sortedTreatments, t0);
-    const endIdx2 = lowerBoundByTs(sortedTreatments, actionEndTs + 1);
-    const relevant = [
-      ...intervalTreatments.filter(t => t.ts < t0 && t.endTs! > t0),
-      ...sortedTreatments.slice(startIdx, endIdx2),
-    ];
-    const recordedActions = summarizeRecordedActions(relevant, t0);
-
-    matches.push({
-      ...trace,
-      iob: typeof matchLoad.iob === 'number' ? matchLoad.iob : null,
-      cob: typeof matchLoad.cob === 'number' ? matchLoad.cob : null,
-      ...(relevant.length ? {treatments30m: relevant} : {}),
-      ...recordedActions,
-      tir2h,
-    });
-
+    const match = matchOracleEntry(scan, scan.sortedHistory[idx]!);
+    if (match) matches.push(match);
     scanned += 1;
 
     if (scanned % chunkSize === 0) {
@@ -1002,32 +817,7 @@ export async function computeOracleInsightsProgressive(
   emitProgress('finalizing');
   emitPartialInsights();
 
-  // Median series for [0..+4h]
-  const medianSeries: OracleSeriesPoint[] = [];
-  for (let tMin = 0; tMin <= ORACLE_CHART_FUTURE_MIN; tMin += 1) {
-    const values: number[] = [];
-    for (const m of matches) {
-      const p = m.points.find(pp => pp.tMin === tMin);
-      if (p) values.push(p.sgv);
-    }
-    if (values.length === 0) continue;
-    medianSeries.push({tMin, sgv: median(values)});
-  }
-
-  const strategies = buildStrategies(matches);
-
-  const result: OracleInsights = {
-    matchCount: matches.length,
-    matches,
-    anchorIob: typeof anchorLoad.iob === 'number' ? anchorLoad.iob : null,
-    anchorCob: typeof anchorLoad.cob === 'number' ? anchorLoad.cob : null,
-    usedLoadInMatching: includeLoadInMatching,
-    currentSeries,
-    medianSeries,
-    strategies,
-    disclaimerText: ORACLE_DISCLAIMER_TEXT,
-  };
-
+  const result = oracleInsights(scan, matches, 'final');
   opts?.onPartialInsights?.(result);
   emitProgress('finalizing');
   return result;

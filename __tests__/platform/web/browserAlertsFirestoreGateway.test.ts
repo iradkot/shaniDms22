@@ -69,6 +69,29 @@ describe('browser Alert Firestore gateway', () => {
     );
   });
 
+  it('keeps journal timestamps out of nested Alert values', async () => {
+    const timestamp = {timestampValue: '2026-01-01T00:00:00.123456789Z'};
+    const gateway = createBrowserAlertsFirestoreGateway({
+      projectId: 'shani-project-123',
+      auth: {getIdToken: async () => 'firebase-token'},
+      transactions: transactionGateway,
+      fetch: jest.fn().mockResolvedValue(
+        jsonResponse(200, {
+          documents: [
+            {
+              name: 'alertRules/rule-1',
+              fields: {history: {arrayValue: {values: [timestamp]}}},
+            },
+          ],
+        }),
+      ),
+    });
+
+    await expect(
+      gateway.list('users/owner-1/workspaces/workspace-1/alertRules'),
+    ).rejects.toThrow('unsupported');
+  });
+
   it('rejects document paths and unsafe collection segments', async () => {
     const gateway = createBrowserAlertsFirestoreGateway({
       projectId: 'shani-project-123',

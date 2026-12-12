@@ -1,5 +1,12 @@
 import {
-  safeParseStoredDestinationTarget,
+  isOneOf,
+  prefixIssue,
+  rejectUnknownKeys,
+  type SafeParseResult,
+} from '../validation';
+import {isRecord as isPlainObject} from '../../modules/shared/values';
+import {
+  parseTargetAt,
   type StoredDestinationTarget,
   type ValidationIssue,
 } from '../destinations';
@@ -33,9 +40,7 @@ import {
 
 type PlainObject = Record<string, unknown>;
 
-export type PersonalizationSafeParseResult<T> =
-  | {readonly success: true; readonly value: T}
-  | {readonly success: false; readonly issues: readonly ValidationIssue[]};
+export type PersonalizationSafeParseResult<T> = SafeParseResult<T>;
 
 export class ProductPersonalizationValidationError extends Error {
   readonly issues: readonly ValidationIssue[];
@@ -46,27 +51,6 @@ export class ProductPersonalizationValidationError extends Error {
     this.issues = issues;
   }
 }
-
-const isPlainObject = (value: unknown): value is PlainObject =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const isOneOf = <T extends string>(
-  value: unknown,
-  allowed: readonly T[],
-): value is T => typeof value === 'string' && allowed.includes(value as T);
-
-const rejectUnknownKeys = (
-  value: PlainObject,
-  allowed: readonly string[],
-  path: string,
-  issues: ValidationIssue[],
-) => {
-  Object.keys(value).forEach(key => {
-    if (!allowed.includes(key)) {
-      issues.push({path: `${path}.${key}`, message: 'Unknown field'});
-    }
-  });
-};
 
 const requireSchemaVersion = (
   value: PlainObject,
@@ -79,33 +63,6 @@ const requireSchemaVersion = (
       message: 'Unsupported schema version',
     });
   }
-};
-
-const prefixIssue = (
-  issue: ValidationIssue,
-  sourceRoot: string,
-  targetRoot: string,
-): ValidationIssue => ({
-  path:
-    issue.path === sourceRoot
-      ? targetRoot
-      : issue.path.replace(sourceRoot, targetRoot),
-  message: issue.message,
-});
-
-const parseTargetAt = (
-  value: unknown,
-  path: string,
-  issues: ValidationIssue[],
-): StoredDestinationTarget | undefined => {
-  const result = safeParseStoredDestinationTarget(value);
-  if (!result.success) {
-    issues.push(
-      ...result.issues.map(issue => prefixIssue(issue, 'target', path)),
-    );
-    return undefined;
-  }
-  return result.value;
 };
 
 const parseTargetList = (
@@ -410,7 +367,13 @@ const parseHomePreferencesAt = (
   }
   rejectUnknownKeys(
     value,
-    ['schemaVersion', 'mode', 'widgetOrder', 'hiddenWidgets', 'glucoseWindowHours'],
+    [
+      'schemaVersion',
+      'mode',
+      'widgetOrder',
+      'hiddenWidgets',
+      'glucoseWindowHours',
+    ],
     path,
     issues,
   );

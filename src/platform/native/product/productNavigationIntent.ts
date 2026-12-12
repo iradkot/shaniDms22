@@ -1,3 +1,4 @@
+import {isRecord} from '../../../modules/shared/values';
 import type {
   DestinationRegistry,
   DestinationRuntimeContext,
@@ -25,9 +26,6 @@ export interface NativeProductNavigationIntentPayload {
     readonly focus?: DestinationFocus;
   };
 }
-
-const isRecord = (value: unknown): value is UnknownRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const hasOnlyKeys = (value: UnknownRecord, keys: readonly string[]): boolean =>
   Object.keys(value).every(key => keys.includes(key));

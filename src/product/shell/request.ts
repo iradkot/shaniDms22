@@ -1,10 +1,8 @@
+import {isRecord} from '../../modules/shared/values';
 import type {AvailableDestinationTarget} from '../destinations';
 import type {DestinationFocus, DestinationRequest} from './types';
 
 type UnknownRecord = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is UnknownRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const ownKeysAre = (
   value: UnknownRecord,

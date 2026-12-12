@@ -1,6 +1,13 @@
+import {roundTo} from '../../shared/roundTo';
 import {buildTrendsEvidenceMetadata} from './evidence';
 import type {TrendsGlucoseSample, TrendsPeriod} from './overview';
-import {prepareTrendsSampleSet} from './sampleSet';
+import {
+  assertTrendsTimeZoneOffset,
+  countDaysWithData,
+  prepareTrendsSampleSet,
+} from './sampleSet';
+import {DEFAULT_GLUCOSE_RANGE_THRESHOLDS} from '../../settings/glucoseRanges';
+import {DEFAULT_DAILY_CGM_INTERVAL_MS} from './elapsedGlucose';
 import type {DailyInsulinSourceSummary} from '../../dailyOverview';
 import type {
   ObservedAidModeSummary,
@@ -9,7 +16,6 @@ import type {
 } from './therapyContext';
 
 const HOUR_MS = 60 * 60 * 1000;
-const DEFAULT_EXPECTED_SAMPLE_INTERVAL_MS = 5 * 60 * 1000;
 const MIN_MODE_EXPOSURE_MS = 6 * HOUR_MS;
 const MIN_MODE_GLUCOSE_SAMPLES = 12;
 
@@ -44,14 +50,6 @@ export interface BuildTherapyContextSnapshotInput {
   readonly targetMaxMgDl?: number;
   readonly timeZoneOffsetMinutes?: number;
 }
-
-const roundTo = (value: number, digits = 2): number => {
-  const multiplier = 10 ** digits;
-  return Math.round((value + Number.EPSILON) * multiplier) / multiplier;
-};
-
-const MINUTE_MS = 60 * 1000;
-const DAY_MS = 24 * 60 * MINUTE_MS;
 
 const positiveOrZero = (value: number | undefined): number =>
   value !== undefined && Number.isFinite(value) && value > 0 ? value : 0;
@@ -193,14 +191,16 @@ export const buildTherapyContextSnapshot = (
   input: BuildTherapyContextSnapshotInput,
 ): TherapyContextSnapshot => {
   const expectedSampleIntervalMs =
-    input.expectedSampleIntervalMs ?? DEFAULT_EXPECTED_SAMPLE_INTERVAL_MS;
+    input.expectedSampleIntervalMs ?? DEFAULT_DAILY_CGM_INTERVAL_MS;
   const prepared = prepareTrendsSampleSet({
     period: input.period,
     samples: input.glucoseSamples,
     expectedSampleIntervalMs,
   });
-  const targetMinMgDl = input.targetMinMgDl ?? 70;
-  const targetMaxMgDl = input.targetMaxMgDl ?? 180;
+  const targetMinMgDl =
+    input.targetMinMgDl ?? DEFAULT_GLUCOSE_RANGE_THRESHOLDS.targetMinMgDl;
+  const targetMaxMgDl =
+    input.targetMaxMgDl ?? DEFAULT_GLUCOSE_RANGE_THRESHOLDS.targetMaxMgDl;
   const timeZoneOffsetMinutes = input.timeZoneOffsetMinutes ?? 0;
   if (
     !Number.isFinite(targetMinMgDl) ||
@@ -210,21 +210,11 @@ export const buildTherapyContextSnapshot = (
   ) {
     throw new Error('Therapy Context target range must be finite and ordered.');
   }
-  if (
-    !Number.isInteger(timeZoneOffsetMinutes) ||
-    Math.abs(timeZoneOffsetMinutes) > 14 * 60
-  ) {
-    throw new Error(
-      'Therapy Context time-zone offset must be a whole number of minutes between -840 and 840.',
-    );
-  }
-  const daysWithData = new Set(
-    prepared.validSamples.map(sample =>
-      Math.floor(
-        (sample.timestampMs + timeZoneOffsetMinutes * MINUTE_MS) / DAY_MS,
-      ),
-    ),
-  ).size;
+  assertTrendsTimeZoneOffset(timeZoneOffsetMinutes);
+  const daysWithData = countDaysWithData(
+    prepared.validSamples,
+    timeZoneOffsetMinutes,
+  );
   const treatments = input.treatments.filter(treatment =>
     inPeriod(treatment.timestampMs, input.period),
   );

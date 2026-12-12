@@ -1,3 +1,4 @@
+import CgmTooltip from './components/Tooltips/CgmTooltip';
 import React, {useCallback, useMemo, useRef} from 'react';
 import {View} from 'react-native';
 import Svg, {ClipPath, Defs, G, Line, Rect} from 'react-native-svg';
@@ -14,7 +15,6 @@ import {
   useGraphStyleContext,
 } from './contextStores/GraphStyleContext';
 import {useTouchContext} from './contextStores/TouchContext';
-import SgvTooltip from 'app/components/charts/CgmGraph/components/Tooltips/SgvTooltip';
 import {useTheme} from 'styled-components/native';
 import FullScreenButton from 'app/components/common-ui/FullScreenButton/FullScreenButton';
 import {useNavigation} from '@react-navigation/native';
@@ -22,9 +22,6 @@ import {pushFullScreenViewScreen} from 'app/utils/fullscreenNavigation.utils';
 import {ThemeType} from 'app/types/theme';
 import {E2E_TEST_IDS} from 'app/constants/E2E_TEST_IDS';
 import BolusItemsRenderer from 'app/components/charts/CgmGraph/components/Bolus/BolusItemsRenderer';
-import MultiBolusTooltip from 'app/components/charts/CgmGraph/components/Tooltips/MultiBolusTooltip';
-import CombinedBgBolusTooltip from 'app/components/charts/CgmGraph/components/Tooltips/CombinedBgBolusTooltip';
-import CombinedBgMultiBolusTooltip from 'app/components/charts/CgmGraph/components/Tooltips/CombinedBgMultiBolusTooltip';
 import {addOpacity} from 'app/style/styling.utils';
 import {MAX_LOAD_CURSOR_DISTANCE_MS} from 'app/utils/chartLoadSeries.utils';
 import {forecastForDisplay} from 'app/modules/glucoseForecast';
@@ -155,10 +152,6 @@ const CGMGraph: React.FC<CgmGraphProps> = ({
     tooltipCarbEvents,
     focusedFoodItemIds,
     focusedBolusTimestamps,
-    showCombined,
-    showCombinedMulti,
-    showBgOnly,
-    showBolusOnly,
   } = useCgmGraphTooltipModel({
     bgSamples,
     foodItems,
@@ -381,44 +374,13 @@ const CGMGraph: React.FC<CgmGraphProps> = ({
                   ) : null}
 
                   {tooltipMode === 'internal' ? (
-                    <>
-                      {showCombinedMulti && (
-                        <CombinedBgMultiBolusTooltip
-                          x={xTouchPosition}
-                          y={yTouchPosition}
-                          bgSample={closestBgSample!}
-                          bolusEvents={tooltipBolusEvents}
-                          carbEvents={tooltipCarbEvents}
-                        />
-                      )}
-
-                      {showBolusOnly && (
-                        <MultiBolusTooltip
-                          x={xTouchPosition}
-                          y={yTouchPosition}
-                          bolusEvents={tooltipBolusEvents}
-                          carbEvents={tooltipCarbEvents}
-                        />
-                      )}
-
-                      {showCombined && tooltipBolusEvents[0] ? (
-                        <CombinedBgBolusTooltip
-                          x={xTouchPosition}
-                          y={yTouchPosition}
-                          bgSample={closestBgSample!}
-                          bolusEvent={tooltipBolusEvents[0]}
-                          carbEvents={tooltipCarbEvents}
-                        />
-                      ) : null}
-
-                      {showBgOnly && (
-                        <SgvTooltip
-                          x={xTouchPosition}
-                          y={yTouchPosition}
-                          bgSample={closestBgSample!}
-                        />
-                      )}
-                    </>
+                    <CgmTooltip
+                      x={xTouchPosition}
+                      y={yTouchPosition}
+                      closestBgSample={closestBgSample}
+                      tooltipBolusEvents={tooltipBolusEvents}
+                      tooltipCarbEvents={tooltipCarbEvents}
+                    />
                   ) : null}
                 </>
               )}

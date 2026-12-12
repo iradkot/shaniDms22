@@ -10,4 +10,4 @@ export type {
   MealImageStorageGateway,
 } from './firebaseMealImageRemoteAdapter';
 export {createReactNativeFirebaseMealImageGateway} from './reactNativeFirebaseMealImageGateway';
-export {createQueuedMealImageRemoteAdapter} from './queuedMealImageRemoteAdapter';
+export {createQueuedMealImageRemoteAdapter} from '../../../modules/mealMedia';

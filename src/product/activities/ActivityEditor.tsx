@@ -1,14 +1,15 @@
 import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import {
-  JournalButton,
+  JournalEditorFooter,
   JournalChoice,
   JournalChoiceRow,
   JournalField,
-  JournalFormActions,
+  journalDraftUpdater,
+  type JournalEditorProps,
+  journalStyles,
 } from '../journal';
 import type {ActivityDraft} from './formModel';
-import type {ActivitiesLocale} from './selectors';
 
 const CATEGORIES: readonly ActivityDraft['category'][] = [
   'walking',
@@ -49,11 +50,7 @@ const COPY = {
       high: 'High',
       very_high: 'Very high',
     },
-    notes: 'Notes',
-    tags: 'Tags, separated by commas',
     save: 'Save activity',
-    saving: 'Saving…',
-    cancel: 'Cancel',
   },
   he: {
     category: 'סוג פעילות',
@@ -81,11 +78,7 @@ const COPY = {
       high: 'גבוהה',
       very_high: 'גבוהה מאוד',
     },
-    notes: 'הערות',
-    tags: 'תגיות, מופרדות בפסיקים',
     save: 'שמירת הפעילות',
-    saving: 'שומר…',
-    cancel: 'ביטול',
   },
 } as const;
 
@@ -97,26 +90,17 @@ export const ActivityEditor = ({
   onChange,
   onSave,
   onCancel,
-}: {
-  readonly draft: ActivityDraft;
-  readonly locale: ActivitiesLocale;
-  readonly mode: 'create' | 'edit';
-  readonly busy: boolean;
-  readonly onChange: React.Dispatch<React.SetStateAction<ActivityDraft>>;
-  readonly onSave: () => void;
-  readonly onCancel: () => void;
-}) => {
+}: JournalEditorProps<ActivityDraft>) => {
   const copy = COPY[locale];
-  const prefix = mode === 'create' ? 'activity-create' : 'activity-edit';
+  const prefix = 'activity-' + mode;
   const rtl = locale === 'he';
-  const update = <TKey extends keyof ActivityDraft>(
-    key: TKey,
-    value: ActivityDraft[TKey],
-  ): void => onChange(current => ({...current, [key]: value}));
+  const update = journalDraftUpdater(onChange);
 
   return (
     <View testID={`${prefix}-form`}>
-      <Text style={[styles.label, rtl && styles.rtlText]}>{copy.category}</Text>
+      <Text style={[styles.label, rtl && journalStyles.rtlText]}>
+        {copy.category}
+      </Text>
       <JournalChoiceRow locale={locale}>
         {CATEGORIES.map(category => (
           <JournalChoice
@@ -138,7 +122,8 @@ export const ActivityEditor = ({
         />
       ) : null}
 
-      <View style={[styles.columns, rtl && styles.rowReverse]}>
+      <View
+        style={[journalStyles.editorColumns, rtl && journalStyles.rowReverse]}>
         <View style={styles.column}>
           <JournalField
             label={copy.start}
@@ -161,7 +146,9 @@ export const ActivityEditor = ({
         ) : null}
       </View>
 
-      <Text style={[styles.label, rtl && styles.rtlText]}>{copy.state}</Text>
+      <Text style={[styles.label, rtl && journalStyles.rtlText]}>
+        {copy.state}
+      </Text>
       <JournalChoiceRow locale={locale}>
         <JournalChoice
           label={copy.ongoing}
@@ -177,7 +164,7 @@ export const ActivityEditor = ({
         />
       </JournalChoiceRow>
 
-      <Text style={[styles.label, rtl && styles.rtlText]}>
+      <Text style={[styles.label, rtl && journalStyles.rtlText]}>
         {copy.intensity}
       </Text>
       <JournalChoiceRow locale={locale}>
@@ -198,44 +185,21 @@ export const ActivityEditor = ({
         ))}
       </JournalChoiceRow>
 
-      <JournalField
-        label={copy.notes}
+      <JournalEditorFooter
+        prefix={prefix}
         locale={locale}
-        multiline
-        onChangeText={value => update('notes', value)}
-        testID={`${prefix}-notes`}
-        value={draft.notes}
+        draft={draft}
+        update={update}
+        busy={busy}
+        saveLabel={copy.save}
+        onSave={onSave}
+        onCancel={onCancel}
       />
-      <JournalField
-        label={copy.tags}
-        locale={locale}
-        onChangeText={value => update('tags', value)}
-        testID={`${prefix}-tags`}
-        value={draft.tags}
-      />
-      <JournalFormActions locale={locale}>
-        <JournalButton
-          disabled={busy}
-          label={busy ? copy.saving : copy.save}
-          onPress={onSave}
-          testID={`${prefix}-save`}
-          tone="primary"
-        />
-        <JournalButton
-          disabled={busy}
-          label={copy.cancel}
-          onPress={onCancel}
-          testID={`${prefix}-cancel`}
-          tone="quiet"
-        />
-      </JournalFormActions>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  rtlText: {textAlign: 'right', writingDirection: 'rtl'},
-  rowReverse: {flexDirection: 'row-reverse'},
   label: {
     color: '#253444',
     fontSize: 14,
@@ -243,6 +207,5 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     marginBottom: 7,
   },
-  columns: {flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5},
   column: {flexGrow: 1, flexBasis: 250, paddingHorizontal: 5},
 });

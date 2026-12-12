@@ -1,3 +1,4 @@
+import {isRecord, finiteNumber} from '../../../modules/shared/values';
 import {
   reobserveCurrentData,
   type CurrentObservation,
@@ -13,12 +14,6 @@ export interface LatestNightscoutSample {
   readonly cobTimestampMs?: number;
   readonly staleLevel?: 'fresh' | 'stale' | 'very-stale';
 }
-
-const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const finiteNumber = (value: unknown): number | undefined =>
-  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 
 const readObservation = (value: unknown): CurrentObservation | undefined => {
   if (

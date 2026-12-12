@@ -9,10 +9,8 @@ import {dispatchToParentOrSelf} from 'app/utils/navigationDispatch.utils';
 
 import {ThemeType} from 'app/types/theme';
 
-import {useTrendsData} from './hooks/useTrendsData';
+import {fetchTrendsRange, useTrendsData} from './hooks/useTrendsData';
 import {calculateTrendsMetrics} from './utils/trendsCalculations';
-import {fetchBgDataForDateRange} from 'app/api/apiRequests';
-import {CHUNK_SIZE} from './Trends.constants';
 import {BgSample} from 'app/types/day_bgs.types';
 
 // Components
@@ -32,7 +30,8 @@ import {useTrendsQuickStats} from './hooks/useTrendsQuickStats';
 import {extractHypoEvents} from 'app/containers/MainTabsNavigator/Containers/Trends/utils/hypoInvestigation.utils';
 import {useLoopModeStats} from './hooks/useLoopModeStats';
 import {
-  buildDateRangeChunks,
+  startOfDay,
+  endOfDay,
   buildPreviousComparisonRange,
 } from './utils/comparisonRanges';
 
@@ -118,30 +117,17 @@ const Trends: React.FC<TrendsProps> = ({route}) => {
 
   // 1) Calculate date range
   const {start, end, rangeDays} = useMemo(() => {
-    const today = new Date();
-    today.setHours(23, 59, 59, 999);
-
-    const normalizeStart = (d: Date) => {
-      const x = new Date(d);
-      x.setHours(0, 0, 0, 0);
-      return x;
-    };
-
-    const normalizeEnd = (d: Date) => {
-      const x = new Date(d);
-      if (x.getTime() > today.getTime()) x.setTime(today.getTime());
-      x.setHours(23, 59, 59, 999);
-      return x;
-    };
+    const today = endOfDay(new Date());
+    const normalizeEnd = (date: Date) => endOfDay(date > today ? today : date);
 
     // Custom date range (From/To)
     if (customStartDate && customEndDate) {
-      let start = normalizeStart(customStartDate);
+      let start = startOfDay(customStartDate);
       let end = normalizeEnd(customEndDate);
 
       if (end.getTime() < start.getTime()) {
         const tmp = start;
-        start = normalizeStart(end);
+        start = startOfDay(end);
         end = normalizeEnd(tmp);
       }
 
@@ -151,8 +137,7 @@ const Trends: React.FC<TrendsProps> = ({route}) => {
 
     // Preset ranges (7/14/30), optionally shifted back in time.
     const end = normalizeEnd(presetEndDate ?? today);
-    const start = new Date(end);
-    start.setHours(0, 0, 0, 0);
+    const start = startOfDay(end);
     start.setDate(end.getDate() - (presetDays - 1));
     return {start, end, rangeDays: presetDays};
   }, [customStartDate, customEndDate, presetDays, presetEndDate]);
@@ -317,6 +302,12 @@ const Trends: React.FC<TrendsProps> = ({route}) => {
   } | null>(null);
   const compareRequestIdRef = useRef(0);
 
+  useEffect(() => {
+    return () => {
+      compareRequestIdRef.current += 1;
+    };
+  }, []);
+
   const resetComparison = useCallback(
     (nextRangeDays?: number) => {
       compareRequestIdRef.current += 1;
@@ -341,16 +332,14 @@ const Trends: React.FC<TrendsProps> = ({route}) => {
   );
 
   const canShiftRangeForward = useMemo(() => {
-    const today = new Date();
-    today.setHours(23, 59, 59, 999);
+    const today = endOfDay(new Date());
     return end.getTime() < today.getTime() - 1000;
   }, [end]);
 
   const shiftDateRange = useCallback(
     (direction: 'back' | 'forward') => {
       const deltaDays = direction === 'back' ? -rangeDays : rangeDays;
-      const today = new Date();
-      today.setHours(23, 59, 59, 999);
+      const today = endOfDay(new Date());
 
       const shiftDate = (date: Date) => {
         const next = new Date(date);
@@ -428,24 +417,13 @@ const Trends: React.FC<TrendsProps> = ({route}) => {
         offsetDays: offset,
       });
 
-      if (compareRequestIdRef.current !== requestId) {
-        return;
-      }
-
       setComparisonDateRange(previousRange);
-
-      // We need to fetch data in chunks, similar to useTrendsData
-      let fetchedPreviousBgData: BgSample[] = [];
-
-      for (const chunk of buildDateRangeChunks(previousRange, CHUNK_SIZE)) {
-        const dataChunk = await fetchBgDataForDateRange(chunk.start, chunk.end);
-        if (compareRequestIdRef.current !== requestId) {
-          return;
-        }
-        fetchedPreviousBgData = fetchedPreviousBgData.concat(dataChunk);
-      }
-
-      if (compareRequestIdRef.current !== requestId) {
+      const isCurrent = () => compareRequestIdRef.current === requestId;
+      const fetchedPreviousBgData = await fetchTrendsRange(
+        previousRange,
+        isCurrent,
+      );
+      if (!isCurrent() || fetchedPreviousBgData === undefined) {
         return;
       }
 
@@ -454,8 +432,9 @@ const Trends: React.FC<TrendsProps> = ({route}) => {
       setPreviousMetrics(metrics);
       setShowComparison(true);
     } catch (e: any) {
-      console.log('Failed to compare previous period:', e.message);
-      // Optionally, handle the error in the UI
+      if (compareRequestIdRef.current === requestId) {
+        console.log('Failed to compare previous period:', e.message);
+      }
     } finally {
       if (compareRequestIdRef.current === requestId) {
         setComparing(false);

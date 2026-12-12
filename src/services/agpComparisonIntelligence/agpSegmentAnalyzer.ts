@@ -1,4 +1,15 @@
 import {
+  formatNumberChangeHe,
+  formatPercentChangeHe,
+  formatSettingDiffEn,
+  formatSettingDiffHe,
+  formatSigned,
+} from './comparisonFormatters';
+import {
+  hasCompleteBolusEvidenceInBothPeriods,
+  hasEnoughCoverage,
+} from './comparisonMetrics';
+import {
   AgpComparisonEvidence,
   AgpComparisonInsight,
   AgpInsightConfidence,
@@ -40,9 +51,9 @@ function buildSegmentInsight(
 
   const possibleDriversHe: string[] = [];
   const possibleDriversEn: string[] = [];
-  const completeBolusEvidence =
-    evidence.dataQuality.currentBolusEvidenceComplete &&
-    evidence.dataQuality.previousBolusEvidenceComplete;
+  const completeBolusEvidence = hasCompleteBolusEvidenceInBothPeriods(
+    evidence.dataQuality,
+  );
 
   if (segment.key === 'overnight' || segment.key === 'bedtime') {
     if (completeBolusEvidence) {
@@ -157,9 +168,7 @@ function confidenceForSegment(
 ): AgpInsightConfidence {
   const enoughSamples =
     segment.current.sampleCount >= 24 && segment.previous.sampleCount >= 24;
-  const enoughCoverage =
-    evidence.dataQuality.currentCoveragePct >= 70 &&
-    evidence.dataQuality.previousCoveragePct >= 70;
+  const enoughCoverage = hasEnoughCoverage(evidence.dataQuality);
   if (enoughSamples && enoughCoverage && segment.significanceScore >= 45) {
     return 'high';
   }
@@ -180,25 +189,11 @@ function settingsContextForSegment(
     return null;
   }
 
-  const he = diffs
-    .slice(0, 3)
-    .map(
-      diff =>
-        `${diff.labelHe}: מ־${formatValue(diff.previous)} ל־${formatValue(
-          diff.current,
-        )}`,
-    )
-    .join(' · ');
-  const en = diffs
-    .slice(0, 3)
-    .map(
-      diff =>
-        `${diff.labelEn}: ${formatValue(diff.previous)} -> ${formatValue(
-          diff.current,
-        )}`,
-    )
-    .join(' · ');
-  return {he, en};
+  const visible = diffs.slice(0, 3);
+  return {
+    he: visible.map(formatSettingDiffHe).join(' · '),
+    en: visible.map(formatSettingDiffEn).join(' · '),
+  };
 }
 
 function formatStats(stats: AgpSegmentComparison['current']) {
@@ -221,40 +216,4 @@ function formatStatsHe(stats: AgpSegmentComparison['current']) {
   ]
     .filter(Boolean)
     .join(', ');
-}
-
-function formatSigned(value: number) {
-  const rounded = Math.abs(value) >= 10 ? value.toFixed(0) : value.toFixed(1);
-  return `${value > 0 ? '+' : ''}${rounded}`;
-}
-
-function formatPercentChangeHe(
-  previous: number | null,
-  current: number | null,
-  delta: number,
-) {
-  if (previous == null || current == null) {
-    return `השתנה ב־${formatSigned(delta)} נקודות אחוז`;
-  }
-  return `${delta >= 0 ? 'עלה' : 'ירד'} מ־${previous.toFixed(
-    0,
-  )}% ל־${current.toFixed(0)}% (${Math.abs(delta).toFixed(0)} נקודות אחוז)`;
-}
-
-function formatNumberChangeHe(
-  previous: number | null,
-  current: number | null,
-  delta: number,
-  unit: string,
-) {
-  if (previous == null || current == null) {
-    return `השתנה ב־${formatSigned(delta)} ${unit}`;
-  }
-  return `${delta >= 0 ? 'עלה' : 'ירד'} מ־${previous.toFixed(
-    0,
-  )} ל־${current.toFixed(0)} ${unit}`;
-}
-
-function formatValue(value: number | null) {
-  return value == null ? '-' : Number(value.toFixed(2)).toString();
 }

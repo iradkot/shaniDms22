@@ -44,6 +44,27 @@ const samplesFor = (
   }));
 
 describe('ComparePeriodsModuleView', () => {
+  it('uses the evidence offset for both ranges when the report crosses midnight', async () => {
+    let tree: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(
+        <ComparePeriodsModuleView
+          dataSource={{loadGlucoseSamples: async () => []}}
+          locale="en"
+          now={() => Date.UTC(2026, 7, 14, 21, 15)}
+          thresholds={thresholds}
+          timeZoneOffsetMinutes={180}
+        />,
+      );
+    });
+    const labels = textValues(tree!);
+    expect(
+      labels.filter(text => text === '01 Aug 2026 – 15 Aug 2026'),
+    ).toHaveLength(2);
+    expect(labels).toContain('18 Jul 2026 – 01 Aug 2026');
+    tree!.unmount();
+  });
+
   it('loads adjacent equal 14-day periods and presents both with neutral signed differences', async () => {
     const load = jest.fn(async (period: TrendsPeriod) =>
       samplesFor(period, period.endMs === 100 * DAY_MS ? 140 : 120),
@@ -91,7 +112,9 @@ describe('ComparePeriodsModuleView', () => {
     expect(textByTestId(tree!, 'compare-periods-high-delta')).toBe('0 pp');
     expect(textByTestId(tree!, 'compare-periods-very-high-delta')).toBe('0 pp');
     expect(textByTestId(tree!, 'compare-periods-cv-delta')).toBe('0 pp');
-    expect(tree!.root.findByProps({testID: 'trends-evidence-metadata'})).toBeTruthy();
+    expect(
+      tree!.root.findByProps({testID: 'trends-evidence-metadata'}),
+    ).toBeTruthy();
     act(() => tree!.unmount());
   });
 

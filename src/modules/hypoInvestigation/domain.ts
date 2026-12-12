@@ -1,3 +1,4 @@
+import {roundTo} from '../shared/roundTo';
 import {
   prepareTrendsSampleSet,
   TrendsOverviewInputError,
@@ -67,11 +68,6 @@ export interface BuildHypoInvestigationInput {
 interface EventAccumulator {
   readonly samples: TrendsGlucoseSample[];
 }
-
-const roundTo = (value: number, digits = 2): number => {
-  const multiplier = 10 ** digits;
-  return Math.round((value + Number.EPSILON) * multiplier) / multiplier;
-};
 
 const assertThresholds = (input: BuildHypoInvestigationInput): void => {
   if (

@@ -7,18 +7,13 @@ import {
 import {DAILY_OVERVIEW_COPY} from '../dailyOverview/copy';
 import {
   formatBasalCoverage,
-  formatDailyValue,
+  formatInsulinChange,
+  formatInsulinUnits,
   formatDailyWindow,
   recordedInsulinDisplay,
 } from '../dailyOverview/dailyOverviewPresentation';
 import type {HomeLaneState, HomeTodayData} from './homeData';
 import {HOME_COPY} from './homeCopy';
-
-const units = (value: number) => `${formatDailyValue(value)} U`;
-const change = (value: number) =>
-  `${Math.abs(value) < 0.005 ? '' : value > 0 ? '+' : '−'}${units(
-    Math.abs(value),
-  )}`;
 
 export function HomeDailyInsulin({
   data,
@@ -81,7 +76,7 @@ export function HomeDailyInsulin({
               hasTotal ? s.big : s.amount,
               locale === 'he' && s.numericRtl,
             ]}>
-            {units(primary.value)}
+            {formatInsulinUnits(primary.value)}
           </Text>
         </>
       ) : null}
@@ -102,7 +97,7 @@ export function HomeDailyInsulin({
                     : `home-insulin-${kind}`
                 }
                 style={[s.amount, locale === 'he' && s.numericRtl]}>
-                {amount === undefined ? '—' : units(amount)}
+                {amount === undefined ? '—' : formatInsulinUnits(amount)}
               </Text>
               {estimatedBasal ? (
                 <View>
@@ -111,9 +106,13 @@ export function HomeDailyInsulin({
                     testID="home-insulin-basal"
                     style={[s.note, s.numeric, locale === 'he' && s.numericRtl]}
                     accessibilityLabel={`${daily.recordedBasal}: ${
-                      insulin.basal === undefined ? '—' : units(insulin.basal)
+                      insulin.basal === undefined
+                        ? '—'
+                        : formatInsulinUnits(insulin.basal)
                     }`}>
-                    {insulin.basal === undefined ? '—' : units(insulin.basal)}
+                    {insulin.basal === undefined
+                      ? '—'
+                      : formatInsulinUnits(insulin.basal)}
                   </Text>
                 </View>
               ) : null}
@@ -143,7 +142,7 @@ export function HomeDailyInsulin({
             <Text
               testID="home-insulin-estimate-recorded-subtotal"
               style={[s.note, rtl]}>
-              {daily.recordedSubtotal}: {units(insulin.subtotal)}
+              {daily.recordedSubtotal}: {formatInsulinUnits(insulin.subtotal)}
             </Text>
           ) : null}
           <Text style={[s.note, rtl]}>{daily.estimateNote}</Text>
@@ -185,15 +184,17 @@ export function HomeDailyInsulin({
                   <Text
                     testID={`home-insulin-${kind}-value`}
                     style={s.baseline}>
-                    {selected ? units(selected.baselineUnits) : '—'}
+                    {selected
+                      ? formatInsulinUnits(selected.baselineUnits)
+                      : '—'}
                   </Text>
                   <Text
                     testID={`home-insulin-${kind}-delta`}
                     accessibilityLabel={`${label}, ${daily.comparisonChange}: ${
-                      selected ? change(selected.deltaUnits) : '—'
+                      selected ? formatInsulinChange(selected.deltaUnits) : '—'
                     }`}
                     style={s.delta}>
-                    {selected ? change(selected.deltaUnits) : '—'}
+                    {selected ? formatInsulinChange(selected.deltaUnits) : '—'}
                   </Text>
                 </View>
               ))}

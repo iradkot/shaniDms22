@@ -7,16 +7,8 @@ import type {
   MealConflictInspection,
   MealConflictProposal,
 } from '../domain/conflicts';
-import {
-  areExactExternalDuplicates,
-  decodeExternalRecordPayload,
-  toExternalRecordReference,
-} from '../domain/externalRecords';
-import type {ExternalRecordReference} from '../domain/externalRecords';
-import type {
-  JournalConflictId,
-  NightscoutSourceId,
-} from '../domain/identifiers';
+import {areExactExternalDuplicates} from '../domain/externalRecords';
+import type {JournalConflictId} from '../domain/identifiers';
 import type {ActivitySnapshot} from '../domain/activities';
 import {
   parseCaptureActivityInput,
@@ -29,13 +21,6 @@ import {
   validateMealSnapshot,
 } from '../domain/meals';
 import type {JournalResult} from '../contracts/result';
-import type {ParseResult, ValidationPathSegment} from '../domain/validation';
-import {
-  invalid,
-  isRecord,
-  issue,
-  VALIDATION_ISSUE_CODES,
-} from '../domain/validation';
 import {
   JOURNAL_ERROR_CODES,
   journalError,
@@ -50,7 +35,11 @@ import {
   validationIssue,
   validateFieldChanges,
 } from './operationHelpers';
-import {parseActivityLinkInput, parseMealLinkInput} from './externalValidation';
+import {
+  parseExternalReference,
+  parseActivityLinkInput,
+  parseMealLinkInput,
+} from './externalValidation';
 import type {JournalFieldConflictRecord} from './types';
 import {JOURNAL_TRASH_RETENTION_MS} from './types';
 import type {JournalWorkspaceRuntime} from './workspaceRuntime';
@@ -64,53 +53,6 @@ type ActivityConflictRecord = Extract<
   JournalFieldConflictRecord,
   {readonly entityKind: 'activity'}
 >;
-
-export const parseConflictExternalReference = (
-  value: unknown,
-  expectedSource: NightscoutSourceId,
-  path: readonly ValidationPathSegment[] = [],
-): ParseResult<ExternalRecordReference> => {
-  if (!isRecord(value)) {
-    return invalid([
-      issue(
-        VALIDATION_ISSUE_CODES.INVALID_TYPE,
-        path,
-        'Expected an external record reference.',
-      ),
-    ]);
-  }
-  if (value.nightscoutSourceId !== expectedSource) {
-    return invalid([
-      issue(
-        VALIDATION_ISSUE_CODES.INVARIANT,
-        [...path, 'nightscoutSourceId'],
-        'The external record belongs to another Nightscout source.',
-      ),
-    ]);
-  }
-  const decoded = decodeExternalRecordPayload(
-    value.identifiers,
-    expectedSource,
-    [...path, 'identifiers'],
-  );
-  if (!decoded.ok) {
-    return decoded;
-  }
-  const canonical = toExternalRecordReference(decoded.value, path);
-  if (!canonical.ok) {
-    return canonical;
-  }
-  if (canonical.value.recordKey !== value.recordKey) {
-    return invalid([
-      issue(
-        VALIDATION_ISSUE_CODES.INVARIANT,
-        [...path, 'recordKey'],
-        'The external record key does not match its stable identity.',
-      ),
-    ]);
-  }
-  return canonical;
-};
 
 export interface PreparedMealConflictResolution {
   readonly snapshot: MealSnapshot;
@@ -376,7 +318,7 @@ const prepareMealUnlink = (
   proposal: Extract<MealConflictProposal, {kind: 'meal_unlink_external_event'}>,
   now: number,
 ): JournalResult<PreparedMealConflictResolution> => {
-  const record = parseConflictExternalReference(
+  const record = parseExternalReference(
     proposal.record,
     current.scope.nightscoutSourceId,
     ['proposal', 'record'],
@@ -634,7 +576,7 @@ const prepareActivityUnlink = (
   >,
   now: number,
 ): JournalResult<PreparedActivityConflictResolution> => {
-  const record = parseConflictExternalReference(
+  const record = parseExternalReference(
     proposal.record,
     current.scope.nightscoutSourceId,
     ['proposal', 'record'],

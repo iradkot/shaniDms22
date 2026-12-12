@@ -1,3 +1,5 @@
+import {isRecord} from '../../../modules/shared/values';
+import {decodeFirestoreFields} from './firestoreFields';
 import type {BrowserFirebaseAuth} from '../auth';
 import type {
   JournalFirestoreCommitTime,
@@ -18,9 +20,6 @@ interface FirestoreDocument {
 }
 
 const SERVER_TIMESTAMP = Symbol('firestore-server-timestamp');
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const requestDocumentOwners = (url: string, body: unknown): string[] => {
   const targets: string[] = [decodeURIComponent(new URL(url).pathname)];
@@ -110,67 +109,6 @@ const encodeTimestamp = (value: JournalFirestoreCommitTime): string => {
   const base = new Date(value.seconds * 1_000).toISOString().slice(0, 19);
   const fraction = value.nanoseconds.toString().padStart(9, '0');
   return `${base}.${fraction}Z`;
-};
-
-const decodeValue = (untrusted: unknown): unknown => {
-  if (!isRecord(untrusted)) {
-    throw new Error('Firestore value is invalid.');
-  }
-  if ('nullValue' in untrusted) {
-    return null;
-  }
-  if (typeof untrusted.booleanValue === 'boolean') {
-    return untrusted.booleanValue;
-  }
-  if (typeof untrusted.stringValue === 'string') {
-    return untrusted.stringValue;
-  }
-  if (typeof untrusted.integerValue === 'string') {
-    const value = Number(untrusted.integerValue);
-    if (!Number.isSafeInteger(value)) {
-      throw new Error('Firestore integer is invalid.');
-    }
-    return value;
-  }
-  if (
-    typeof untrusted.doubleValue === 'number' &&
-    Number.isFinite(untrusted.doubleValue)
-  ) {
-    return untrusted.doubleValue;
-  }
-  if (typeof untrusted.timestampValue === 'string') {
-    const value = timestampParts(untrusted.timestampValue);
-    if (!value) {
-      throw new Error('Firestore timestamp is invalid.');
-    }
-    return value;
-  }
-  if (isRecord(untrusted.arrayValue)) {
-    const values = untrusted.arrayValue.values;
-    if (values === undefined) {
-      return [];
-    }
-    if (!Array.isArray(values)) {
-      throw new Error('Firestore array is invalid.');
-    }
-    return values.map(decodeValue);
-  }
-  if (isRecord(untrusted.mapValue)) {
-    return decodeFields(untrusted.mapValue.fields);
-  }
-  throw new Error('Firestore value type is unsupported.');
-};
-
-const decodeFields = (untrusted: unknown): Record<string, unknown> => {
-  if (untrusted === undefined) {
-    return {};
-  }
-  if (!isRecord(untrusted)) {
-    throw new Error('Firestore fields are invalid.');
-  }
-  return Object.fromEntries(
-    Object.entries(untrusted).map(([key, value]) => [key, decodeValue(value)]),
-  );
 };
 
 const encodeValue = (value: unknown): FirestoreValue => {
@@ -352,7 +290,7 @@ class FirestoreRestGateway
         if (!isRecord(value)) {
           throw new Error('Firestore document is invalid.');
         }
-        return {exists: true, data: decodeFields(value.fields)} as const;
+        return {exists: true, data: decodeFirestoreFields(value.fields, timestampParts)} as const;
       },
     );
   }
@@ -522,7 +460,7 @@ class FirestoreRestGateway
       if (!operationId || !/^[A-Za-z0-9_-]{1,128}$/.test(operationId)) {
         return [];
       }
-      const data = decodeFields(document.fields);
+      const data = decodeFirestoreFields(document.fields, timestampParts);
       const committedAt = data.committedAt;
       if (
         !isRecord(committedAt) ||

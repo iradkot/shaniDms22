@@ -18,6 +18,7 @@ import type {
 } from './homeData';
 import {HOME_COPY} from './homeCopy';
 import {HomeDailyInsulin} from './HomeDailyInsulin';
+import {formatTime} from '../time/formatEventTime';
 
 type Locale = 'en' | 'he';
 export const HOME_WIDGET_COLORS: Record<HomeWidgetId, string> = {
@@ -41,12 +42,6 @@ const date = (ms: number, locale: Locale) =>
     day: 'numeric',
     month: 'short',
   });
-const time = (ms: number, locale: Locale) =>
-  new Date(ms).toLocaleTimeString(locale === 'he' ? 'he-IL' : 'en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-
 function Lane<T>({
   state,
   locale,
@@ -137,10 +132,10 @@ export function GlucoseMiniChart({
       </View>
       <View
         accessible
-        accessibilityLabel={`${c.labels['glucose-graph']}, ${time(
+        accessibilityLabel={`${c.labels['glucose-graph']}, ${formatTime(
           start,
           locale,
-        )} – ${time(end, locale)}, ${c.lastReading} ${format(
+        )} – ${formatTime(end, locale)}, ${c.lastReading} ${format(
           last.valueMgDl,
         )} mg/dL`}>
         <Svg
@@ -212,7 +207,7 @@ export function GlucoseMiniChart({
             strokeWidth={2}
           />
           <SvgText x={34} y={165} fontSize={11} fill="#5C6875">
-            {time(start, locale)}
+            {formatTime(start, locale)}
           </SvgText>
           <SvgText
             x={344}
@@ -220,7 +215,7 @@ export function GlucoseMiniChart({
             textAnchor="end"
             fontSize={11}
             fill="#5C6875">
-            {time(end, locale)}
+            {formatTime(end, locale)}
           </SvgText>
         </Svg>
       </View>
@@ -509,7 +504,7 @@ export function HomeWidget({
               />
             )}
             <Text style={[s.note, rtl]}>
-              {c.today} · {c.to} {time(data.observedPeriod.endMs, locale)}
+              {c.today} · {c.to} {formatTime(data.observedPeriod.endMs, locale)}
             </Text>
           </>
         )}

@@ -1,4 +1,12 @@
 import {
+  formatNumberChangeHe,
+  formatPercentChangeHe,
+  formatSettingDiffEn,
+  formatSettingDiffHe,
+  formatSigned,
+} from './comparisonFormatters';
+import {hasEnoughCoverage} from './comparisonMetrics';
+import {
   AgpComparisonEvidence,
   AgpComparisonInsight,
   AgpSegmentComparison,
@@ -20,15 +28,9 @@ export function analyzeSettingsDiffs(
   const alignedCount = diffs.filter(diff =>
     hasAlignedAgpChange(diff, evidence),
   ).length;
-  const reviewLinesHe = diffs
-    .slice(0, 4)
-    .map(diff => formatPlanReviewHe(diff, evidence));
-  const reviewLinesEn = diffs
-    .slice(0, 4)
-    .map(diff => formatPlanReviewEn(diff, evidence));
-  const hasEnoughCoverage =
-    evidence.dataQuality.currentCoveragePct >= 70 &&
-    evidence.dataQuality.previousCoveragePct >= 70;
+  const visible = diffs.slice(0, 4);
+  const reviews = visible.map(diff => formatPlanReview(diff, evidence));
+  const enoughCoverage = hasEnoughCoverage(evidence.dataQuality);
 
   return [
     {
@@ -36,10 +38,10 @@ export function analyzeSettingsDiffs(
       category: 'settings',
       titleHe: 'המלצות לבדיקה לפי שינויי התכנית',
       titleEn: 'Plan-change review recommendations',
-      whatChangedHe: diffs.slice(0, 4).map(formatDiffHe).join(' · '),
-      whatChangedEn: diffs.slice(0, 4).map(formatDiffEn).join(' · '),
+      whatChangedHe: visible.map(formatSettingDiffHe).join(' · '),
+      whatChangedEn: visible.map(formatSettingDiffEn).join(' · '),
       possibleDriversHe: [
-        ...reviewLinesHe,
+        ...reviews.map(review => review.he),
         alignedCount
           ? `להתחיל מ־${alignedCount} חלונות שבהם גם התכנית השתנתה וגם ה־AGP השתנה`
           : 'נמצאו שינויי תכנית, אבל אין חלון AGP ברור שמתחבר אליהם ישירות',
@@ -47,7 +49,7 @@ export function analyzeSettingsDiffs(
         'זו התאמה לבדיקה, לא הוכחת סיבה ולא המלצה לשינוי מינון מתוך המסך',
       ],
       possibleDriversEn: [
-        ...reviewLinesEn,
+        ...reviews.map(review => review.en),
         'If the AGP shift appears in the same window, this is a plausible driver',
         'If timing does not line up, behavior/meals/Loop context are more likely',
       ],
@@ -60,7 +62,7 @@ export function analyzeSettingsDiffs(
       evidenceEn: [
         `Found ${diffs.length} settings differences between periods`,
       ],
-      confidence: hasEnoughCoverage && alignedCount ? 'medium' : 'low',
+      confidence: enoughCoverage && alignedCount ? 'medium' : 'low',
     },
   ];
 }
@@ -69,10 +71,7 @@ function settingDiffScore(
   diff: AgpSettingsValueDiff,
   evidence: AgpComparisonEvidence,
 ) {
-  if (!diff.windowKey) {
-    return Math.abs(diff.delta ?? 0);
-  }
-  const segment = evidence.segments.find(item => item.key === diff.windowKey);
+  const segment = segmentForDiff(diff, evidence);
   return (segment?.significanceScore ?? 0) + Math.abs(diff.delta ?? 0);
 }
 
@@ -80,10 +79,7 @@ function hasAlignedAgpChange(
   diff: AgpSettingsValueDiff,
   evidence: AgpComparisonEvidence,
 ) {
-  if (!diff.windowKey) {
-    return false;
-  }
-  const segment = evidence.segments.find(item => item.key === diff.windowKey);
+  const segment = segmentForDiff(diff, evidence);
   return (segment?.significanceScore ?? 0) >= 25;
 }
 
@@ -105,36 +101,22 @@ function isImportantSettingDiff(diff: AgpSettingsValueDiff) {
   }
 }
 
-function formatDiffHe(diff: AgpSettingsValueDiff) {
-  return `${diff.labelHe}: מ־${formatValue(diff.previous)} ל־${formatValue(
-    diff.current,
-  )}`;
-}
-
-function formatDiffEn(diff: AgpSettingsValueDiff) {
-  return `${diff.labelEn}: ${formatValue(diff.previous)} -> ${formatValue(
-    diff.current,
-  )}`;
-}
-
-function formatPlanReviewHe(
+function formatPlanReview(
   diff: AgpSettingsValueDiff,
   evidence: AgpComparisonEvidence,
 ) {
   const segment = segmentForDiff(diff, evidence);
-  const outcome = segment ? summarizeSegmentOutcomeHe(segment) : null;
   const relation = relationForDiff(diff, segment);
-  return `${formatDiffHe(diff)}. ${outcome ?? 'אין חלון AGP תואם למדידה ישירה'}. ${relation.he}`;
-}
-
-function formatPlanReviewEn(
-  diff: AgpSettingsValueDiff,
-  evidence: AgpComparisonEvidence,
-) {
-  const segment = segmentForDiff(diff, evidence);
-  const outcome = segment ? summarizeSegmentOutcomeEn(segment) : null;
-  const relation = relationForDiff(diff, segment);
-  return `${formatDiffEn(diff)}. ${outcome ?? 'No matching AGP window for direct measurement'}. ${relation.en}`;
+  const outcomeHe = segment
+    ? summarizeSegmentOutcomeHe(segment)
+    : 'אין חלון AGP תואם למדידה ישירה';
+  const outcomeEn = segment
+    ? summarizeSegmentOutcomeEn(segment)
+    : 'No matching AGP window for direct measurement';
+  return {
+    he: `${formatSettingDiffHe(diff)}. ${outcomeHe}. ${relation.he}`,
+    en: `${formatSettingDiffEn(diff)}. ${outcomeEn}. ${relation.en}`,
+  };
 }
 
 function segmentForDiff(
@@ -152,14 +134,15 @@ function summarizeSegmentOutcomeHe(segment: AgpSegmentComparison) {
   const low = segment.deltas.lowPct;
   const parts = [
     tir != null
-      ? `זמן בטווח ${formatPercentOutcomeHe(
+      ? `זמן בטווח ${formatPercentChangeHe(
           segment.previous.tirPct,
           segment.current.tirPct,
           tir,
+          'compact',
         )}`
       : null,
     avg != null
-      ? `ממוצע ${formatNumberOutcomeHe(
+      ? `ממוצע ${formatNumberChangeHe(
           segment.previous.averageBg,
           segment.current.averageBg,
           avg,
@@ -167,14 +150,15 @@ function summarizeSegmentOutcomeHe(segment: AgpSegmentComparison) {
         )}`
       : null,
     low != null && Math.abs(low) >= 3
-      ? `זמן נמוך ${formatPercentOutcomeHe(
+      ? `זמן נמוך ${formatPercentChangeHe(
           segment.previous.lowPct,
           segment.current.lowPct,
           low,
+          'compact',
         )}`
       : null,
   ].filter(Boolean);
-  const direction = outcomeLabelHe(segment);
+  const direction = outcomeLabel(segment).he;
   return `בפועל בחלון ${segment.labelHe}: ${direction}${
     parts.length ? ` (${parts.join(', ')})` : ''
   }`;
@@ -200,31 +184,20 @@ function summarizeSegmentOutcomeEn(segment: AgpSegmentComparison) {
         )}`
       : null,
   ].filter(Boolean);
-  return `actual ${segment.labelEn} outcome: ${outcomeLabelEn(segment)}${
+  return `actual ${segment.labelEn} outcome: ${outcomeLabel(segment).en}${
     parts.length ? ` (${parts.join(', ')})` : ''
   }`;
 }
 
-function outcomeLabelHe(segment: AgpSegmentComparison) {
+function outcomeLabel(segment: AgpSegmentComparison) {
   const score = outcomeScore(segment);
   if (score >= 1.5) {
-    return 'נראה שיפור';
+    return {he: 'נראה שיפור', en: 'appears improved'};
   }
   if (score <= -1.5) {
-    return 'נראה החמרה';
+    return {he: 'נראה החמרה', en: 'appears worse'};
   }
-  return 'השינוי מעורב או לא חד';
-}
-
-function outcomeLabelEn(segment: AgpSegmentComparison) {
-  const score = outcomeScore(segment);
-  if (score >= 1.5) {
-    return 'appears improved';
-  }
-  if (score <= -1.5) {
-    return 'appears worse';
-  }
-  return 'mixed or unclear';
+  return {he: 'השינוי מעורב או לא חד', en: 'mixed or unclear'};
 }
 
 function outcomeScore(segment: AgpSegmentComparison) {
@@ -312,19 +285,6 @@ function observedBgDirection(segment: AgpSegmentComparison) {
   return 0;
 }
 
-function formatPercentOutcomeHe(
-  previous: number | null,
-  current: number | null,
-  delta: number,
-) {
-  if (previous == null || current == null) {
-    return `השתנה ב־${formatSigned(delta)} נקודות אחוז`;
-  }
-  return `${delta >= 0 ? 'עלה' : 'ירד'} מ־${previous.toFixed(
-    0,
-  )}% ל־${current.toFixed(0)}%`;
-}
-
 function formatPercentOutcomeEn(
   previous: number | null,
   current: number | null,
@@ -336,20 +296,6 @@ function formatPercentOutcomeEn(
   return `${delta >= 0 ? 'rose' : 'fell'} from ${previous.toFixed(
     0,
   )}% to ${current.toFixed(0)}%`;
-}
-
-function formatNumberOutcomeHe(
-  previous: number | null,
-  current: number | null,
-  delta: number,
-  unit: string,
-) {
-  if (previous == null || current == null) {
-    return `השתנה ב־${formatSigned(delta)} ${unit}`;
-  }
-  return `${delta >= 0 ? 'עלה' : 'ירד'} מ־${previous.toFixed(
-    0,
-  )} ל־${current.toFixed(0)} ${unit}`;
 }
 
 function formatNumberOutcomeEn(
@@ -364,13 +310,4 @@ function formatNumberOutcomeEn(
   return `${delta >= 0 ? 'rose' : 'fell'} from ${previous.toFixed(
     0,
   )} to ${current.toFixed(0)} ${unit}`;
-}
-
-function formatSigned(value: number) {
-  const rounded = Math.abs(value) >= 10 ? value.toFixed(0) : value.toFixed(1);
-  return `${value > 0 ? '+' : ''}${rounded}`;
-}
-
-function formatValue(value: number | null) {
-  return value == null ? '-' : Number(value.toFixed(2)).toString();
 }

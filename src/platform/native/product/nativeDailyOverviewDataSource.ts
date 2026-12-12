@@ -1,3 +1,4 @@
+import {loadDailyInsulinComparison} from '../../../services/insulin/loadDailyInsulinComparison';
 import type {
   DailyInsulinComparisonRequest,
   DailyInsulinSourceSummary,
@@ -146,19 +147,9 @@ export const createNativeDailyOverviewDataSource = (
       }
       // Keep explicitly injected callers compatible without changing the production transport.
       const windows = getDailyInsulinComparisonWindows(request);
-      const previous: DailyInsulinSourceSummary[] = [];
-      let next = 0;
-      const worker = async (): Promise<void> => {
-        while (next < windows.previousDays.length) {
-          const index = next++;
-          const period = windows.previousDays[index];
-          if (period) {
-            previous[index] = await loadSummary(period.startMs, period.endMs);
-          }
-        }
-      };
-      await Promise.all([worker(), worker()]);
-      return buildDailyInsulinComparison(windows, previous);
+      return loadDailyInsulinComparison(windows, period =>
+        loadSummary(period.startMs, period.endMs),
+      );
     },
   };
 };

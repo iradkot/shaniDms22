@@ -3,6 +3,8 @@ import {
   classifyTrendsRange,
   type BuildTrendsRangeSummaryInput,
   type TrendsCoverageQuality,
+  type TrendsGlucoseSample,
+  type TrendsPeriod,
   type TrendsRangeDistribution,
 } from './overview';
 import {
@@ -27,6 +29,39 @@ export interface ElapsedGlucoseSummary {
 
 const percent = (value: number, total: number): number =>
   Math.round((value / total) * 10_000) / 100;
+
+/** Sorted, validated samples contribute until the next reading, cadence limit or cutoff. */
+export const measureElapsedCoverage = (
+  samples: readonly TrendsGlucoseSample[],
+  {startMs, endMs}: TrendsPeriod,
+  expectedSampleIntervalMs: number,
+  onInterval?: (sample: TrendsGlucoseSample, durationMs: number) => void,
+): Omit<ElapsedGlucoseSummary, 'ranges'> => {
+  let observedMs = 0;
+  samples.forEach((sample, index) => {
+    const until = Math.min(
+      endMs,
+      sample.timestampMs + expectedSampleIntervalMs,
+      samples[index + 1]?.timestampMs ?? endMs,
+    );
+    const duration = Math.max(0, until - Math.max(startMs, sample.timestampMs));
+    observedMs += duration;
+    onInterval?.(sample, duration);
+  });
+  const coveragePercent =
+    observedMs === 0 ? 0 : percent(observedMs, endMs - startMs);
+  return {
+    observedMs,
+    coveragePercent,
+    coverageQuality:
+      observedMs === 0
+        ? 'no-data'
+        : (observedMs * 100) / (endMs - startMs) >=
+          MINIMUM_ADEQUATE_COVERAGE_PERCENT
+        ? 'adequate'
+        : 'low',
+  };
+};
 
 /**
  * Daily time-in-range is weighted by observed time, not by sample count.
@@ -55,32 +90,18 @@ export const buildElapsedGlucoseSummary = (
     highPercent: 0,
     veryHighPercent: 0,
   };
-  prepared.validSamples.forEach((sample, index, samples) => {
-    const until = Math.min(
-      endMs,
-      sample.timestampMs + input.expectedSampleIntervalMs,
-      samples[index + 1]?.timestampMs ?? endMs,
-    );
-    const duration = Math.max(0, until - Math.max(startMs, sample.timestampMs));
-    durations[classifyTrendsRange(sample.valueMgDl, input.thresholds)] +=
-      duration;
-  });
-  const observedMs = Object.values(durations).reduce(
-    (sum, duration) => sum + duration,
-    0,
+  const coverage = measureElapsedCoverage(
+    prepared.validSamples,
+    input.period,
+    input.expectedSampleIntervalMs,
+    (sample, duration) => {
+      durations[classifyTrendsRange(sample.valueMgDl, input.thresholds)] +=
+        duration;
+    },
   );
-  const coveragePercent =
-    observedMs === 0 ? 0 : percent(observedMs, endMs - startMs);
+  const {observedMs} = coverage;
   return {
-    observedMs,
-    coveragePercent,
-    coverageQuality:
-      observedMs === 0
-        ? 'no-data'
-        : (observedMs * 100) / (endMs - startMs) >=
-          MINIMUM_ADEQUATE_COVERAGE_PERCENT
-        ? 'adequate'
-        : 'low',
+    ...coverage,
     ranges:
       observedMs === 0
         ? undefined

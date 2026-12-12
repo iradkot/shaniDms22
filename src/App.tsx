@@ -101,6 +101,53 @@ import {
 
 const Stack = createNativeStackNavigator();
 
+// Keep the requires lazy so opening the app doesn't initialize every form.
+const formHeader = {headerShown: true, headerTitle: ''};
+const formScreens = [
+  {
+    name: ADD_NOTIFICATION_SCREEN,
+    getComponent: () =>
+      require('./containers/forms/AddNotificationScreen/AddNotificationScreen')
+        .default,
+  },
+  {
+    name: EDIT_NOTIFICATION_SCREEN,
+    getComponent: () =>
+      require('./containers/forms/EditNotificationScreen/EditNotificationScreen')
+        .default,
+  },
+  {
+    name: ADD_FOOD_ITEM_SCREEN,
+    getComponent: () => require('./containers/forms/Food/AddFoodItem').default,
+  },
+  {
+    name: CAMERA_SCREEN,
+    getComponent: () =>
+      require('./components/CameraScreen/CameraScreen').default,
+  },
+  {
+    name: ADD_SPORT_ITEM_SCREEN,
+    getComponent: () =>
+      require('./containers/forms/Sport/AddSportItem').default,
+  },
+  {
+    name: EDIT_SPORT_ITEM_SCREEN,
+    getComponent: () =>
+      require('./containers/forms/Sport/EditSportItem').default,
+  },
+  {
+    name: EDIT_FOOD_ITEM_SCREEN,
+    getComponent: () =>
+      require('./containers/forms/Food/EditFoodItemScreen').default,
+  },
+];
+
+const titledHeader = (headerTitle: string) => ({
+  headerShown: true,
+  headerTitle,
+  headerTitleStyle: {fontSize: 16, fontWeight: '700' as const},
+});
+
 const queryClient = new QueryClient();
 
 function getFullScreenOrientation(route: any) {
@@ -438,83 +485,14 @@ const AppInner: () => React.ReactElement = () => {
                             name={LEGACY_TAB_NAVIGATOR}
                             component={LegacyTabsWithSportItems}
                           />
-                          <Stack.Screen
-                            options={{
-                              headerShown: true,
-                              headerTitle: '',
-                            }}
-                            name={ADD_NOTIFICATION_SCREEN}
-                            getComponent={() =>
-                              require('./containers/forms/AddNotificationScreen/AddNotificationScreen')
-                                .default
-                            }
-                          />
-                          <Stack.Screen
-                            options={{
-                              headerShown: true,
-                              headerTitle: '',
-                            }}
-                            name={EDIT_NOTIFICATION_SCREEN}
-                            getComponent={() =>
-                              require('./containers/forms/EditNotificationScreen/EditNotificationScreen')
-                                .default
-                            }
-                          />
-                          <Stack.Screen
-                            options={{
-                              headerShown: true,
-                              headerTitle: '',
-                            }}
-                            name={ADD_FOOD_ITEM_SCREEN}
-                            getComponent={() =>
-                              require('./containers/forms/Food/AddFoodItem')
-                                .default
-                            }
-                          />
-                          <Stack.Screen
-                            options={{
-                              headerShown: true,
-                              headerTitle: '',
-                            }}
-                            name={CAMERA_SCREEN}
-                            getComponent={() =>
-                              require('./components/CameraScreen/CameraScreen')
-                                .default
-                            }
-                          />
-                          <Stack.Screen
-                            options={{
-                              headerShown: true,
-                              headerTitle: '',
-                            }}
-                            name={ADD_SPORT_ITEM_SCREEN}
-                            getComponent={() =>
-                              require('./containers/forms/Sport/AddSportItem')
-                                .default
-                            }
-                          />
-                          <Stack.Screen
-                            options={{
-                              headerShown: true,
-                              headerTitle: '',
-                            }}
-                            name={EDIT_SPORT_ITEM_SCREEN}
-                            getComponent={() =>
-                              require('./containers/forms/Sport/EditSportItem')
-                                .default
-                            }
-                          />
-                          <Stack.Screen
-                            options={{
-                              headerShown: true,
-                              headerTitle: '',
-                            }}
-                            name={EDIT_FOOD_ITEM_SCREEN}
-                            getComponent={() =>
-                              require('./containers/forms/Food/EditFoodItemScreen')
-                                .default
-                            }
-                          />
+                          {formScreens.map(({name, getComponent}) => (
+                            <Stack.Screen
+                              key={name}
+                              name={name}
+                              options={formHeader}
+                              getComponent={getComponent}
+                            />
+                          ))}
                           <Stack.Screen
                             options={({route}: any) => ({
                               headerShown: false,
@@ -539,14 +517,9 @@ const AppInner: () => React.ReactElement = () => {
                           />
 
                           <Stack.Screen
-                            options={{
-                              headerShown: true,
-                              headerTitle: tr(language, 'nav.rankSystem'),
-                              headerTitleStyle: {
-                                fontSize: 16,
-                                fontWeight: '700',
-                              },
-                            }}
+                            options={titledHeader(
+                              tr(language, 'nav.rankSystem'),
+                            )}
                             name={RANKS_INFO_SCREEN}
                             getComponent={() =>
                               require('./containers/MainTabsNavigator/Containers/Home/RanksInfoScreen')
@@ -555,17 +528,11 @@ const AppInner: () => React.ReactElement = () => {
                           />
 
                           <Stack.Screen
-                            options={{
-                              headerShown: true,
-                              headerTitle:
-                                language === 'he'
-                                  ? 'המלצות AI'
-                                  : 'AI recommendations',
-                              headerTitleStyle: {
-                                fontSize: 16,
-                                fontWeight: '700',
-                              },
-                            }}
+                            options={titledHeader(
+                              language === 'he'
+                                ? 'המלצות AI'
+                                : 'AI recommendations',
+                            )}
                             name={LOOP_ADJUSTMENT_ASSIST_SCREEN}
                             getComponent={() =>
                               require('./platform/native/ai/UnifiedAiAnalystScreen')
@@ -574,17 +541,9 @@ const AppInner: () => React.ReactElement = () => {
                           />
 
                           <Stack.Screen
-                            options={{
-                              headerShown: true,
-                              headerTitle: tr(
-                                language,
-                                'nav.hypoInvestigation',
-                              ),
-                              headerTitleStyle: {
-                                fontSize: 16,
-                                fontWeight: '700',
-                              },
-                            }}
+                            options={titledHeader(
+                              tr(language, 'nav.hypoInvestigation'),
+                            )}
                             name={HYPO_INVESTIGATION_SCREEN}
                             getComponent={() =>
                               require('./containers/MainTabsNavigator/Containers/Trends/HypoInvestigationScreen')

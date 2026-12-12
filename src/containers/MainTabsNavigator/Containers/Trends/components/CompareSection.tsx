@@ -25,6 +25,8 @@ import {BgSample} from 'app/types/day_bgs.types';
 import {useAGPData} from 'app/components/charts/AGPGraph/hooks/useAGPData';
 import AGPChart from 'app/components/charts/AGPGraph/components/AGPChart';
 import {cgmRange, CGM_STATUS_CODES} from 'app/constants/PLAN_CONFIG';
+import {formatSigned} from 'app/services/agpComparisonIntelligence/comparisonFormatters';
+import {diffNullable} from 'app/services/agpComparisonIntelligence/comparisonMetrics';
 import {addOpacity} from 'app/style/styling.utils';
 import {AgpComparisonInsightsPanel} from './AgpComparisonInsightsPanel';
 import {useAgpComparisonInsights} from '../hooks/useAgpComparisonInsights';
@@ -357,10 +359,7 @@ const ComparisonTableRow: React.FC<{
   borderColor: string;
 }> = ({row, isRTL, borderColor}) => {
   const theme = useTheme() as ThemeType;
-  const diff =
-    row.current.numeric !== undefined && row.previous.numeric !== undefined
-      ? row.current.numeric - row.previous.numeric
-      : null;
+  const diff = diffNullable(row.current.numeric, row.previous.numeric);
   const isImprovement =
     diff === null || Math.abs(diff) < 0.05
       ? null
@@ -838,11 +837,6 @@ function percentCell(value: number | null): ComparisonCell {
 
 function textCell(value: string): ComparisonCell {
   return {value};
-}
-
-function formatSigned(value: number) {
-  const rounded = Math.abs(value) >= 10 ? value.toFixed(0) : value.toFixed(1);
-  return `${value > 0 ? '+' : ''}${rounded}`;
 }
 
 function formatDayTir(day: DayTir | null, language: string) {

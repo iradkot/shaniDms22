@@ -127,6 +127,60 @@ describe('account-scoped native settings', () => {
     expect(context?.settings.events.hypoNow).toBe(false);
   });
 
+  it('reloads after a batched round trip and rejects a previous proactive editor', async () => {
+    const auth = new MutableAuthSession('a/b');
+    let context!: ReturnType<typeof useProactiveCareSettings>;
+    const Consumer = () => {
+      context = useProactiveCareSettings();
+      return null;
+    };
+    await act(async () => {
+      renderer.create(
+        <ProactiveCareSettingsProvider authSession={auth}>
+          <Consumer />
+        </ProactiveCareSettingsProvider>,
+      );
+    });
+    const previousEditor = context.setSetting;
+    const key = 'proactive.care.settings.v1:a%2Fb';
+    const stored = JSON.stringify({enabled: false});
+    await AsyncStorage.setItem(key, stored);
+    await act(async () => {
+      auth.switchTo('other');
+      auth.switchTo(' a/b ');
+    });
+    expect(context.isLoaded).toBe(true);
+    expect(context.settings.enabled).toBe(false);
+    await act(async () => previousEditor('enabled', true));
+    expect(context.settings.enabled).toBe(false);
+    expect(await AsyncStorage.getItem(key)).toBe(stored);
+  });
+
+  it('migrates both legacy settings only to the signed-out keys', async () => {
+    const auth = new MutableAuthSession(null);
+    const glucose = JSON.stringify({hypo: 77});
+    const proactive = JSON.stringify({enabled: false});
+    await AsyncStorage.setItem('glucose.settings.v1', glucose);
+    await AsyncStorage.setItem('proactive.care.settings.v1', proactive);
+    await act(async () => {
+      renderer.create(
+        <GlucoseSettingsProvider authSession={auth}>
+          <ProactiveCareSettingsProvider authSession={auth}>
+            {null}
+          </ProactiveCareSettingsProvider>
+        </GlucoseSettingsProvider>,
+      );
+    });
+    expect(await AsyncStorage.getItem('glucose.settings.v1')).toBeNull();
+    expect(await AsyncStorage.getItem('proactive.care.settings.v1')).toBeNull();
+    expect(await AsyncStorage.getItem('glucose.settings.v1:signed-out')).toBe(
+      glucose,
+    );
+    expect(
+      await AsyncStorage.getItem('proactive.care.settings.v1:signed-out'),
+    ).toBe(proactive);
+  });
+
   it('does not expose an ownerless legacy value to an authenticated account', async () => {
     await AsyncStorage.setItem(
       'proactive.care.settings.v1',

@@ -15,6 +15,20 @@ describe('comparison range helpers', () => {
     expect(localDateParts(range.end)).toEqual([2026, 6, 2, 23, 59, 59, 999]);
   });
 
+  it.each([new Date(2026, 2, 22), new Date(2026, 9, 20)])(
+    'keeps local calendar days contiguous across DST and clips the final time from %s',
+    start => {
+      const end = new Date(start);
+      end.setDate(start.getDate() + 9);
+      end.setHours(13, 14, 15, 16);
+      const [first, last] = buildDateRangeChunks({start, end}, 7);
+      expect(first.start).toEqual(start);
+      expect(first.end.getTime() + 1).toBe(last.start.getTime());
+      expect(last.start.getHours()).toBe(0);
+      expect(last.end).toEqual(end);
+    },
+  );
+
   it('keeps chunk end dates at end of day', () => {
     const chunks = buildDateRangeChunks(
       {

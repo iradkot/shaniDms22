@@ -7,7 +7,6 @@ import {
   ScrollView,
   Platform,
   View,
-  LayoutChangeEvent,
 } from 'react-native';
 import {PhotoFile} from 'react-native-vision-camera';
 import {NavigationProp, useNavigation} from '@react-navigation/native';
@@ -19,48 +18,44 @@ import {
   InputControllerProps,
 } from 'app/components/forms/FoodItemForm/FoodItemForm.types';
 import {rules} from 'app/components/forms/rules/FoodItemForm.Rules';
-import {isDate} from 'lodash';
 import ImageField from 'app/components/forms/FoodItemForm/components/ImageField';
-import {EditFoodItem} from 'app/hooks/foods/useEditFoodItem';
-import {AddFoodItem} from 'app/types/food.types';
+import type {FoodItemDTO} from 'app/types/food.types';
 import {useAppLanguage} from 'app/contexts/AppLanguageContext';
 import {t as tr} from 'app/i18n/translations';
+
+type FoodFields = Pick<FoodItemDTO, 'name' | 'carbs' | 'notes'>;
 
 const FoodItemForm = ({
   foodItem,
   onSubmit,
   submitHandlerRef,
 }: FoodItemFormProps) => {
-  const isEditMode = !!foodItem;
   const navigation = useNavigation<NavigationProp<any>>();
   const {language} = useAppLanguage();
-  const [photo, setPhoto] = React.useState<PhotoFile | {uri: string} | undefined>(
-    foodItem?.image ? {uri: foodItem.image} : undefined
+  const [photo, setPhoto] = React.useState<
+    PhotoFile | {uri: string} | undefined
+  >(foodItem?.image ? {uri: foodItem.image} : undefined);
+  const [timestamp, setTimestamp] = React.useState(() =>
+    foodItem?.timestamp && Number.isFinite(foodItem.timestamp)
+      ? foodItem.timestamp
+      : Date.now(),
   );
-  const [date, setDate] = React.useState<Date>(() => {
-    if (foodItem?.timestamp) {
-      const d = new Date(foodItem.timestamp);
-      if (!isNaN(d.getTime())) return d;
-    }
-    return new Date();
-  });
 
   const {
     control,
     handleSubmit,
     formState: {errors},
-  } = useForm<AddFoodItem | EditFoodItem>({
+  } = useForm<FoodFields>({
     defaultValues: {
       name: foodItem?.name || '',
       carbs: foodItem?.carbs || 0,
       notes: foodItem?.notes || '',
-      timestamp: foodItem?.timestamp || 0,
     },
   });
 
   useEffect(() => {
-    const onSubmitForm = (data: AddFoodItem | EditFoodItem) => {
-      if (!photo || !date) {
+    const onSubmitForm = async (data: FoodFields) => {
+      if (!photo) {
         Alert.alert(
           tr(language, 'foodForm.imageRequiredTitle'),
           tr(language, 'foodForm.imageRequiredBody'),
@@ -68,29 +63,22 @@ const FoodItemForm = ({
         );
         return;
       }
-      let timestamp: number;
-      if (isDate(date) && !isNaN(date.getTime())) {
-        timestamp = date.getTime();
-      } else if (typeof date === 'number') {
-        timestamp = date;
-      } else {
-        timestamp = Date.now();
-      }
-
-      const newData = {
-        ...data,
-        timestamp,
-        image: photo,
-      };
-
-      if (isEditMode && foodItem) {
-        onSubmit({...foodItem, ...newData}, foodItem);
-      } else {
-        onSubmit(newData, foodItem);
+      if (foodItem) {
+        await onSubmit({...foodItem, ...data, timestamp, image: photo});
+      } else if ('path' in photo) {
+        await onSubmit({...data, timestamp, score: 0, image: photo});
       }
     };
     submitHandlerRef.current = () => handleSubmit(onSubmitForm)();
-  }, [handleSubmit, onSubmit, photo, submitHandlerRef, isEditMode, foodItem]);
+  }, [
+    handleSubmit,
+    onSubmit,
+    photo,
+    submitHandlerRef,
+    foodItem,
+    timestamp,
+    language,
+  ]);
 
   useEffect(() => {
     if (!foodItem) {
@@ -131,48 +119,31 @@ const FoodItemForm = ({
     setPhoto(picture);
   };
 
-  const logLayout = (e: LayoutChangeEvent, componentName: string) => {
-    console.log(`${componentName} layout:`, e.nativeEvent.layout);
-  };
-
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      style={{flex: 1}}
-      onLayout={e => logLayout(e, 'KeyboardAvoidingView')}>
+      style={{flex: 1}}>
       <ScrollView
         contentContainerStyle={{flexGrow: 1}}
-        keyboardShouldPersistTaps="handled"
-        onLayout={e => logLayout(e, 'ScrollView')}>
+        keyboardShouldPersistTaps="handled">
         <S.Container>
           <ImageField
             photo={photo}
             navigation={navigation}
             onTakePhoto={onTakePhoto}
-            initialSource={foodItem?.image && {uri: foodItem.image}}
+            {...(foodItem?.image ? {initialSource: {uri: foodItem.image}} : {})}
           />
-          {/* Log the date value before passing to DateTimePickerCard */}
-          {(() => { console.log('FoodItemForm: date state before DateTimePickerCard', date); return null; })()}
           <DateTimePickerCard
-            initialTimestamp={(() => {
-              if (date && isDate(date) && !isNaN(date.getTime())) return date.getTime();
-              if (typeof date === 'number' && !isNaN(date)) return date;
-              return Date.now();
-            })()}
-            onTimestampChange={timestamp => {
-              const d = new Date(timestamp);
-              if (!isNaN(d.getTime())) {
-                setDate(d);
-              } else {
-                console.warn('FoodItemForm: Invalid timestamp received from DateTimePickerCard', timestamp);
-              }
+            initialTimestamp={timestamp}
+            onTimestampChange={value => {
+              if (Number.isFinite(value) && value > 0) setTimestamp(value);
             }}
           />
           {InputComponents.map((input, i) => (
             <Controller
               key={i}
               control={control}
-              render={({field: {onChange, value}, fieldState: {isTouched}}) => (
+              render={({field: {onChange, value}}) => (
                 <View key={input.name}>
                   <S.FormLabel>{input.placeholder}</S.FormLabel>
                   <S.FormInput
@@ -181,15 +152,9 @@ const FoodItemForm = ({
                     placeholder={input.placeholder}
                     keyboardType={input.keyboardType}
                     returnKeyType={input.returnKeyType}
-                    onChangeText={(text: string) => {
-                      onChange(text);
-                      if (isTouched) {
-                        console.log(`Input ${input.name} changed:`, text);
-                      }
-                    }}
+                    onChangeText={onChange}
                     onSubmitEditing={input.onSubmitEditing}
                     selectTextOnFocus={input.selectTextOnFocus}
-                    onLayout={(e: LayoutChangeEvent) => logLayout(e, `Input ${input.name}`)}
                   />
                 </View>
               )}

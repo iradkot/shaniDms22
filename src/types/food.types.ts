@@ -1,8 +1,8 @@
 // src/types/food.types.ts
 
-import {PhotoFile} from 'react-native-vision-camera';
-import {CommonFormattedEvent} from 'app/types/commonEvent.types';
-import {KeyboardType, ReturnKeyType, TextInput} from 'react-native';
+import type {PhotoFile} from 'react-native-vision-camera';
+import type {CommonFormattedEvent} from 'app/types/commonEvent.types';
+import type {KeyboardType, ReturnKeyType, TextInput} from 'react-native';
 
 export interface FoodItemDTO {
   id: string;
@@ -36,18 +36,20 @@ export interface AddFoodItem extends Omit<FoodItemDTO, 'id' | 'image'> {
   image: PhotoFile;
 }
 
-export interface FoodItemFormProps {
-  foodItem?: AddFoodItem; // Make this prop optional
-  onSubmit: (
-    foodItem: AddFoodItem,
-    foodItemFromProps?: FoodItemDTO,
-  ) => Promise<void>;
-  submitHandlerRef: React.MutableRefObject<null | (() => void)>;
+export interface EditFoodItem extends Omit<FoodItemDTO, 'image'> {
+  image: PhotoFile | {uri: string};
 }
+
+export type FoodItemFormProps = {
+  submitHandlerRef: React.MutableRefObject<null | (() => void)>;
+} & (
+  | {foodItem?: never; onSubmit: (foodItem: AddFoodItem) => Promise<void>}
+  | {foodItem: FoodItemDTO; onSubmit: (foodItem: EditFoodItem) => Promise<void>}
+);
 
 export interface InputControllerProps {
   ref: React.RefObject<TextInput>;
-  name: 'name' | 'carbs' | 'image' | 'notes' | 'timestamp';
+  name: 'name' | 'carbs' | 'notes';
   placeholder: string;
   keyboardType: KeyboardType;
   returnKeyType: ReturnKeyType;

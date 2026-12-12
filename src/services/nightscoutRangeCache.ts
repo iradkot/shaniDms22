@@ -1,3 +1,5 @@
+import {isRecord, finiteNumberOrNull as finiteNumber} from '../modules/shared/values';
+import {utf8ByteLength} from '../utils/utf8ByteLength';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import {
@@ -100,12 +102,6 @@ const enqueueCacheOperation = <T>(operation: () => Promise<T>): Promise<T> => {
   return result;
 };
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const finiteNumber = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value) ? value : null;
-
 const positiveFiniteNumber = (value: unknown): number | null => {
   const parsed = finiteNumber(value);
   return parsed !== null && parsed >= 0 ? parsed : null;
@@ -147,25 +143,6 @@ const legacyCacheKeys = (storageKeys: readonly string[]): string[] =>
         (candidate.includes(':bg-data.') ||
           candidate.includes(':device-status.'))),
   );
-
-/** Calculates UTF-8 storage bytes without relying on Node-only Buffer. */
-const utf8ByteLength = (value: string): number => {
-  let bytes = 0;
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code < 0x80) {
-      bytes += 1;
-    } else if (code < 0x800) {
-      bytes += 2;
-    } else if (code >= 0xd800 && code <= 0xdbff) {
-      bytes += 4;
-      index += 1;
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
-};
 
 const decodeWindow = (value: unknown): StoredWindow | null => {
   if (!isRecord(value)) {

@@ -1,3 +1,4 @@
+import {isRecord} from '../../shared/values';
 import {
   ALERT_RULE_TRENDS,
   type AlertRule,
@@ -65,9 +66,6 @@ export interface UpdateReadRecord {
 }
 
 type UnknownRecord = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is UnknownRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const hasExactly = (
   value: UnknownRecord,

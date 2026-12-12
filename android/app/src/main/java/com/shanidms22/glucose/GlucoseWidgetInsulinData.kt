@@ -6,7 +6,6 @@ import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
-import kotlin.math.roundToLong
 
 internal data class WidgetInsulinStats(
   val totalBasal: Double?,
@@ -38,8 +37,7 @@ internal fun widgetInsulinStats(
     basalCoveragePercent = basalCoveragePercent, basalCoveredMs = basalCoveredMs)
 }
 
-private data class RecordedBasal(val startMs: Long, val endMs: Long, val units: Double)
-private data class RecordedBasalEvent(val timeMs: Long, val intervalIndex: Int, val starts: Boolean)
+private data class RecordedBasalEvent(val timeMs: Long, val interval: WidgetBasalInterval, val starts: Boolean)
 
 /**
  * Explicit recorded amounts only; no rate, schedule, or elapsed time proves basal delivery.
@@ -49,35 +47,29 @@ internal fun calculateWidgetInsulinStats(
   treatments: JSONArray?, startMs: Long, endMs: Long, observedAtMs: Long = endMs,
   treatmentObservedAtMs: (JSONObject) -> Long = { observedAtMs },
 ): WidgetInsulinStats? {
-  if (treatments == null || endMs <= startMs) return null
-  val byIdentity = linkedMapOf<String, JSONObject>()
-  for (index in 0 until treatments.length()) {
-    val row = treatments.optJSONObject(index) ?: continue
-    val identity = sequenceOf("syncIdentifier", "identifier", "_id").mapNotNull { (row.opt(it) as? String)?.trim() }.firstOrNull { it.isNotEmpty() } ?: "row:$index"
-    val previous = byIdentity[identity]
-    fun revision(item: JSONObject) = widgetParseTimestamp(item.opt("srvModified")) ?: widgetParseTimestamp(item.opt("modified_at")) ?: 0L
-    if (previous == null || revision(row) >= revision(previous)) byIdentity[identity] = row
-  }
-  val intervals = mutableListOf<RecordedBasal>()
-  val basalFingerprints = mutableSetOf<String>()
+  if (treatments == null) return null
+  return WidgetTreatments(treatments, observedAtMs, treatmentObservedAtMs).recordedStats(startMs, endMs)
+}
+
+internal fun WidgetTreatments.recordedStats(startMs: Long, endMs: Long): WidgetInsulinStats? {
+  if (endMs <= startMs) return null
+  val intervals = linkedSetOf<WidgetBasalInterval>()
   var bolus = 0.0
   var bolusKnown = true
-  for (row in byIdentity.values) {
-    if (row.opt("isValid") == false || row.opt("deleted") == true) continue
-    val type = row.optString("eventType", "")
-    val start = widgetTreatmentTimestamp(row) ?: widgetParseTimestamp(row.opt("date"))
-    val end = start?.let { recordedEndTime(row, it) }
-    val observed = minOf(observedAtMs, treatmentObservedAtMs(row))
-    val mutable = row.opt("isMutable") == true || row.opt("mutable") == true
-    if (type.contains("bolus", true)) {
+  for (treatment in rows) {
+    val row = treatment.row
+    val type = treatment.type
+    val start = treatment.start
+    val end = treatment.end
+    if (treatment.isBolus) {
       if (start == null) { bolusKnown = false; continue }
       val bolusType = row.optString("type", "normal")
       val requiresDuration = type.contains("combo", true) || type.contains("extended", true) || bolusType == "square" || bolusType == "dual"
       val interval = end != null && end > start
       val overlaps = start < endMs && (end == null || end < start || if (interval) end > startMs else start >= startMs)
       if (!overlaps) continue
-      val amount = if (!row.isNull("deliveredUnits")) nonnegative(row.opt("deliveredUnits")) else nonnegative(row.opt("insulin"))
-      if (amount == null || end == null || end < start || mutable || end > observed || bolusType == "dual" || type.contains("combo", true)) {
+      val amount = treatment.bolusUnits
+      if (amount == null || end == null || end < start || bolusType == "dual" || type.contains("combo", true)) {
         bolusKnown = false; continue
       }
       if (requiresDuration && !interval) { bolusKnown = false; continue }
@@ -86,18 +78,14 @@ internal fun calculateWidgetInsulinStats(
       } else bolus += amount
       continue
     }
-    if (!type.equals("Temp Basal", true) && !type.equals("Basal", true)) continue
-    if (start == null || end == null || end <= start || mutable || end > observed || start >= endMs || end <= startMs) continue
-    val loop = row.optString("enteredBy", "").startsWith("loop://", true)
-    val amount = if (!row.isNull("deliveredUnits")) nonnegative(row.opt("deliveredUnits")) else if (loop) nonnegative(row.opt("amount")) else null
-    if (amount == null || !amount.isFinite() || !basalFingerprints.add("$start:$end:$amount")) continue
-    intervals.add(RecordedBasal(start, end, amount))
+    val interval = treatment.basalInterval ?: continue
+    if (interval.start < endMs && interval.end > startMs) intervals.add(interval)
   }
-  val events = intervals.flatMapIndexed { index, interval -> listOf(
-    RecordedBasalEvent(maxOf(startMs, interval.startMs), index, true),
-    RecordedBasalEvent(minOf(endMs, interval.endMs), index, false),
+  val events = intervals.flatMap { interval -> listOf(
+    RecordedBasalEvent(maxOf(startMs, interval.start), interval, true),
+    RecordedBasalEvent(minOf(endMs, interval.end), interval, false),
   ) }.sortedBy { it.timeMs }
-  val active = linkedSetOf<Int>()
+  val active = linkedSetOf<WidgetBasalInterval>()
   var covered = 0L
   var basal = 0.0
   var left = startMs
@@ -106,32 +94,19 @@ internal fun calculateWidgetInsulinStats(
   while (eventIndex < events.size) {
     val right = events[eventIndex].timeMs
     if (active.size == 1 && right > left) {
-      val interval = intervals[active.first()]
       covered += right - left
-      basal += interval.units * ((right - left).toDouble() / (interval.endMs - interval.startMs))
+      basal += active.first().unitsBetween(left, right)
     }
     // Group simultaneous starts and ends to preserve half-open interval boundaries.
     while (eventIndex < events.size && events[eventIndex].timeMs == right) {
       val event = events[eventIndex++]
-      if (event.starts) active.add(event.intervalIndex) else active.remove(event.intervalIndex)
+      if (event.starts) active.add(event.interval) else active.remove(event.interval)
     }
     left = right
   }
   val coverage = (covered * 100.0 / (endMs - startMs)).coerceIn(0.0, 100.0)
   return widgetInsulinStats(if (covered > 0) basal else null, if (bolusKnown) bolus else null, coverage, covered,
     if (covered == endMs - startMs && bolusKnown) "available" else "partial")
-}
-
-private fun nonnegative(value: Any?): Double? = finiteDouble(value)?.takeIf { it >= 0 }
-
-private fun recordedEndTime(row: JSONObject, startMs: Long): Long? {
-  widgetParseTimestamp(row.opt("endDate"))?.let { return it }
-  widgetParseTimestamp(row.opt("endTime"))?.let { return it }
-  if (!row.isNull("endDate") || !row.isNull("endTime")) return null
-  val duration = if (row.isNull("duration")) 0.0 else nonnegative(row.opt("duration")) ?: return null
-  val durationMs = duration * MINUTE_MS
-  if (!durationMs.isFinite() || durationMs > MAX_TIMESTAMP_MS - startMs) return null
-  return startMs + durationMs.roundToLong()
 }
 
 internal fun mergeWidgetRows(vararg arrays: JSONArray): JSONArray {
@@ -142,9 +117,6 @@ internal fun mergeWidgetRows(vararg arrays: JSONArray): JSONArray {
   } }
   return JSONArray().apply { byId.values.forEach { put(it) } }
 }
-
-internal fun widgetTreatmentTimestamp(row: JSONObject): Long? =
-  widgetParseTimestamp(row.opt("created_at")) ?: widgetParseTimestamp(row.opt("timestamp"))
 
 internal fun widgetParseTimestamp(value: Any?): Long? {
   if (value is Number) {
@@ -172,14 +144,12 @@ internal fun widgetIsoUtc(timeMs: Long): String = SimpleDateFormat("yyyy-MM-dd'T
   timeZone = TimeZone.getTimeZone("UTC")
 }.format(timeMs)
 
-private fun finiteDouble(value: Any?): Double? = when (value) {
+internal fun widgetNumeric(value: Any?): Double? = when (value) {
   is Number -> value.toDouble()
   is String -> value.trim().takeIf { DECIMAL_NUMBER.matches(it) }?.toDoubleOrNull()
   else -> null
 }?.takeIf { it.isFinite() }
 
-
-private const val MINUTE_MS = 60_000L
-private const val MAX_TIMESTAMP_MS = 8_640_000_000_000_000L
+internal const val MAX_TIMESTAMP_MS = 8_640_000_000_000_000L
 private val DECIMAL_NUMBER = Regex("[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?", RegexOption.IGNORE_CASE)
 private val ISO_TIMESTAMP = Regex("^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.(\\d{1,9}))?(Z|[+-]\\d{2}(?::?\\d{2})?)$", RegexOption.IGNORE_CASE)

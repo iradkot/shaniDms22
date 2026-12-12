@@ -1,5 +1,5 @@
+import {loadDailyInsulinComparison} from './loadDailyInsulinComparison';
 import {
-  buildDailyInsulinComparison,
   getDailyInsulinComparisonWindows,
   getLocalDayPeriod,
   moveLocalDay,
@@ -282,21 +282,11 @@ export const createRecordedInsulinDataSource = (
           : undefined,
       );
       const current = await summarize(result, windows.current, options);
-      const previous: DailyInsulinSourceSummary[] = [];
-      let next = 0;
-      const worker = async (): Promise<void> => {
-        while (next < windows.previousDays.length) {
-          const index = next++;
-          const period = windows.previousDays[index];
-          if (period) {
-            previous[index] = await summarize(result, period, options);
-          }
-        }
-      };
-      await Promise.all([worker(), worker()]);
       return {
         current,
-        comparison: buildDailyInsulinComparison(windows, previous),
+        comparison: await loadDailyInsulinComparison(windows, period =>
+          summarize(result, period, options),
+        ),
       };
     },
   };

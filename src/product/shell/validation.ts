@@ -1,15 +1,13 @@
+import {rejectUnknownKeys, type SafeParseResult} from '../validation';
+import {isRecord as isPlainObject} from '../../modules/shared/values';
 import {
-  safeParseStoredDestinationTarget,
+  parseTargetAt,
   type StoredDestinationTarget,
   type ValidationIssue,
 } from '../destinations';
 import type {StoredProductShellPreferences} from './types';
 
-type PlainObject = Record<string, unknown>;
-
-export type ShellSafeParseResult<T> =
-  | {readonly success: true; readonly value: T}
-  | {readonly success: false; readonly issues: readonly ValidationIssue[]};
+export type ShellSafeParseResult<T> = SafeParseResult<T>;
 
 export class ProductShellValidationError extends Error {
   readonly issues: readonly ValidationIssue[];
@@ -20,33 +18,6 @@ export class ProductShellValidationError extends Error {
     this.issues = issues;
   }
 }
-
-const isPlainObject = (value: unknown): value is PlainObject =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const prefixTargetIssue = (
-  issue: ValidationIssue,
-  targetPath: string,
-): ValidationIssue => ({
-  path:
-    issue.path === 'target'
-      ? targetPath
-      : issue.path.replace('target', targetPath),
-  message: issue.message,
-});
-
-const parseTargetAt = (
-  value: unknown,
-  path: string,
-  issues: ValidationIssue[],
-): StoredDestinationTarget | undefined => {
-  const parsed = safeParseStoredDestinationTarget(value);
-  if (!parsed.success) {
-    issues.push(...parsed.issues.map(issue => prefixTargetIssue(issue, path)));
-    return undefined;
-  }
-  return parsed.value;
-};
 
 /**
  * Strictly validates the persistence boundary and rejects all unknown fields.
@@ -64,11 +35,7 @@ export const safeParseProductShellPreferences = (
 
   const issues: ValidationIssue[] = [];
   const allowedKeys = ['schemaVersion', 'startDestination', 'shortcuts'];
-  Object.keys(value).forEach(key => {
-    if (!allowedKeys.includes(key)) {
-      issues.push({path: `shell.${key}`, message: 'Unknown field'});
-    }
-  });
+  rejectUnknownKeys(value, allowedKeys, 'shell', issues);
 
   if (value.schemaVersion !== 1) {
     issues.push({

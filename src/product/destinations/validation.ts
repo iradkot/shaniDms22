@@ -1,4 +1,12 @@
 import {
+  isOneOf,
+  prefixIssue,
+  rejectUnknownKeys,
+  type SafeParseResult,
+  type ValidationIssue,
+} from '../validation';
+import {isRecord as isPlainObject} from '../../modules/shared/values';
+import {
   DESTINATION_GROUPS,
   DESTINATION_PLATFORMS,
   DESTINATION_TARGET_PURPOSES,
@@ -16,12 +24,7 @@ const DESTINATION_ID_PATTERN = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/;
 const IMPLEMENTATION_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9._-]*$/;
 const CAPABILITY_PATTERN = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/;
 
-type PlainObject = Record<string, unknown>;
-
-export interface ValidationIssue {
-  readonly path: string;
-  readonly message: string;
-}
+export type {SafeParseResult, ValidationIssue} from '../validation';
 
 export class DestinationValidationError extends Error {
   readonly issues: readonly ValidationIssue[];
@@ -32,31 +35,6 @@ export class DestinationValidationError extends Error {
     this.issues = issues;
   }
 }
-
-export type SafeParseResult<T> =
-  | {readonly success: true; readonly value: T}
-  | {readonly success: false; readonly issues: readonly ValidationIssue[]};
-
-const isPlainObject = (value: unknown): value is PlainObject =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const isOneOf = <T extends string>(
-  value: unknown,
-  values: readonly T[],
-): value is T => typeof value === 'string' && values.includes(value as T);
-
-const rejectUnknownKeys = (
-  value: PlainObject,
-  allowed: readonly string[],
-  path: string,
-  issues: ValidationIssue[],
-) => {
-  Object.keys(value).forEach(key => {
-    if (!allowed.includes(key)) {
-      issues.push({path: `${path}.${key}`, message: 'Unknown field'});
-    }
-  });
-};
 
 const readNonEmptyString = (
   value: unknown,
@@ -487,6 +465,21 @@ export const safeParseStoredDestinationTarget = (
         success: true,
         value: {schemaVersion: 1, destinationId: parsedId},
       };
+};
+
+export const parseTargetAt = (
+  value: unknown,
+  path: string,
+  issues: ValidationIssue[],
+): StoredDestinationTarget | undefined => {
+  const result = safeParseStoredDestinationTarget(value);
+  if (!result.success) {
+    issues.push(
+      ...result.issues.map(issue => prefixIssue(issue, 'target', path)),
+    );
+    return undefined;
+  }
+  return result.value;
 };
 
 export const parseStoredDestinationTarget = (

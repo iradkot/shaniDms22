@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 
-import type {EncryptedEnvelope, EnvelopeCipher} from './vault';
+import type {EncryptedCredentialDocument, EnvelopeCipher} from './vault';
 import {normalizeNightscoutAccessToken} from './nightscoutTokenPermissions';
 
 export interface NightscoutCredential {
@@ -10,11 +10,8 @@ export interface NightscoutCredential {
   readonly accessToken?: string;
 }
 
-export interface NightscoutVaultDocument {
-  readonly version: 1;
+export interface NightscoutVaultDocument extends EncryptedCredentialDocument {
   readonly kind: 'nightscout';
-  readonly envelope: EncryptedEnvelope;
-  readonly updatedAtIso: string;
 }
 
 export interface NightscoutVaultRepository {

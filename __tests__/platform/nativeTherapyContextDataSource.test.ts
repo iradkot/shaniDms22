@@ -29,6 +29,22 @@ describe('Nightscout Therapy Context adapters', () => {
     expect(projected.treatments).toHaveLength(2);
   });
 
+  it('shares the finalized dose rules with the timeline at observation time', () => {
+    const bolus = {date: start, eventType: 'Correction Bolus', insulin: 2};
+    const projected = projectNightscoutTherapyContext(
+      [
+        {...bolus, deliveredUnits: 0.1},
+        {...bolus, duration: 60},
+        {...bolus, deliveredUnits: 'unknown'},
+        {date: start, eventType: 'Correction', amount: 12},
+      ],
+      start + 5 * 60_000,
+    );
+    expect(projected.treatments).toEqual([
+      {timestampMs: start, insulinUnits: 0.1},
+    ]);
+  });
+
   it('combines native glucose and treatment reads into a validated snapshot', async () => {
     const dataSource = createNativeTherapyContextDataSource({
       glucoseDataSource: {

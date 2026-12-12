@@ -1,46 +1,24 @@
-import type {
-  TherapyModeChange,
-  TherapyTreatmentFact,
+import type {JournalWorkspace} from '../../modules/journal';
+import type {RecordedTreatmentRange} from '../../services/insulin/createRecordedInsulinDataSource';
+import {
+  buildRecordedInsulinSummary,
+  getFinalizedTreatmentInsulinUnits,
+} from '../../services/insulin/recordedInsulin';
+import {
+  buildTherapyContextSnapshot,
+  type BuildTherapyContextSnapshotInput,
+  type TherapyModeChange,
+  type TherapyTreatmentFact,
+  type TrendsRangeThresholds,
 } from '../../modules/trends';
 
-type UnknownRecord = Readonly<Record<string, unknown>>;
-
-const isRecord = (value: unknown): value is UnknownRecord =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const finiteNumber = (value: unknown): number | undefined => {
-  const parsed =
-    typeof value === 'number'
-      ? value
-      : typeof value === 'string' && value.trim().length > 0
-      ? Number(value)
-      : Number.NaN;
-  return Number.isFinite(parsed) ? parsed : undefined;
-};
-
-const timestampMs = (value: unknown): number | undefined => {
-  const numeric = finiteNumber(value);
-  if (numeric !== undefined && numeric > 0) {
-    const milliseconds = numeric < 100_000_000_000 ? numeric * 1_000 : numeric;
-    return Number.isSafeInteger(Math.trunc(milliseconds))
-      ? Math.trunc(milliseconds)
-      : undefined;
-  }
-  if (typeof value !== 'string') {
-    return undefined;
-  }
-  const parsed = Date.parse(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-};
-
-const recordTimestamp = (record: UnknownRecord): number | undefined =>
-  timestampMs(record.date) ??
-  timestampMs(record.mills) ??
-  timestampMs(record.timestamp) ??
-  timestampMs(record.created_at) ??
-  timestampMs(record.createdAt) ??
-  timestampMs(record.userCreatedDate);
-
+import {
+  eventTimestamp,
+  finiteNumber,
+  isRecord,
+  timestampMs,
+  type UnknownRecord,
+} from './eventFields';
 const text = (value: unknown): string =>
   typeof value === 'string' ? value.trim() : '';
 
@@ -80,26 +58,10 @@ export const classifyExplicitNightscoutAidMode = (
   ) {
     return 'closed-loop';
   }
-  if (
-    /\bopen[ _-]?loop\b/.test(combined) ||
-    combined.includes('לולאה פתוחה')
-  ) {
+  if (/\bopen[ _-]?loop\b/.test(combined) || combined.includes('לולאה פתוחה')) {
     return 'open-loop';
   }
   return undefined;
-};
-
-const insulinUnits = (record: UnknownRecord): number | undefined => {
-  const direct = finiteNumber(record.insulin);
-  if (direct !== undefined && direct >= 0) {
-    return direct;
-  }
-  const combined = recordText(record);
-  if (!/\b(insulin|bolus|correction)\b/.test(combined)) {
-    return undefined;
-  }
-  const amount = finiteNumber(record.amount);
-  return amount !== undefined && amount >= 0 ? amount : undefined;
 };
 
 export interface ProjectedNightscoutTherapyContext {
@@ -109,6 +71,7 @@ export interface ProjectedNightscoutTherapyContext {
 
 export const projectNightscoutTherapyContext = (
   values: readonly unknown[],
+  observedAtMs = Date.now(),
 ): ProjectedNightscoutTherapyContext => {
   const treatments: TherapyTreatmentFact[] = [];
   const modeChanges: TherapyModeChange[] = [];
@@ -116,11 +79,12 @@ export const projectNightscoutTherapyContext = (
     if (!isRecord(value)) {
       return;
     }
-    const timestamp = recordTimestamp(value);
+    const timestamp =
+      eventTimestamp(value) ?? timestampMs(value.userCreatedDate);
     if (timestamp === undefined) {
       return;
     }
-    const insulin = insulinUnits(value);
+    const insulin = getFinalizedTreatmentInsulinUnits(value, observedAtMs);
     const carbs = finiteNumber(value.carbs);
     if (
       (insulin !== undefined && insulin >= 0) ||
@@ -140,3 +104,64 @@ export const projectNightscoutTherapyContext = (
   return {treatments, modeChanges};
 };
 
+/** Preserve the actual observation time and the same journal window on both platforms. */
+export const buildNightscoutTherapyContext = ({
+  period,
+  treatmentRange,
+  glucoseSamples,
+  sourceReliability,
+  journal,
+  thresholds,
+}: Pick<
+  BuildTherapyContextSnapshotInput,
+  'period' | 'glucoseSamples' | 'sourceReliability'
+> & {
+  treatmentRange: RecordedTreatmentRange;
+  journal: JournalWorkspace | undefined;
+  thresholds:
+    | Pick<TrendsRangeThresholds, 'targetMinMgDl' | 'targetMaxMgDl'>
+    | undefined;
+}) => {
+  if (
+    treatmentRange.freshness.kind !== 'fresh' ||
+    treatmentRange.complete === false
+  ) {
+    throw new Error(
+      'Therapy Context requires fresh, complete treatment history.',
+    );
+  }
+  const projected = projectNightscoutTherapyContext(
+    treatmentRange.records,
+    treatmentRange.freshness.fetchedAtMs,
+  );
+  const timeRange = {
+    fromInclusive: period.startMs,
+    toExclusive: period.endMs,
+  };
+  const meals = journal?.meals.getListSnapshot({timeRange}).items ?? [];
+  const activities =
+    journal?.activities.getListSnapshot({timeRange}).items ?? [];
+  return buildTherapyContextSnapshot({
+    period,
+    glucoseSamples,
+    sourceReliability,
+    ...projected,
+    recordedInsulin: buildRecordedInsulinSummary(
+      treatmentRange.records,
+      period,
+      treatmentRange.freshness.fetchedAtMs,
+    ),
+    mealStartedAtMs: meals.map(meal => meal.mealStart),
+    activities: activities.map(activity => ({
+      startedAtMs: activity.startedAt,
+      ...(activity.endedAt === undefined ? {} : {endedAtMs: activity.endedAt}),
+    })),
+    timeZoneOffsetMinutes: -new Date().getTimezoneOffset(),
+    ...(thresholds === undefined
+      ? {}
+      : {
+          targetMinMgDl: thresholds.targetMinMgDl,
+          targetMaxMgDl: thresholds.targetMaxMgDl,
+        }),
+  });
+};

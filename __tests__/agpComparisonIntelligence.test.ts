@@ -264,6 +264,49 @@ describe('AGP comparison intelligence', () => {
     );
   });
 
+  it('keeps correction wording, signed precision and confidence aligned at the coverage threshold', async () => {
+    const evidence = buildAgpComparisonEvidence({
+      currentRange: range.current,
+      previousRange: range.previous,
+      currentBgData: [],
+      previousBgData: [],
+    });
+    evidence.corrections = {
+      currentCount: 5,
+      previousCount: 5,
+      currentAvgDrop3h: 55,
+      previousAvgDrop3h: 30,
+      currentLowAfterCorrectionPct: 2.5,
+      previousLowAfterCorrectionPct: 10,
+    };
+    evidence.dataQuality = {
+      currentCoveragePct: 70,
+      previousCoveragePct: 70,
+      currentBolusEvidenceComplete: true,
+      previousBolusEvidenceComplete: true,
+      warnings: [],
+    };
+    const result = await runAgpComparisonOrchestra({evidence});
+    const correction = result.insights.find(i => i.category === 'correction');
+    expect(correction?.whatChangedHe).toContain(
+      'הירידה אחרי 3 שעות עלתה מ־30 ל־55',
+    );
+    expect(correction?.whatChangedHe).toContain(
+      'זמן נמוך אחרי תיקון ירד מ־10% ל־3%',
+    );
+    expect(correction?.whatChangedEn).toContain('+25 mg/dL');
+    expect(correction?.whatChangedEn).toContain('-7.5 points');
+    expect(correction?.confidence).toBe('medium');
+    expect(result.summaryEn).not.toContain('Data coverage is limited');
+
+    evidence.dataQuality.previousCoveragePct = 69.9;
+    const limited = await runAgpComparisonOrchestra({evidence});
+    expect(
+      limited.insights.find(i => i.category === 'correction')?.confidence,
+    ).toBe('low');
+    expect(limited.summaryEn).toContain('Data coverage is limited');
+  });
+
   it('detects a meaningful AGP segment difference and related settings diff', async () => {
     const previousBgData = buildPeriodSamples(range.previous.start, 130, 130);
     const currentBgData = buildPeriodSamples(range.current.start, 130, 215);
@@ -273,7 +316,7 @@ describe('AGP comparison intelligence', () => {
       previousRange: range.previous,
       currentBgData,
       previousBgData,
-      currentProfile: profileWith({carbRatioMidday: 12}),
+      currentProfile: profileWith({carbRatioMidday: 12.126}),
       previousProfile: profileWith({carbRatioMidday: 9}),
     });
 
@@ -297,6 +340,17 @@ describe('AGP comparison intelligence', () => {
     expect(middayInsight?.whatChangedHe).toContain('נקודות אחוז');
     expect(middayInsight?.whatChangedHe).toContain('מ־');
     expect(middayInsight?.whatChangedHe).toContain('ל־');
+    expect(middayInsight?.settingsContextHe).toContain('מ־9 ל־12.13');
+    expect(middayInsight?.settingsContextEn).toContain('9 -> 12.13');
+    expect(settingsInsight?.whatChangedHe).toContain(
+      middayInsight?.settingsContextHe,
+    );
+    expect(settingsInsight?.whatChangedEn).toContain(
+      middayInsight?.settingsContextEn,
+    );
+    expect(settingsInsight?.possibleDriversHe.join(' ')).not.toContain(
+      'נקודות אחוז',
+    );
     expect(settingsInsight?.titleHe).toContain('המלצות לבדיקה');
     expect(settingsInsight?.possibleDriversHe.join(' ')).toContain(
       'בפועל בחלון צהריים',

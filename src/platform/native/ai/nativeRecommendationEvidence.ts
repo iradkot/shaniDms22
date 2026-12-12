@@ -1,3 +1,4 @@
+import {isRecord} from '../../../modules/shared/values';
 import {
   currentFactsExpireAtMs,
   reobserveCurrentData,
@@ -7,9 +8,6 @@ import {
 export type NativeRecommendationToolResult =
   | {readonly ok: true; readonly result: Record<string, unknown>}
   | {readonly ok: false; readonly error: string};
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const availabilityValue = (value: unknown) =>
   value === 'available' || value === 'stale' || value === 'unavailable'

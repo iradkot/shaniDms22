@@ -1,3 +1,4 @@
+import {isRecord} from '../../modules/shared/values';
 import type {ProductPersonalizationKeyValueStore} from './persistence';
 import {
   KeyValueProductPersonalizationStore,
@@ -80,9 +81,6 @@ const emptyState = (
   section,
   appliedRevision: 0,
 });
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const parseSyncState = (
   untrusted: unknown,

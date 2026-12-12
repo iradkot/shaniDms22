@@ -3,6 +3,7 @@ import {StyleSheet, Text, View} from 'react-native';
 import type {TrendsEvidenceMetadata} from '../../modules/trends';
 import type {DestinationLocale} from '../destinations';
 import {ResponsiveGrid, productUiTokens} from '../ui';
+import {formatOffset, formatReportDate, formatReportRange} from './trendsTime';
 
 const MINUTE_MS = 60 * 1000;
 
@@ -35,41 +36,6 @@ export interface TrendsEvidenceMetadataViewProps {
   readonly locale: DestinationLocale;
   readonly metadata: TrendsEvidenceMetadata;
 }
-
-const dateLabel = (
-  timestampMs: number,
-  locale: DestinationLocale,
-  timeZoneOffsetMinutes: number,
-): string =>
-  new Intl.DateTimeFormat(locale === 'he' ? 'he-IL' : 'en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(new Date(timestampMs + timeZoneOffsetMinutes * MINUTE_MS));
-
-const dateTimeLabel = (
-  timestampMs: number,
-  locale: DestinationLocale,
-  timeZoneOffsetMinutes: number,
-): string =>
-  new Intl.DateTimeFormat(locale === 'he' ? 'he-IL' : 'en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'UTC',
-  }).format(new Date(timestampMs + timeZoneOffsetMinutes * MINUTE_MS));
-
-const offsetLabel = (offsetMinutes: number): string => {
-  const sign = offsetMinutes >= 0 ? '+' : '−';
-  const absolute = Math.abs(offsetMinutes);
-  return `UTC${sign}${String(Math.floor(absolute / 60)).padStart(
-    2,
-    '0',
-  )}:${String(absolute % 60).padStart(2, '0')}`;
-};
 
 const ageLabel = (
   metadata: TrendsEvidenceMetadata,
@@ -125,21 +91,17 @@ export const TrendsEvidenceMetadataView = ({
         label={copy.period}
         locale={locale}
         testID="trends-evidence-period"
-        value={`${dateLabel(
-          metadata.period.startMs,
+        value={formatReportRange(
+          metadata.period,
           locale,
           timeZoneOffsetMinutes,
-        )} – ${dateLabel(
-          metadata.period.endMs,
-          locale,
-          timeZoneOffsetMinutes,
-        )}`}
+        )}
       />
       <EvidenceFact
         label={copy.timeZone}
         locale={locale}
         testID="trends-evidence-timezone"
-        value={offsetLabel(metadata.timeZoneOffsetMinutes)}
+        value={`UTC${formatOffset(timeZoneOffsetMinutes)}`}
       />
       <EvidenceFact
         label={copy.targetRange}
@@ -166,10 +128,11 @@ export const TrendsEvidenceMetadataView = ({
         value={
           metadata.lastReadingTimestampMs === undefined
             ? ageLabel(metadata, locale)
-            : `${dateTimeLabel(
+            : `${formatReportDate(
                 metadata.lastReadingTimestampMs,
                 locale,
-                metadata.timeZoneOffsetMinutes,
+                timeZoneOffsetMinutes,
+                true,
               )} · ${ageLabel(metadata, locale)}`
         }
       />

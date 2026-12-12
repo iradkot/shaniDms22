@@ -89,11 +89,12 @@ internal fun calculateWidgetInsulinComparison(
   profilesByDayStart: Map<Long, JSONObject?> = emptyMap(),
   treatmentObservedAtMs: (JSONObject) -> Long = { nowMs },
 ): WidgetInsulinComparison? {
+  if (treatments == null) return null
+  val snapshot = WidgetTreatments(treatments, nowMs, treatmentObservedAtMs)
   val windows = widgetComparisonWindows(nowMs, zone)
-  fun stats(window: WidgetDayWindow) = withWidgetBasalEstimate(
-    calculateWidgetInsulinStats(treatments, window.startMs, window.endMs, nowMs, treatmentObservedAtMs), treatments,
-    profilesByDayStart[window.startMs], window.startMs, window.endMs, nowMs, zone, treatmentObservedAtMs,
-  )
+  fun stats(window: WidgetDayWindow) = snapshot.recordedStats(window.startMs, window.endMs)?.let { recorded ->
+    snapshot.withBasalEstimate(recorded, profilesByDayStart[window.startMs], window.startMs, window.endMs, zone)
+  }
   val today = stats(windows[0])
   val previous = if (includeHistory) windows.drop(1).map {
     stats(it)

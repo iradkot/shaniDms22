@@ -1,12 +1,12 @@
+import {isRecord} from '../modules/shared/values';
 import React, {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
+import {useAccountSettingsStorage} from './useAccountSettingsStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type {PreMealAssistanceSettings} from 'app/modules/preMealAssistance';
 import {nativeNightscoutVaultAuthSession} from 'app/services/backend/nativeNightscoutVaultSync';
@@ -39,9 +39,6 @@ type ProactiveCareSettingsContextValue = {
 
 const STORAGE_KEY = 'proactive.care.settings.v1';
 
-const scopedStorageKey = (userId: string | null): string =>
-  `${STORAGE_KEY}:${encodeURIComponent(userId?.trim() || 'signed-out')}`;
-
 export const DEFAULT_PROACTIVE_CARE_SETTINGS: ProactiveCareSettings = {
   enabled: true,
   events: {
@@ -59,9 +56,6 @@ export const DEFAULT_PROACTIVE_CARE_SETTINGS: ProactiveCareSettings = {
     notificationsEnabled: false,
   },
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const booleanOr = (value: unknown, fallback: boolean): boolean =>
   typeof value === 'boolean' ? value : fallback;
@@ -163,109 +157,57 @@ export const ProactiveCareSettingsProvider = ({
   const [settings, setSettings] = useState<ProactiveCareSettings>(
     DEFAULT_PROACTIVE_CARE_SETTINGS,
   );
-  const [isLoaded, setIsLoaded] = useState(false);
-  const [ownerUserId, setOwnerUserId] = useState<string | null>(() =>
-    authSession.getCurrentUserId()?.trim() || null,
-  );
-  const ownerUserIdRef = useRef(ownerUserId);
-
-  useEffect(
-    () =>
-      authSession.subscribe(userId => {
-        const nextOwner = userId?.trim() || null;
-        if (nextOwner === ownerUserIdRef.current) {
-          return;
-        }
-        ownerUserIdRef.current = nextOwner;
-        setSettings(DEFAULT_PROACTIVE_CARE_SETTINGS);
-        setIsLoaded(false);
-        setOwnerUserId(nextOwner);
-      }),
-    [authSession],
+  const resetOwner = useCallback(() => {
+    setSettings(DEFAULT_PROACTIVE_CARE_SETTINGS);
+  }, []);
+  const onLoad = useCallback((stored: string | null) => {
+    if (stored) {
+      setSettings(normalizeProactiveCareSettings(JSON.parse(stored)));
+    }
+  }, []);
+  const {isLoaded, isCurrent, storageKey} = useAccountSettingsStorage(
+    authSession,
+    STORAGE_KEY,
+    resetOwner,
+    onLoad,
+    resetOwner,
   );
 
-  useEffect(() => {
-    let isMounted = true;
-
-    const load = async () => {
-      try {
-        const scopedKey = scopedStorageKey(ownerUserId);
-        let stored = await AsyncStorage.getItem(scopedKey);
-        if (stored === null && ownerUserId === null) {
-          stored = await AsyncStorage.getItem(STORAGE_KEY);
-          if (stored !== null) {
-            await AsyncStorage.setItem(scopedKey, stored);
-            await AsyncStorage.removeItem(STORAGE_KEY);
-          }
-        }
-        if (!isMounted || ownerUserIdRef.current !== ownerUserId) {
-          return;
-        }
-
-        if (!stored) {
-          setIsLoaded(true);
-          return;
-        }
-
-        setSettings(normalizeProactiveCareSettings(JSON.parse(stored)));
-      } catch {
-        if (isMounted && ownerUserIdRef.current === ownerUserId) {
-          setSettings(DEFAULT_PROACTIVE_CARE_SETTINGS);
-        }
-      } finally {
-        if (isMounted && ownerUserIdRef.current === ownerUserId) {
-          setIsLoaded(true);
-        }
-      }
-    };
-
-    load();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [ownerUserId]);
-
-  const persist = useCallback(async (
-    next: ProactiveCareSettings,
-    expectedOwnerUserId: string | null,
-  ) => {
+  const persist = useCallback(async (next: ProactiveCareSettings) => {
     try {
-      await AsyncStorage.setItem(
-        scopedStorageKey(expectedOwnerUserId),
-        JSON.stringify(next),
-      );
+      await AsyncStorage.setItem(storageKey(), JSON.stringify(next));
     } catch {
       // best effort
     }
-  }, []);
+  }, [storageKey]);
 
   const setSetting = useCallback(
     <K extends keyof ProactiveCareSettings>(key: K, value: ProactiveCareSettings[K]) => {
-      const mutationOwner = ownerUserId;
-      if (ownerUserIdRef.current !== mutationOwner) {
+      if (!isCurrent()) {
         return;
       }
       setSettings(prev => {
+        if (!isCurrent()) {
+          return prev;
+        }
         const next = {
           ...prev,
           [key]: value,
         } as ProactiveCareSettings;
-        persist(next, mutationOwner);
+        persist(next);
         return next;
       });
     },
-    [ownerUserId, persist],
+    [isCurrent, persist],
   );
 
   const resetToDefaults = useCallback(() => {
-    const mutationOwner = ownerUserId;
-    if (ownerUserIdRef.current !== mutationOwner) {
+    if (!isCurrent()) {
       return;
     }
     setSettings(DEFAULT_PROACTIVE_CARE_SETTINGS);
-    persist(DEFAULT_PROACTIVE_CARE_SETTINGS, mutationOwner);
-  }, [ownerUserId, persist]);
+    persist(DEFAULT_PROACTIVE_CARE_SETTINGS);
+  }, [isCurrent, persist]);
 
   const value = useMemo(
     () => ({

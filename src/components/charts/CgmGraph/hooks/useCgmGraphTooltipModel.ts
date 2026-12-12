@@ -49,11 +49,6 @@ export type CgmGraphTooltipModel = {
   focusedFoodItemIds: string[];
   focusedBolusTimestamps: string[];
 
-  showCombined: boolean;
-  showCombinedMulti: boolean;
-  showBgOnly: boolean;
-  showBolusOnly: boolean;
-
   shouldUseExternalCursor: boolean;
 };
 
@@ -223,11 +218,6 @@ export function useCgmGraphTooltipModel(params: {
     [tooltipBolusEvents],
   );
 
-  const showCombined = !!closestBgSample && tooltipBolusEvents.length === 1;
-  const showCombinedMulti = !!closestBgSample && tooltipBolusEvents.length > 1;
-  const showBgOnly = !!closestBgSample && tooltipBolusEvents.length === 0;
-  const showBolusOnly = !closestBgSample && tooltipBolusEvents.length > 0;
-
   return {
     closestBgSample,
     cgmAnchorTimeMs,
@@ -236,10 +226,6 @@ export function useCgmGraphTooltipModel(params: {
     tooltipCarbEvents,
     focusedFoodItemIds,
     focusedBolusTimestamps,
-    showCombined,
-    showCombinedMulti,
-    showBgOnly,
-    showBolusOnly,
     shouldUseExternalCursor,
   };
 }
