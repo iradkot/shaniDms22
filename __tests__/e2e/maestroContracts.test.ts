@@ -51,10 +51,12 @@ describe('Maestro product and compatibility contracts', () => {
 
   it('runs the product smoke before the full legacy suite in CI', () => {
     const workflow = read('.github/workflows/e2e-android-maestro.yml');
-    const productIndex = workflow.indexOf(
+    expect(workflow).toContain('script: bash e2e/run-android-maestro.sh');
+    const runner = read('e2e/run-android-maestro.sh');
+    const productIndex = runner.indexOf(
       'maestro test e2e/maestro/product-hub-smoke.yaml',
     );
-    const legacyIndex = workflow.indexOf(
+    const legacyIndex = runner.indexOf(
       'maestro test e2e/maestro --exclude-tags=product',
     );
 

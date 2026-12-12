@@ -108,28 +108,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim ${{ steps.kvm.outputs.available == 'true' && '-accel on' || '-accel off' }} -gpu swiftshader_indirect -partition-size 2048
-          script: |
-            set -euo pipefail
-            APK_PATH="android/app/build/outputs/apk/release/app-x86_64-release.apk"
-            test -f "${APK_PATH}"
-            echo "Using APK: ${APK_PATH}"
-            adb install -r "${APK_PATH}"
-            if [ "$RUN_PREDICTED_LOW" = true ]; then
-              mkdir -p e2e/results/predicted-low
-              if maestro test e2e/maestro/development/predicted-low-alert.yaml --test-output-dir=e2e/results/predicted-low --format JUNIT --output e2e/results/predicted-low/report.xml; then
-                exit 0
-              fi
-              if adb shell uiautomator dump /sdcard/forecast-smoke-ui.xml; then
-                adb pull /sdcard/forecast-smoke-ui.xml e2e/results/predicted-low/
-              fi
-              exit 1
-            fi
-            # Release gate: prove the rebuilt ProductExperience/Hub path first.
-            maestro test e2e/maestro/product-hub-smoke.yaml
-            mkdir -p e2e/results/calendar
-            maestro test e2e/maestro/day-graph-calendar.yaml --test-output-dir=e2e/results/calendar --format JUNIT --output e2e/results/calendar/report.xml
-            # Keep every detailed legacy regression while Product modules migrate.
-            maestro test e2e/maestro --exclude-tags=product
+          script: bash e2e/run-android-maestro.sh
 
       - name: Preserve calendar test reports and screenshots
         if: always() && env.RUN_PREDICTED_LOW != 'true'

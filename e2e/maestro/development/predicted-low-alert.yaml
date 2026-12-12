@@ -48,6 +48,11 @@ tags:
     timeout: 15000
 - tapOn:
     id: alert-rule-condition-predicted-low
+- scrollUntilVisible:
+    element:
+      id: alert-rule-predicted-low-minutes-5
+    direction: DOWN
+    timeout: 15000
 - assertVisible:
     id: alert-rule-predicted-low-minutes-5
     selected: true
@@ -65,6 +70,10 @@ tags:
     timeout: 15000
 - tapOn:
     id: alert-rule-form-save
+- extendedWaitUntil:
+    notVisible:
+      id: alert-rule-form-save
+    timeout: 15000
 - scrollUntilVisible:
     element:
       id: alert-rule-edit-forecast_rule_.*
