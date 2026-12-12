@@ -74,9 +74,10 @@ Omitting it builds the restricted pilot experience. Only explicitly selected
 `development` builds allow current/pre-meal AI recommendations and experimental
 glucose forecasts. Native and Web bundles embed the value at compilation; a
 remote setting cannot turn the experiments on. Android also gates forecast
-storage and background/native widget rendering in the binary. Production
-signing rejects the development channel. Android Preview can use fresh Loop
-predictions published to Nightscout for device-local alerts.
+storage and background/native widget rendering in the binary. Release signing
+requires `SHANI_RELEASE_CHANNEL=production` in the build environment. Android
+Preview can use fresh Loop predictions published to Nightscout for device-local
+alerts.
 
 To build a versioned APK for internal testing in GitHub Actions, run **Android
 APK (Lite)** with `signing=preview` and `preview_channel=development`. Run

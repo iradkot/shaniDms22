@@ -81,6 +81,24 @@ jobs:
           curl -Ls "https://get.maestro.mobile.dev" | bash
           echo "$HOME/.maestro/bin" >> $GITHUB_PATH
 
+      - name: Verify the production signing boundary
+        if: env.RUN_FORECAST_ALERTS == 'true'
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: app/debug.keystore
+          ANDROID_KEYSTORE_PASSWORD: fixture-only
+          ANDROID_KEY_ALIAS: fixture-only
+          ANDROID_KEY_PASSWORD: fixture-only
+        shell: bash
+        run: |
+          set -euo pipefail
+          if result=$(env -u SHANI_RELEASE_CHANNEL bash ./gradlew --no-daemon -q :app:help -PSHANI_RELEASE_CHANNEL=production 2>&1); then
+            echo 'Android release signing accepted a build without the production environment declaration.' >&2
+            exit 1
+          fi
+          printf '%s\n' "$result"
+          grep -Fq 'Android release signing requires SHANI_RELEASE_CHANNEL=production.' <<< "$result"
+
       - name: Build E2E release APK
         working-directory: android
         env:

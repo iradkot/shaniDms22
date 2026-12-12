@@ -76,7 +76,8 @@ def enableProguardInReleaseBuilds = false
  * this variant is about 6MiB larger per architecture than default.
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
-def configuredReleaseChannel = ((System.getenv("SHANI_RELEASE_CHANNEL") ?: project.findProperty("SHANI_RELEASE_CHANNEL")) ?: "pilot").toString().trim()
+// Share the release declaration with Metro and Babel through the environment.
+def configuredReleaseChannel = (System.getenv("SHANI_RELEASE_CHANNEL") ?: "pilot").trim()
 
 tasks.configureEach { task ->
     if (task.name.startsWith("createBundle") && task.name.endsWith("JsAndAssets")) {
@@ -107,8 +108,8 @@ android {
     if (!(configuredReleaseChannel in ["development", "pilot", "production"])) {
         throw new GradleException("SHANI_RELEASE_CHANNEL must be development, pilot, or production.")
     }
-    if (hasReleaseSigning && configuredReleaseChannel == "development") {
-        throw new GradleException("Production signing cannot enable experimental features.")
+    if (hasReleaseSigning && configuredReleaseChannel != "production") {
+        throw new GradleException("Android release signing requires SHANI_RELEASE_CHANNEL=production.")
     }
     if (!(configuredVersionCode ==~ /[1-9][0-9]*/)) {
         throw new GradleException("Android VERSION_CODE must be a positive integer.")
