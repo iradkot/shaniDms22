@@ -29,8 +29,8 @@ internal object GlucoseWidgetSync {
    */
   fun syncOnce(
     context: Context,
-    fetch: (String, String?) -> JSONArray? = ::fetchWidgetJsonArray,
     onGlucoseProcessed: () -> Unit = {},
+    fetch: (String, String?) -> JSONArray? = ::fetchWidgetJsonArray,
   ): Boolean {
     var glucoseProcessedReported = false
     fun reportGlucoseProcessed() {
@@ -112,6 +112,8 @@ internal object GlucoseWidgetSync {
         historyPoints = history,
         iobTimestampMs = load?.iobTimestampMs,
         cobTimestampMs = load?.cobTimestampMs,
+        summarySource = configuration,
+        publishedLoop = load?.loopForecast,
       )
       if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) {
         val snapshot = WidgetForecastSnapshot(nowMs, latest.date, history, listOfNotNull(load?.loopForecast, nightscoutWidgetForecast(history, nowMs)))

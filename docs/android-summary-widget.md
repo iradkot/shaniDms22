@@ -4,20 +4,26 @@ The home-screen summary widget shows the current local day, from midnight to the
 last summary update. The separate glucose graph widget keeps its selected graph
 window.
 
-- The large ring shows time in range, with red for below range, green for in
-  range, and amber for above range. Percentages and labels also identify each
-  segment without relying on color.
-- Data coverage shows how much of the elapsed day has CGM readings. Missing
-  readings are not counted as in range. Each reading covers at most five minutes.
-- Complete recorded insulin uses a basal/bolus ratio bar. Valid total estimates
-  include scheduled and temporary basal, with an explicit estimate label and a
-  ratio on that same basis. Recorded basal and its time coverage remain separate.
-  Without an estimate, partial insulin shows known subtotals and basal coverage.
-- Tap the comparison to switch between yesterday and the previous seven days.
-  Each comparison ends at the same local time of day as today's summary. The
-  selection is saved separately for each widget.
-- Increase the widget size to see the full comparison chart. Small widgets keep
-  time in range visible.
+At 230 dp wide and 200 dp high or larger, tap any of the three sections for
+details. Close the detail view to return to the overview.
+
+- **Glucose.** The large number is the latest CGM reading. Two smaller numbers
+  show [published Loop forecasts](GLUCOSE_FORECAST.md#android-behavior) at
+  +5 and +10 minutes from the reading. Each forecast includes its target time
+  in case Android delays a refresh. If the Loop start minute differs from the
+  CGM minute, the clock is shown without a relative offset. The pair disappears on refresh if either point has elapsed or the
+  source no longer matches the reading.
+- **Time in range.** A segmented bar and labeled percentages show low, in-range
+  and high glucose. CGM coverage describes the elapsed day. Each reading covers
+  at most five minutes. Gaps do not count as time in range.
+- **Insulin.** The footer shows bolus and basal amounts with partial basal
+  coverage flagged. Details distinguish recorded totals, labeled estimates and
+  partial records. A basal/bolus split requires a complete total on the same
+  basis. Recorded basal time coverage stays separate from the split.
+
+In insulin details, tap the comparison to switch between yesterday and the
+previous seven days, up to the same local time as today's summary. Each widget
+remembers its selection. Smaller sizes keep the compact layout without forecasts.
 
 Missing or unusable data shows a placeholder. A prior day's summary is never
 relabeled as today. Historical comparisons are withheld when the available data
@@ -39,11 +45,9 @@ Nightscout v1 history uses bounded increasing `count` requests because its list
 endpoints do not apply `skip`. A saturated bound stays unknown rather than being
 shown as a complete total.
 
-The in-app Daily Overview uses the same visual hierarchy: time in range, then
-basal/bolus and selectable previous-day/seven-day comparisons. Saved card orders
-are respected. Current-day insulin stops at a captured cutoff; comparisons use
-the same local clock time. Only explicit delivered basal amounts establish recorded
-basal; a rate and duration alone do not. See [data access](DATA_ACCESS.md) and the
+The in-app Daily Overview respects saved card orders and uses the same time
+cutoffs. Only explicit delivered basal amounts establish recorded basal.
+A rate and duration alone are insufficient. See [data access](DATA_ACCESS.md) and the
 [daily data contract](DAILY_SUMMARY_DATA.md) before adding another calculator.
 
 ## Verification
@@ -64,8 +68,9 @@ With an Android emulator running, run the native rendering and interaction tests
 including Hebrew, larger text, and missing-data states. It also saves PNGs for
 visual inspection.
 
-`WidgetDailySyncIntegrationTest` exercises the real sync, isolated Android
-preferences and launcher renderer with synthetic Nightscout responses, including
-optional endpoint failures and an account replacement during a request.
+`WidgetSummaryForecastTest` checks Loop point selection, expiration and source
+isolation. `WidgetDailySyncIntegrationTest` exercises native sync, isolated
+Android preferences and launcher rendering with synthetic Nightscout responses,
+including published forecasts, optional endpoint failures and account replacement.
 `WidgetDailyFetchingTest` covers the Nightscout v1 history contract, progressive
 publication and independent availability of current and historical insulin.

@@ -39,8 +39,75 @@ class WidgetSummaryRenderingTest {
     build = { context, options -> views(context, options, fixture()) },
     verify = { root ->
       assertReadable(root, "82", "Basal", "Bolus")
-      assertTrue("Range and insulin must include graphical summaries", images(root).count { it.drawable != null } >= 2)
+      val bar = root.findViewById<ImageView>(R.id.summary_range_ring)
+      assertTrue("Range distribution should span the widget", bar.drawable != null && bar.width > root.width * 0.8)
+      assertTrue(root.findViewById<TextView>(R.id.summary_basal_status).text.contains("26.0"))
+      assertTrue(root.findViewById<TextView>(R.id.summary_bolus_baseline).text.contains("7.0"))
     })
+
+  @Test fun overviewSeparatesPublishedLoopPointsAndPartialBasal() {
+    for (language in listOf("en", "he")) for (size in listOf(Size(230, 200), Size(340, 260))) {
+      render("overview-$language-${size.widthDp}", size, language = language,
+        build = { context, options ->
+          val now = System.currentTimeMillis()
+          val partial = WidgetInsulinComparison(
+            widgetInsulinStats(0.1, 16.6, 3.0, 60_000, "partial"),
+            widgetInsulinStats(0.2, 19.2, 5.0, 90_000, "partial"), null, 0)
+          val data = fixture().copy(high = 140, range = WidgetDailyRange(7, 67, 26, 99, 700), insulin = partial)
+          GlucoseSummaryWidgetRenderer.build(context, widgetId, options, data, 107, "↗", now, pair(now))
+        }, verify = { root ->
+          assertReadable(root, "107", "112", "117", "67%", "7%", "26%", "16.6", "19.2", "0.1", "3%")
+          val measured = root.findViewById<TextView>(R.id.summary_glucose)
+          assertEquals("107", plainText(measured))
+          assertTrue(measured.textSize > root.findViewById<TextView>(R.id.summary_forecast_first).textSize * 2)
+          assertTrue(plainText(root.findViewById(R.id.summary_forecast_title)).contains("Loop"))
+          assertTrue(plainText(root.findViewById(R.id.summary_first_time)).contains("+5"))
+          assertTrue(plainText(root.findViewById(R.id.summary_second_time)).contains("+10"))
+          for (id in listOf(R.id.summary_first_time, R.id.summary_second_time)) {
+            assertTrue("Show the forecast clock even between refreshes", plainText(root.findViewById(id)).contains(":"))
+          }
+          assertTrue(plainText(root.findViewById(R.id.summary_in_range)).contains("70–140"))
+          assertFalse("Partial coverage must not become an insulin split", images(root).any { it.id == R.id.summary_insulin_split })
+          textViews(root).filter { it.id != View.NO_ID && it.text.isNotBlank() }.forEach {
+            assertTextFullyVisible(root, it, "Overview metric")
+          }
+        })
+    }
+  }
+
+  @Test fun expiredOrMissingForecastCannotMasqueradeAsLive() {
+    for (minutes in listOf(0, 6, 21)) render("fallback-$minutes", Size(300, 250),
+      build = { context, options ->
+        val ts = System.currentTimeMillis() - minutes * 60_000L
+        GlucoseSummaryWidgetRenderer.build(context, widgetId, options, fixture(), 107, "↗", ts,
+          if (minutes == 0) null else pair(ts))
+      },
+      verify = { root ->
+        assertReadable(root, "107", if (minutes > 15) "Old CGM" else "No Loop forecast")
+        assertEquals(View.GONE, root.findViewById<View>(R.id.summary_forecast_pair).visibility)
+        assertTrue(root.findViewById<TextView>(R.id.summary_forecast_first).text.isEmpty())
+        assertFalse(textViews(root).any { it.text.contains("↗") })
+      })
+  }
+
+  @Test fun detailPagesSeparateMeasurementsFromPredictions() {
+    for (page in listOf(SummaryPage.GLUCOSE, SummaryPage.RANGE)) render("detail-$page", Size(250, 250),
+      page = page, build = { context, options ->
+        val now = System.currentTimeMillis()
+        GlucoseSummaryWidgetRenderer.build(context, widgetId, options, fixture(), 107, "↗", now, pair(now))
+      }, verify = { root ->
+        if (page == SummaryPage.GLUCOSE) assertReadable(root, "107", "112", "117", "Loop")
+        else {
+          assertReadable(root, "4%", "82%", "14%", "96%")
+          assertFalse(textViews(root).any { it.text.contains("Loop") })
+        }
+        assertTrue(root.findViewById<View>(R.id.summary_close).hasOnClickListeners())
+      })
+  }
+
+  private fun pair(ts: Long) = WidgetSummaryForecast(
+    WidgetForecastPoint(ts + WIDGET_FORECAST_STEP_MS, 112),
+    WidgetForecastPoint(ts + 2 * WIDGET_FORECAST_STEP_MS, 117))
 
   @Test fun compactWidgetKeepsRangeAndInsulinVisible() = render("compact-en", Size(240, 180),
     build = { context, options -> views(context, options, fixture()) },
@@ -90,7 +157,7 @@ class WidgetSummaryRenderingTest {
     })
 
   @Test fun estimatedTotalsPreserveRecordedEvidenceInEnglishAndHebrew() {
-    for (language in listOf("en", "he")) render("default-estimated-$language", Size(250, 250), language = language,
+    for (language in listOf("en", "he")) render("default-estimated-$language", Size(250, 250), page = SummaryPage.INSULIN, language = language,
       build = { context, options ->
         val stats = widgetInsulinStats(1.0, 2.0, 30.0, 60_000, "partial")
           .copy(estimatedBasalUnits = 4.0, estimatedTotalUnits = 6.0)
@@ -113,7 +180,7 @@ class WidgetSummaryRenderingTest {
     build = { context, options -> views(context, options, fixture()) },
     verify = { root -> assertReadable(root, "82", "26") })
 
-  @Test fun defaultWidgetPreservesPartialBasalAndComparisonAmounts() = render("default-partial-recorded-en", Size(250, 250),
+  @Test fun defaultWidgetPreservesPartialBasalAndComparisonAmounts() = render("default-partial-recorded-en", Size(250, 250), page = SummaryPage.INSULIN,
     build = { context, options ->
       val partial = WidgetInsulinComparison(
         widgetInsulinStats(2.0, 8.0, 20.0, 60_000, "partial"),
@@ -121,10 +188,7 @@ class WidgetSummaryRenderingTest {
       views(context, options, fixture().copy(insulin = partial))
     },
     verify = { root ->
-      assertReadable(root, "82")
-      listOf(R.id.summary_low, R.id.summary_in_range, R.id.summary_high).forEach {
-        assertTextFullyVisible(root, root.findViewById(it), "Glucose range label")
-      }
+      assertReadable(root, "8.0", "6.0")
       val basal = root.findViewById<TextView>(R.id.summary_basal)
       val basalText = plainText(basal)
       assertTrue("Recorded basal subtotal must not disappear: $basalText", unitsPattern(2).containsMatchIn(basalText))
@@ -162,7 +226,18 @@ class WidgetSummaryRenderingTest {
         unitsPattern(10).containsMatchIn(plainText(today)))
     })
 
-  @Test fun partialBasalShowsRecordedBolusAndComparesBolusOnly() = render("partial-recorded-en", Size(340, 300),
+  @Test fun changeMatchesTheDisplayedBolusAmounts() = render("rounded-bolus-en", Size(340, 300), page = SummaryPage.INSULIN,
+    build = { context, options ->
+      val partial = WidgetInsulinComparison(
+        widgetInsulinStats(0.1, 16.64, 3.0, 60_000, "partial"),
+        widgetInsulinStats(0.2, 19.16, 5.0, 90_000, "partial"), null, 0)
+      views(context, options, fixture().copy(insulin = partial))
+    },
+    verify = { root ->
+      assertReadable(root, "16.6", "19.2", "−2.6")
+    })
+
+  @Test fun partialBasalShowsRecordedBolusAndComparesBolusOnly() = render("partial-recorded-en", Size(340, 300), page = SummaryPage.INSULIN,
     build = { context, options ->
       val partial = WidgetInsulinComparison(
         widgetInsulinStats(2.0, 8.0, 20.0, 60_000, "partial"),
@@ -170,7 +245,8 @@ class WidgetSummaryRenderingTest {
       views(context, options, fixture().copy(insulin = partial))
     },
     verify = { root ->
-      assertReadable(root, "82", "8.0")
+      assertReadable(root, "8.0")
+      assertTrue("Two comparison bars expected", images(root).count { it.drawable != null } == 2)
       assertTrue(root.findViewById<TextView>(R.id.summary_insulin_title).text.contains("Total unavailable"))
       assertTrue(root.findViewById<TextView>(R.id.summary_insulin_total).text.contains("—"))
       assertTrue(Regex("partial|subtotal|incomplete", RegexOption.IGNORE_CASE)
@@ -180,7 +256,7 @@ class WidgetSummaryRenderingTest {
       assertFalse(textViews(root).any { it.text.contains("estimated") || it.text.contains("≈") })
     })
 
-  @Test fun defaultHebrewPartialWidgetKeepsWeeklyValuesReadable() = render("default-partial-week-he", Size(250, 250), language = "he",
+  @Test fun defaultHebrewPartialWidgetKeepsWeeklyValuesReadable() = render("default-partial-week-he", Size(250, 250), page = SummaryPage.INSULIN, language = "he",
     build = { context, options ->
       GlucoseSummaryWidgetPreferences.toggle(context, widgetId)
       views(context, options, fixture().copy(insulin = WidgetInsulinComparison(
@@ -188,7 +264,7 @@ class WidgetSummaryRenderingTest {
         widgetInsulinStats(null, 6.0, 0.0, 0, "partial"), 7)))
     },
     verify = { root ->
-      listOf(R.id.summary_low, R.id.summary_in_range, R.id.summary_high, R.id.summary_basal,
+      listOf(R.id.summary_basal,
         R.id.summary_bolus, R.id.summary_insulin_coverage, R.id.summary_comparison_hint).forEach {
         assertTextFullyVisible(root, root.findViewById(it), "Hebrew data label")
       }
@@ -197,7 +273,7 @@ class WidgetSummaryRenderingTest {
       assertTrue(plainText(root.findViewById(R.id.summary_comparison_hint)).contains("אותה שעה"))
     })
 
-  @Test fun nearlyCompleteBasalDoesNotRoundIntoCompleteCoverage() = render("default-nearly-complete-basal-en", Size(250, 250),
+  @Test fun nearlyCompleteBasalDoesNotRoundIntoCompleteCoverage() = render("default-nearly-complete-basal-en", Size(250, 250), page = SummaryPage.INSULIN,
     build = { context, options ->
       val partial = WidgetInsulinComparison(widgetInsulinStats(0.2, 8.0, 99.95, 59_970, "partial"), null, null, 0)
       views(context, options, fixture().copy(insulin = partial))
@@ -219,7 +295,7 @@ class WidgetSummaryRenderingTest {
     })
 
   @Test fun absentBasalEvidenceStaysUnknownWhileRecordedZeroRemainsZero() {
-    render("default-no-basal-evidence-en", Size(250, 250),
+    render("default-no-basal-evidence-en", Size(250, 250), page = SummaryPage.INSULIN,
       build = { context, options ->
         val partial = WidgetInsulinComparison(widgetInsulinStats(null, 8.0, 0.0, 0, "partial"), null, null, 0)
         views(context, options, fixture().copy(insulin = partial))
@@ -233,7 +309,7 @@ class WidgetSummaryRenderingTest {
         assertTrue("Known bolus survives absent basal evidence", unitsPattern(8)
           .containsMatchIn(plainText(root.findViewById(R.id.summary_bolus))))
       })
-    render("default-recorded-zero-basal-en", Size(250, 250),
+    render("default-recorded-zero-basal-en", Size(250, 250), page = SummaryPage.INSULIN,
       build = { context, options ->
         val recorded = WidgetInsulinComparison(widgetInsulinStats(0.0, 8.0, 100.0, 60_000), null, null, 0)
         views(context, options, fixture().copy(insulin = recorded))
@@ -273,9 +349,8 @@ class WidgetSummaryRenderingTest {
     },
     verify = { root ->
       assertReadable(root, "82")
-      assertTrue("Weekly comparison label must be explicit", textViews(root).any {
-        it.text.toString().contains("week", ignoreCase = true) || it.text.toString().contains("7")
-      })
+      val baseline = plainText(root.findViewById(R.id.summary_bolus_baseline))
+      assertTrue("Weekly comparison label must be explicit", baseline.contains("avg") && baseline.contains("9.0"))
     })
 
   @Test fun comparisonPreferenceBelongsToEachWidget() {
@@ -332,6 +407,7 @@ class WidgetSummaryRenderingTest {
     size: Size,
     language: String = "en",
     fontScale: Float = 1f,
+    page: SummaryPage = SummaryPage.OVERVIEW,
     build: (Context, Bundle) -> RemoteViews,
     verify: (View) -> Unit,
   ) {
@@ -345,6 +421,7 @@ class WidgetSummaryRenderingTest {
         }
         val context = RenderingContext(instrumentation.targetContext.createConfigurationContext(configuration), name)
         try {
+          GlucoseSummaryWidgetPreferences.show(context, widgetId, page)
           val options = Bundle().apply {
             putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, size.widthDp)
             putInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, size.widthDp)
@@ -370,7 +447,7 @@ class WidgetSummaryRenderingTest {
           assertEquals(height, content.height)
           verify(content)
           assertGraphicsFit(content)
-          assertPrimaryMetricsFit(content)
+          assertPrimaryMetricsFit(content, page)
           assertSupportingTextFitsVertically(content)
         } finally { context.cleanUp() }
       } catch (error: Throwable) {
@@ -416,9 +493,16 @@ class WidgetSummaryRenderingTest {
     }
   }
 
-  private fun assertPrimaryMetricsFit(root: View) {
+  private fun assertPrimaryMetricsFit(root: View, page: SummaryPage) {
     val parent = root as ViewGroup
-    listOf(R.id.summary_tir, R.id.summary_insulin_total).forEach { id ->
+    val metrics = when (page) {
+      SummaryPage.INSULIN -> listOf(R.id.summary_insulin_total)
+      SummaryPage.GLUCOSE, SummaryPage.RANGE -> listOf(R.id.summary_value_1, R.id.summary_value_2, R.id.summary_value_3)
+      SummaryPage.OVERVIEW -> if (root.findViewById<View>(R.id.summary_insulin_total) != null)
+        listOf(R.id.summary_tir, R.id.summary_insulin_total)
+      else listOf(R.id.summary_glucose, R.id.summary_tir, R.id.summary_basal, R.id.summary_bolus)
+    }
+    metrics.forEach { id ->
       val metric = root.findViewById<TextView>(id)
       val name = root.resources.getResourceEntryName(id)
       val bounds = Rect(0, 0, metric.width, metric.height)

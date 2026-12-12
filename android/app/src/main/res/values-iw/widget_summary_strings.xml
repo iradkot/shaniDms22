@@ -74,4 +74,25 @@
   <string name="summary_compare_partial_week">↔ סכום מתועד חלקי מול ממוצע שבוע</string>
   <string name="summary_compare_partial_yesterday">↔ סכום מתועד חלקי מול אתמול</string>
   <string name="summary_insulin_estimated_description">הערכת אינסולין היום: %1$s יחידות בסך הכול, כולל הערכת בזאל %2$s יחידות ובולוס מתועד %3$s יחידות. בזאל מתועד חלקית %4$s יחידות מכסה %5$s מהזמן שחלף.</string>
+  <string name="summary_close">חזרה לסיכום</string>
+  <string name="summary_cgm_detail">פרטי החיישן</string>
+  <string name="summary_low_label">נמוך</string>
+  <string name="summary_high_label">גבוה</string>
+  <string name="summary_target_label">בטווח · %1$s</string>
+  <string name="summary_cgm_coverage">כיסוי חיישן %1$d%%</string>
+  <string name="summary_old_coverage">%1$d%% · נתונים ישנים</string>
+  <string name="summary_no_range">אין סיכום חיישן</string>
+  <string name="summary_loop">תחזית Loop</string>
+  <string name="summary_no_loop">אין תחזית Loop</string>
+  <string name="summary_offset">\u200F\u200E+%1$d\u200E דק׳ · %2$s</string>
+  <string name="summary_forecast_at">Loop · %1$s</string>
+  <string name="summary_trend_label">מגמה</string>
+  <string name="summary_forecast_description">תחזית Loop לשעה %1$s, %2$d מיליגרם לדציליטר. בשעה %3$s, %4$d מיליגרם לדציליטר.</string>
+  <string name="summary_overview_partial">חלקי · %1$s כיסוי</string>
+  <string name="summary_overview_total">סך הכול %1$s</string>
+  <string name="summary_overview_baseline">%2$s עד %3$s · %1$s</string>
+  <string name="summary_overview_week">ממוצע שבועי %1$s עד %2$s</string>
+  <string name="summary_no_comparison">אין נתוני השוואה</string>
+  <string name="summary_old_reading">מדידה ישנה</string>
+  <string name="summary_no_basal">אין תיעוד בזאל</string>
 </resources>

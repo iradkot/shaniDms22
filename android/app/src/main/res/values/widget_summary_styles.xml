@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <style name="SummaryCaption">
+    <item name="android:layout_width">match_parent</item>
+    <item name="android:layout_height">wrap_content</item>
+    <item name="android:maxLines">1</item>
+    <item name="android:includeFontPadding">false</item>
+    <item name="android:textSize">11sp</item>
+    <item name="android:textColor">#ADBED1</item>
+  </style>
+  <style name="SummaryMetric" parent="SummaryCaption">
+    <item name="android:textSize">19sp</item>
+    <item name="android:textColor">#F3F8FF</item>
+    <item name="android:fontFamily">sans-serif-medium</item>
+  </style>
+  <style name="SummaryDose" parent="SummaryMetric">
+    <item name="android:textSize">14sp</item>
+  </style>
+  <style name="SummaryForecast" parent="SummaryMetric">
+    <item name="android:textColor">#C1ACFE</item>
+    <item name="android:gravity">center</item>
+  </style>
+  <style name="SummaryDivider">
+    <item name="android:layout_width">match_parent</item>
+    <item name="android:layout_height">1dp</item>
+    <item name="android:background">#30425A</item>
+    <item name="android:importantForAccessibility">no</item>
+  </style>
+</resources>
