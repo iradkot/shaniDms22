@@ -41,7 +41,9 @@ received by the open app. A forecast can update between CGM readings, and the
 Update Center records the rule name and predicted glucose.
 
 Existing predicted-low rules keep their limits, lead times, and notification
-history. An enabled preference from the earlier single-setting design becomes a
+history. Earlier Android builds can still read below-70 rules with a 5- or
+10-minute horizon. Other forecast rules are kept on the device for the next
+update. An enabled preference from the earlier single-setting design becomes a
 separate all-day below-70 alert. On a development upgrade, background jobs can
 keep using the previous configuration until the app first opens and saves the
 migrated rules.

@@ -20,6 +20,25 @@ export const isGlucoseForecastMinutes = (
 ): value is GlucoseForecastMinutes =>
   GLUCOSE_FORECAST_MINUTES.some(minutes => minutes === value);
 
+/** The only forecast rule the earlier Android build understands. */
+export const getLegacyPredictedLowMinutes = ({
+  forecastMinutes,
+  lowerBoundMgDl,
+  upperBoundMgDl,
+  trend,
+}: {
+  readonly forecastMinutes?: unknown;
+  readonly lowerBoundMgDl: number;
+  readonly upperBoundMgDl: number;
+  readonly trend: unknown;
+}): 5 | 10 | undefined =>
+  (forecastMinutes === 5 || forecastMinutes === 10) &&
+  lowerBoundMgDl === 70 &&
+  upperBoundMgDl === 1000 &&
+  trend === 'any'
+    ? forecastMinutes
+    : undefined;
+
 export const ALERT_RULE_CONDITIONS = [
   'below',
   'above',

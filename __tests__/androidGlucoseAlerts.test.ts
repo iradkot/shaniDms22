@@ -58,17 +58,62 @@ describe('Android native glucose alert contract', () => {
       deliveryMode: 'alarm',
       rules: [
         rule,
-        {...rule, id: 'forecast_rule_low', lowerBoundMgDl: 70, forecastMinutes: 5},
-        {...rule, id: 'forecast_rule_high', lowerBoundMgDl: 1, upperBoundMgDl: 180, forecastMinutes: 10},
-        {...rule, id: 'forecast_rule_range', lowerBoundMgDl: 70, upperBoundMgDl: 180, forecastMinutes: 15},
+        {
+          ...rule,
+          id: 'forecast_rule_legacy',
+          lowerBoundMgDl: 70,
+          forecastMinutes: 5,
+        },
+        {
+          ...rule,
+          id: 'forecast_rule_low',
+          lowerBoundMgDl: 74,
+          forecastMinutes: 5,
+        },
+        {
+          ...rule,
+          id: 'forecast_rule_high',
+          lowerBoundMgDl: 1,
+          upperBoundMgDl: 180,
+          forecastMinutes: 10,
+        },
+        {
+          ...rule,
+          id: 'forecast_rule_range',
+          lowerBoundMgDl: 70,
+          upperBoundMgDl: 180,
+          forecastMinutes: 15,
+        },
       ],
     }));
     expect(json.rules).toEqual([expect.objectContaining({id: rule.id})]);
     expect(json.forecastRules).toEqual([
-      expect.objectContaining({id: 'forecast_rule_low', lowerBoundMgDl: 70, upperBoundMgDl: 1000, forecastMinutes: 5}),
-      expect.objectContaining({id: 'forecast_rule_high', lowerBoundMgDl: 1, upperBoundMgDl: 180, forecastMinutes: 10}),
-      expect.objectContaining({id: 'forecast_rule_range', lowerBoundMgDl: 70, upperBoundMgDl: 180, forecastMinutes: 15}),
+      expect.objectContaining({
+        id: 'forecast_rule_legacy',
+        lowerBoundMgDl: 70,
+        upperBoundMgDl: 1000,
+        predictedLowMinutes: 5,
+      }),
+      expect.objectContaining({
+        id: 'forecast_rule_low',
+        lowerBoundMgDl: 74,
+        upperBoundMgDl: 1000,
+        forecastMinutes: 5,
+      }),
+      expect.objectContaining({
+        id: 'forecast_rule_high',
+        lowerBoundMgDl: 1,
+        upperBoundMgDl: 180,
+        forecastMinutes: 10,
+      }),
+      expect.objectContaining({
+        id: 'forecast_rule_range',
+        lowerBoundMgDl: 70,
+        upperBoundMgDl: 180,
+        forecastMinutes: 15,
+      }),
     ]);
+    expect(json.forecastRules[0]).not.toHaveProperty('forecastMinutes');
     expect(json.forecastMinutes).toBeUndefined();
   });
 

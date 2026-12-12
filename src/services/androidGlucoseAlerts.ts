@@ -2,6 +2,7 @@ import {NativeModules, Platform} from 'react-native';
 
 import {
   ALERT_RULE_TRENDS,
+  getLegacyPredictedLowMinutes,
   type AlertDeliveryMode,
   type AlertRule,
   type AlertRuleTrend,
@@ -109,7 +110,14 @@ export const buildNativeGlucoseAlertConfiguration = (
   for (const rule of input.rules) {
     const serialized = serializeAlertRule(rule);
     if (rule.forecastMinutes !== undefined) {
-      forecastRules.push({...serialized, forecastMinutes: rule.forecastMinutes});
+      const legacyMinutes = getLegacyPredictedLowMinutes(rule);
+      forecastRules.push({
+        ...serialized,
+        // An older native build can evaluate the compatible rules after rollback.
+        ...(legacyMinutes === undefined
+          ? {forecastMinutes: rule.forecastMinutes}
+          : {predictedLowMinutes: legacyMinutes}),
+      });
     } else if (!isGlucoseForecastRuleId(rule.id)) {
       rules.push(serialized);
     }

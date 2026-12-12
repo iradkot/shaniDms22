@@ -143,10 +143,12 @@ describe('native local alert repositories', () => {
       expect(otherSnapshot.rules.every(rule => rule.forecastMinutes === undefined)).toBe(true);
     }
     const partitionKey = (await AsyncStorage.getAllKeys()).find(
-      key => key.startsWith('notifications:forecast-rules:v1:owner_alpha:'),
+      key => key.startsWith('notifications:forecast-rules:v2:owner_alpha:'),
     );
     expect(partitionKey).toBeDefined();
     expect(belongsToAccount(partitionKey!, await AsyncStorage.getItem(partitionKey!), 'owner_alpha')).toBe(true);
+    const compatibleKey = `notifications:forecast-rules:v1:${scope.ownerProductUserId}:${scope.scopeId}`;
+    expect(JSON.parse((await AsyncStorage.getItem(compatibleKey))!).rules).toEqual([]);
   });
 
   it('upgrades stored low forecast rules in place and keeps their trigger history', async () => {
@@ -195,10 +197,10 @@ describe('native local alert repositories', () => {
     await markNotificationRuleCalled(legacy.id, 5_000, scope);
     const stored = JSON.parse((await AsyncStorage.getItem(key))!);
     expect(stored.rules).toHaveLength(1);
-    expect(stored.rules[0]).not.toHaveProperty('predicted_low_minutes');
+    expect(stored.rules[0]).not.toHaveProperty('forecast_minutes');
     expect(stored.rules[0]).toMatchObject({
       id: legacy.id,
-      forecast_minutes: 10,
+      predicted_low_minutes: 10,
       time_read: 5_000,
     });
     const reloaded = createNativeAlertRulesRepository(options);
@@ -206,6 +208,92 @@ describe('native local alert repositories', () => {
     expect(reloaded.getSnapshot()).toEqual({
       status: 'ready',
       rules: [{...migrated, triggeredAtMs: [4_000, 5_000]}],
+    });
+  });
+
+  it('normalizes mixed forecast storage and preserves general rules when an older APK writes v1', async () => {
+    const ownerProductUserId = 'owner_alpha';
+    const scopeId = 'workspace_alpha';
+    const compatibleKey = `notifications:forecast-rules:v1:${ownerProductUserId}:${scopeId}`;
+    const generalKey = `notifications:forecast-rules:v2:${ownerProductUserId}:${scopeId}`;
+    const earlyLow = {
+      id: 'forecast_rule_old',
+      name: 'Early low',
+      enabled: true,
+      range_start: 70,
+      range_end: 1000,
+      hour_from_in_minutes: 0,
+      hour_to_in_minutes: 1439,
+      trend: 'Flat',
+      times_called: [4_000],
+      time_read: 4_000,
+    };
+    const compatibleCanonical = {
+      ...earlyLow,
+      id: 'forecast_rule_compatible_canonical',
+      forecast_minutes: 5,
+    };
+    const generalCanonical = {
+      ...earlyLow,
+      id: 'forecast_rule_general',
+      name: 'Range forecast',
+      range_end: 180,
+      forecast_minutes: 15,
+    };
+    const updatedGeneral = {...generalCanonical, enabled: false};
+    await AsyncStorage.multiSet([
+      [
+        compatibleKey,
+        JSON.stringify({
+          ownerProductUserId,
+          rules: [
+            {...earlyLow, predicted_low_minutes: 10},
+            compatibleCanonical,
+            generalCanonical,
+          ],
+        }),
+      ],
+      [generalKey, JSON.stringify({ownerProductUserId, rules: [updatedGeneral]})],
+    ]);
+    const options = {scopeId, ownerProductUserId, supportsGlucoseForecast: true};
+    const repository = createNativeAlertRulesRepository(options);
+    await repository.refresh();
+    const normalizedCompatible = JSON.parse((await AsyncStorage.getItem(compatibleKey))!);
+    expect(normalizedCompatible.rules).toHaveLength(2);
+    expect(normalizedCompatible.rules[0]).toEqual({...earlyLow, predicted_low_minutes: 10});
+    expect(normalizedCompatible.rules[1]).toMatchObject({
+      id: compatibleCanonical.id,
+      predicted_low_minutes: 5,
+    });
+    expect(normalizedCompatible.rules[1]).not.toHaveProperty('forecast_minutes');
+    expect(JSON.parse((await AsyncStorage.getItem(generalKey))!).rules).toEqual([updatedGeneral]);
+
+    // An older APK sees only v1. It deletes the first rule and disables the second.
+    await AsyncStorage.setItem(
+      compatibleKey,
+      JSON.stringify({
+        ownerProductUserId,
+        rules: [{...normalizedCompatible.rules[1], enabled: false}],
+      }),
+    );
+    await repository.refresh();
+    expect(repository.getSnapshot()).toEqual({
+      status: 'ready',
+      rules: [
+        expect.objectContaining({
+          id: compatibleCanonical.id,
+          forecastMinutes: 5,
+          enabled: false,
+          triggeredAtMs: [4_000],
+        }),
+        expect.objectContaining({
+          id: generalCanonical.id,
+          forecastMinutes: 15,
+          enabled: false,
+          upperBoundMgDl: 180,
+          triggeredAtMs: [4_000],
+        }),
+      ],
     });
   });
 
@@ -258,7 +346,7 @@ describe('native local alert repositories', () => {
     });
     const warning = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
-      jest.mocked(AsyncStorage.setItem).mockRejectedValueOnce(new Error('Storage unavailable'));
+      jest.mocked(AsyncStorage.multiSet).mockRejectedValueOnce(new Error('Storage unavailable'));
       await repository.refresh();
       expect(repository.getSnapshot()).toEqual({status: 'ready', rules: [measured]});
       expect(warning).toHaveBeenCalledTimes(1);
