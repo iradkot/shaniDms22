@@ -25,6 +25,7 @@ import {
 import {TrendsEvidenceMetadataView} from './TrendsEvidenceMetadataView';
 import {DAILY_OVERVIEW_COPY} from '../dailyOverview/copy';
 import {
+  formatBasalCoverage,
   formatDailyValue,
   recordedInsulinDisplay,
 } from '../dailyOverview/dailyOverviewPresentation';
@@ -270,7 +271,7 @@ export const TherapyContextModuleView = ({
       `${daily.recordedBolus}: ${units(insulin.bolus)}`,
       ...(!insulin.basalComplete && insulin.basalCoveragePercent !== undefined
         ? [
-            `${formatDailyValue(insulin.basalCoveragePercent)}% ${
+            `${formatBasalCoverage(insulin.basalCoveragePercent)} ${
               daily.basalCoverage
             }`,
           ]

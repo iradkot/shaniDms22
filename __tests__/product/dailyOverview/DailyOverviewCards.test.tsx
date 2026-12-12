@@ -76,6 +76,36 @@ const mount = (element: React.ReactElement) => {
 afterEach(() => mounted.splice(0).forEach(tree => act(() => tree.unmount())));
 
 describe('Daily overview visual cards', () => {
+  it('keeps a basal estimate and its evidence when bolus is unavailable', () => {
+    const tree = mount(
+      <DailyOverviewCard
+        id="insulin"
+        overview={{
+          ...base,
+          insulinSummary: {
+            quality: 'partial',
+            basalUnits: 0.1,
+            basalCoveredMs: 3_600_000,
+            basalCoveragePercent: 6.51,
+            estimatedBasalUnits: 12.5,
+          },
+        }}
+        locale="en"
+        rangeStyle="ring"
+        thresholds={thresholds}
+      />,
+    );
+    expect(textAt(tree, 'daily-overview-insulin-estimated-basal')).toBe(
+      '12.5 U',
+    );
+    expect(textAt(tree, 'daily-overview-insulin-basal')).toBe('0.1 U');
+    expect(textAt(tree, 'daily-overview-insulin-bolus')).toBe('—');
+    expect(textAt(tree, 'daily-overview-insulin-unavailable-total')).toBe('—');
+    expect(allText(tree)).toContain('6.51%');
+    expect(allText(tree)).not.toContain('Estimated total');
+    expect(tree.root.findAllByType(InsulinSplitGraphic)).toHaveLength(0);
+  });
+
   it.each([
     ['en', 'Cached glucose · fetched'],
     ['he', 'סוכר שמור · נטען'],

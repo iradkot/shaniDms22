@@ -1,7 +1,16 @@
-import type {DailyOverviewPeriod} from '../../modules/dailyOverview';
+import {
+  explicitEstimatedTotal,
+  type DailyOverviewPeriod,
+} from '../../modules/dailyOverview';
 
 export const formatDailyValue = (value: number): string =>
   Number.isFinite(value) ? String(Number(value.toFixed(2))) : '—';
+
+/** Rounding must not imply that partially recorded basal spans the full period. */
+export const formatBasalCoverage = (percent: number): string => {
+  const rounded = formatDailyValue(percent);
+  return percent < 100 && rounded === '100' ? '<100%' : `${rounded}%`;
+};
 
 export const formatDailyClock = (timestampMs: number): string => {
   const date = new Date(timestampMs);
@@ -62,6 +71,66 @@ const recordedUnits = (value: number | undefined): number | undefined =>
     ? value
     : undefined;
 
+/** One amount and label for the daily cards, weekly bars and legacy row. */
+const selectInsulinAmount = (values: {
+  total: number | undefined;
+  estimatedTotal: number | undefined;
+  subtotal: number | undefined;
+  bolus: number | undefined;
+  basal: number | undefined;
+  basalComplete: boolean;
+  estimatedBasal: number | undefined;
+}) => {
+  const {
+    total,
+    estimatedTotal,
+    subtotal,
+    bolus,
+    basal,
+    basalComplete,
+    estimatedBasal,
+  } = values;
+  if (total !== undefined) {
+    return {id: 'total', label: 'recordedTotal', value: total} as const;
+  }
+  if (estimatedTotal !== undefined) {
+    return {
+      id: 'estimated-total',
+      label: 'estimatedTotal',
+      value: estimatedTotal,
+    } as const;
+  }
+  if (subtotal !== undefined) {
+    return {
+      id: 'recorded-subtotal',
+      label: 'recordedSubtotal',
+      value: subtotal,
+    } as const;
+  }
+  if (bolus !== undefined) {
+    return {
+      id: 'recorded-bolus',
+      label: 'recordedBolus',
+      value: bolus,
+    } as const;
+  }
+  if (!basalComplete && estimatedBasal !== undefined) {
+    return {
+      id: 'estimated-basal',
+      label: 'estimatedBasal',
+      value: estimatedBasal,
+    } as const;
+  }
+  if (basal !== undefined) {
+    return {
+      id: 'recorded-basal',
+      label: basalComplete ? 'recordedBasal' : 'recordedSubtotal',
+      value: basal,
+    } as const;
+  }
+  return undefined;
+};
+
 /** Legacy estimates never become a recorded total. Partial basal remains a subtotal. */
 export const recordedInsulinDisplay = (source: InsulinDisplaySource) => {
   const available = source.quality !== 'unavailable';
@@ -86,24 +155,12 @@ export const recordedInsulinDisplay = (source: InsulinDisplaySource) => {
   const estimatedBasal = available
     ? recordedUnits(source.estimatedBasalUnits)
     : undefined;
-  const estimatedSum =
-    estimatedBasal !== undefined &&
-    bolus !== undefined &&
-    Number.isFinite(estimatedBasal + bolus)
-      ? estimatedBasal + bolus
-      : undefined;
-  const estimatedTotal =
-    estimatedSum !== undefined &&
-    recordedUnits(source.estimatedTotalUnits) !== undefined &&
-    Math.abs(estimatedSum - source.estimatedTotalUnits!) <=
-      Math.max(1e-6, source.estimatedTotalUnits! * 1e-9)
-      ? estimatedSum
-      : undefined;
+  const estimatedTotal = available ? explicitEstimatedTotal(source) : undefined;
   const basalPercent =
     total !== undefined && total > 0 && basal !== undefined
       ? Math.round((basal / total) * 100)
       : undefined;
-  return {
+  const amounts = {
     basal,
     bolus,
     total,
@@ -111,6 +168,22 @@ export const recordedInsulinDisplay = (source: InsulinDisplaySource) => {
     estimatedBasal,
     estimatedTotal,
     basalComplete,
+  };
+  const primary = selectInsulinAmount(amounts);
+  const hasTotal = primary?.id === 'total' || primary?.id === 'estimated-total';
+  const showEstimatedBasal =
+    primary?.id === 'estimated-total' || primary?.id === 'estimated-basal';
+  const displayedBasal = showEstimatedBasal ? estimatedBasal : basal;
+  return {
+    ...amounts,
+    primary,
+    hasTotal,
+    showEstimatedBasal,
+    displayedBasal,
+    split:
+      hasTotal && displayedBasal !== undefined && bolus !== undefined
+        ? {basalUnits: displayedBasal, bolusUnits: bolus}
+        : undefined,
     basalPercent,
     bolusPercent: basalPercent === undefined ? undefined : 100 - basalPercent,
     basalCoveragePercent: source.basalCoveragePercent,

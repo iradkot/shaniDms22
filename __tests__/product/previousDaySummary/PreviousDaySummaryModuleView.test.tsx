@@ -189,6 +189,51 @@ describe('PreviousDaySummaryModuleView', () => {
     act(() => tree!.unmount());
   });
 
+  it.each([true, false])(
+    'labels estimates separately and shows a total only with a known bolus (%s)',
+    async knownBolus => {
+      const dataSource = source(async () => ({
+        glucoseSamples: [],
+        events: [],
+        insulinSummary: {
+          quality: 'unavailable',
+          estimate: {
+            quality: 'partial',
+            basalCoveredMs: 0,
+            basalCoveragePercent: 0,
+            estimatedBasalUnits: 12.5,
+            ...(knownBolus ? {bolusUnits: 3, estimatedTotalUnits: 15.5} : {}),
+          },
+        },
+      }));
+      let tree: renderer.ReactTestRenderer;
+      await act(async () => {
+        tree = renderer.create(
+          <PreviousDaySummaryModuleView
+            dataSource={dataSource}
+            locale="en"
+            now={() => localTime(2026, 7, 30, 10)}
+            thresholds={thresholds}
+          />,
+        );
+      });
+      const text = textValues(tree!);
+      expect(text).toContain('Estimated basal');
+      expect(text).toContain('≈12.5 U');
+      expect(text).not.toContain(
+        'No data is available in this summary window.',
+      );
+      expect(text.includes('Estimated total')).toBe(knownBolus);
+      expect(text.includes('≈15.5 U')).toBe(knownBolus);
+      expect(
+        tree!.root.findAllByProps({
+          testID: 'previous-day-summary-insulin-total',
+        }),
+      ).toHaveLength(0);
+      act(() => tree!.unmount());
+    },
+  );
+
   it('marks a pre-06:00 closing night as partial and loads only through now', async () => {
     const nowMs = localTime(2026, 7, 30, 3);
     const load = jest.fn(async (period: PreviousDaySummaryPeriod) => ({

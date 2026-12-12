@@ -1009,6 +1009,7 @@ describe('BrowserNightscoutClient', () => {
                   basal: [
                     {time: '00:00', timeAsSeconds: 0, value: 1},
                     {time: '00:00:30', timeAsSeconds: 30, value: 2},
+                    {timeAsSeconds: 90, value: 1.5},
                   ],
                 },
               },
@@ -1030,6 +1031,7 @@ describe('BrowserNightscoutClient', () => {
         entries: [
           {secondsFromMidnight: 0, rateUnitsPerHour: 1},
           {secondsFromMidnight: 30, rateUnitsPerHour: 2},
+          {secondsFromMidnight: 90, rateUnitsPerHour: 1.5},
         ],
       },
     ]);

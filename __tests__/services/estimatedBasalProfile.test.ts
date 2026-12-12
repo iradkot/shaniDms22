@@ -17,10 +17,25 @@ const row = {
   },
 };
 describe('effective basal profile decoding', () => {
+  it('accepts a seconds-only schedule and rejects contradictory time fields', () => {
+    const decode = (entry: object) =>
+      decodeEstimatedBasalProfile(
+        {...row, store: {Default: {basal: [entry]}}},
+        asOfMs,
+      );
+    const entry = {timeAsSeconds: '0', value: '0.8'};
+    expect(decode(entry)?.entries).toEqual([
+      {time: '00:00:00', timeAsSeconds: 0, value: 0.8},
+    ]);
+    expect(decode({...entry, time: '01:00'})).toBeUndefined();
+    expect(decode({...entry, time: 'invalid'})).toBeUndefined();
+    expect(decode({...entry, timeAsSeconds: ''})).toBeUndefined();
+    expect(decode({...entry, timeAsSeconds: 86400})).toBeUndefined();
+  });
   it('retains the selected schedule and timezone', () => {
     expect(decodeEstimatedBasalProfile([row], asOfMs)).toEqual({
       timeZone: 'Asia/Jerusalem',
-      entries: [{time: '00:00', timeAsSeconds: 0, value: 0.8}],
+      entries: [{time: '00:00:00', timeAsSeconds: 0, value: 0.8}],
     });
   });
   it.each([
@@ -30,6 +45,30 @@ describe('effective basal profile decoding', () => {
     {...row, store: {Default: {basal: [{time: '00:00', value: null}]}}},
   ])('declines missing or invalid effective schedules', value => {
     expect(decodeEstimatedBasalProfile([value], asOfMs)).toBeUndefined();
+  });
+
+  it('compares tied uploads by effective rates and seconds, independent of time spelling or order', () => {
+    const upload = (basal: unknown[]) => ({
+      ...row,
+      store: {Default: {timezone: 'UTC', basal}},
+    });
+    const at = Date.parse(row.startDate);
+    const first = upload([
+      {time: '00:00', value: 1},
+      {time: '12:00:00', value: 2},
+    ]);
+    const later = (rate: number) =>
+      upload([
+        {timeAsSeconds: 43200, value: rate},
+        {timeAsSeconds: 0, value: 1},
+      ]);
+    expect(
+      decodeEstimatedBasalProfileHistory([first, later(2)], at, asOfMs)
+        ?.history,
+    ).toHaveLength(1);
+    expect(
+      decodeEstimatedBasalProfileHistory([first, later(3)], at, asOfMs),
+    ).toBeUndefined();
   });
 
   it('retains verified schedules at their effective instants and deduplicates identical uploads', () => {

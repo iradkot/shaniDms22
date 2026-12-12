@@ -13,6 +13,7 @@ import {
   type TrendsGlucoseSnapshot,
 } from '../../../modules/trends';
 import {
+  DAILY_INSULIN_DISPLAY_OPTIONS,
   recordedInsulinDataSource,
   type RecordedDailyInsulinBundle,
   type RecordedInsulinDataSource,
@@ -45,7 +46,11 @@ export const createNativeDailyInsulinSummaryLoader = (
 ): NativeDailyInsulinSummaryLoader => {
   const source = dependencies.recordedDataSource ?? recordedInsulinDataSource;
   const useFixtures = dependencies.useE2EFixtures ?? isE2E;
-  const options = {includeEstimates: dependencies.includeEstimates ?? false};
+  const options = {
+    includeEstimates:
+      dependencies.includeEstimates ??
+      DAILY_INSULIN_DISPLAY_OPTIONS.includeEstimates,
+  };
   const load: NativeDailyInsulinSummaryLoader = async (start, end) => {
     if (useFixtures || end.getTime() <= start.getTime()) {
       return {quality: 'unavailable'};
@@ -91,10 +96,7 @@ export const createNativeDailyOverviewDataSource = (
     dependencies.glucoseDataSource ?? createNativeTrendsDataSource();
   const loadInsulinSummary =
     dependencies.loadInsulinSummary ??
-    createNativeDailyInsulinSummaryLoader({
-      ...dependencies,
-      includeEstimates: dependencies.includeEstimates ?? true,
-    });
+    createNativeDailyInsulinSummaryLoader(dependencies);
   const now = dependencies.now ?? Date.now;
   const loadSummary = async (
     startMs: number,

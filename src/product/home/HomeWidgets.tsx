@@ -233,7 +233,7 @@ interface WeeklyBarDay {
   readonly value?: number | undefined;
   readonly basal?: number | undefined;
   readonly partial?: boolean;
-  readonly insulinStatus?: 'estimated' | 'subtotal' | 'bolus' | 'basal';
+  readonly insulinStatus?: keyof (typeof HOME_COPY)['en']['insulinDayStatus'];
 }
 
 function weeklyInsulinBar(day: HomeWeeklyInsulinDay): WeeklyBarDay {
@@ -241,38 +241,16 @@ function weeklyInsulinBar(day: HomeWeeklyInsulinDay): WeeklyBarDay {
   if (day.kind !== 'ready') {
     return dateOnly;
   }
-  const display = recordedInsulinDisplay(day.insulinSummary);
-  if (display.total !== undefined) {
-    return {...dateOnly, value: display.total, basal: display.basal};
+  const {primary, displayedBasal} = recordedInsulinDisplay(day.insulinSummary);
+  if (!primary) {
+    return dateOnly;
   }
-  if (display.estimatedTotal !== undefined) {
-    return {
-      ...dateOnly,
-      value: display.estimatedTotal,
-      basal: display.estimatedBasal,
-      insulinStatus: 'estimated',
-    };
-  }
-  if (display.subtotal !== undefined) {
-    return {
-      ...dateOnly,
-      value: display.subtotal,
-      basal: display.basal,
-      insulinStatus: 'subtotal',
-    };
-  }
-  if (display.bolus !== undefined) {
-    return {...dateOnly, value: display.bolus, insulinStatus: 'bolus'};
-  }
-  if (display.basal !== undefined) {
-    return {
-      ...dateOnly,
-      value: display.basal,
-      basal: display.basal,
-      insulinStatus: 'basal',
-    };
-  }
-  return dateOnly;
+  return {
+    ...dateOnly,
+    value: primary.value,
+    basal: displayedBasal,
+    ...(primary.id === 'total' ? {} : {insulinStatus: primary.id}),
+  };
 }
 
 function WeeklyBars({

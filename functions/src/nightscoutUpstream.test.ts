@@ -13,6 +13,31 @@ const credential = {
   apiSecretSha1: 'a'.repeat(40),
 };
 
+// Nightscout may compare stored ISO strings lexically. Parsing before the
+// comparison would hide the difference between …:00Z and …:00.000Z.
+const profileUpstream = (
+  rows: readonly {startDate: string}[],
+  urls: URL[] = [],
+) =>
+  new NightscoutUpstream(
+    async () => [{address: '8.8.8.8', family: 4}],
+    async url => {
+      urls.push(url);
+      const through = url.searchParams.get('find[startDate][$lte]')!;
+      const from = url.searchParams.get('find[startDate][$gte]') ?? '';
+      const after = url.searchParams.get('find[startDate][$gt]') ?? '';
+      return rows
+        .filter(
+          ({startDate}) =>
+            startDate <= through && startDate >= from && startDate > after,
+        )
+        .sort((a, b) =>
+          a.startDate === b.startDate ? 0 : a.startDate > b.startDate ? -1 : 1,
+        )
+        .slice(0, Number(url.searchParams.get('count')));
+    },
+  );
+
 test('reads complete effective profile history instead of latest-only singular profile', async () => {
   const startMs = Date.parse('2026-10-07T00:00:00Z');
   const rows = [-1, 1, 2].map(hour => ({
@@ -21,26 +46,7 @@ test('reads complete effective profile history instead of latest-only singular p
     store: {Default: {basal: [{time: '00:00', value: hour === 2 ? 2 : 1}]}},
   }));
   const urls: URL[] = [];
-  const upstream = new NightscoutUpstream(
-    async () => [{address: '8.8.8.8', family: 4}],
-    async url => {
-      urls.push(url);
-      const through = Date.parse(
-        url.searchParams.get('find[startDate][$lte]')!,
-      );
-      const after = url.searchParams.has('find[startDate][$gt]')
-        ? Date.parse(url.searchParams.get('find[startDate][$gt]')!)
-        : -Infinity;
-      return rows
-        .filter(
-          row =>
-            +new Date(row.startDate) <= through &&
-            +new Date(row.startDate) > after,
-        )
-        .reverse()
-        .slice(0, Number(url.searchParams.get('count')));
-    },
-  );
+  const upstream = profileUpstream(rows, urls);
   assert.deepEqual(
     await upstream.range(credential, {
       version: 1,
@@ -53,28 +59,60 @@ test('reads complete effective profile history instead of latest-only singular p
   );
   assert.equal(urls.length, 3);
   assert.ok(urls.every(url => url.pathname === '/api/v1/profiles.json'));
+  const updates = urls.find(url =>
+    url.searchParams.has('find[startDate][$gte]'),
+  );
   assert.equal(
-    urls[2]?.searchParams.get('find[startDate][$gt]'),
+    updates?.searchParams.get('find[startDate][$gte]'),
     new Date(startMs).toISOString(),
   );
   assert.equal(
-    urls[2]?.searchParams.get('find[startDate][$lte]'),
+    updates?.searchParams.get('find[startDate][$lte]'),
     new Date(startMs + 3 * 3_600_000 - 1).toISOString(),
   );
 });
 
+test('accepts a whole-second profile at midnight with later uploads and no earlier profile', async () => {
+  const rows = [
+    {startDate: '2026-10-07T00:00:00Z'},
+    {startDate: '2026-10-07T01:00:00.000Z'},
+  ];
+  const startMs = Date.parse(rows[0]!.startDate);
+  const result = await profileUpstream(rows).range(credential, {
+    version: 1,
+    kind: 'profile',
+    profileHistory: true,
+    startMs,
+    endMs: startMs + 2 * 3_600_000,
+  });
+  assert.deepEqual(result, [rows[1], rows[0]]);
+});
+
+test('preserves all tied uploads when whole seconds and milliseconds coexist', async () => {
+  const startMs = Date.parse('2026-10-07T00:00:00Z');
+  const rows = [
+    {startDate: '2026-10-06T23:00:00Z', defaultProfile: 'A'},
+    {startDate: '2026-10-06T23:00:00.000Z', defaultProfile: 'B'},
+  ];
+  const result = await profileUpstream(rows).range(credential, {
+    version: 1,
+    kind: 'profile',
+    profileHistory: true,
+    startMs,
+    endMs: startMs + 3_600_000,
+  });
+  assert.deepEqual(result, rows);
+});
+
 test('profile history fails closed on a saturated bounded history', async () => {
   const startMs = Date.parse('2026-10-07T00:00:00Z');
+  const update = {startDate: new Date(startMs + 3_600_000).toISOString()};
   const upstream = new NightscoutUpstream(
     async () => [{address: '8.8.8.8', family: 4}],
     async url =>
-      Array.from({length: Number(url.searchParams.get('count'))}, () => ({
-        startDate: new Date(
-          url.searchParams.has('find[startDate][$gt]')
-            ? startMs + 3_600_000
-            : Date.parse(url.searchParams.get('find[startDate][$lte]')!),
-        ).toISOString(),
-      })),
+      url.searchParams.has('find[startDate][$gte]')
+        ? Array.from({length: Number(url.searchParams.get('count'))}, () => update)
+        : [update],
   );
   await assert.rejects(
     upstream.range(credential, {
@@ -108,35 +146,7 @@ for (const hasUpdate of [false, true]) {
         : []),
     ];
     const urls: URL[] = [];
-    const upstream = new NightscoutUpstream(
-      async () => [{address: '8.8.8.8', family: 4}],
-      async url => {
-        urls.push(url);
-        const through = Date.parse(
-          url.searchParams.get('find[startDate][$lte]')!,
-        );
-        const after = url.searchParams.has('find[startDate][$gt]')
-          ? Date.parse(url.searchParams.get('find[startDate][$gt]')!)
-          : -Infinity;
-        const atOrAfter = url.searchParams.has('find[startDate][$gte]')
-          ? Date.parse(url.searchParams.get('find[startDate][$gte]')!)
-          : -Infinity;
-        return rows
-          .filter(row => {
-            const effectiveMs = Date.parse(row.startDate);
-            return (
-              effectiveMs <= through &&
-              effectiveMs > after &&
-              effectiveMs >= atOrAfter
-            );
-          })
-          .sort(
-            (left, right) =>
-              Date.parse(right.startDate) - Date.parse(left.startDate),
-          )
-          .slice(0, Number(url.searchParams.get('count')));
-      },
-    );
+    const upstream = profileUpstream(rows, urls);
     const result = (await upstream.range(credential, {
       version: 1,
       kind: 'profile',
@@ -147,7 +157,7 @@ for (const hasUpdate of [false, true]) {
     assert.equal(result.length, rows.length);
     assert.equal(result.filter(row => row.startDate === effective).length, 2);
     const tiedRead = urls.find(url =>
-      url.searchParams.has('find[startDate][$gte]'),
+      url.searchParams.get('find[startDate][$gte]') === effective,
     );
     assert.equal(
       tiedRead?.searchParams.get('find[startDate][$gte]'),

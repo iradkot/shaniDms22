@@ -580,6 +580,70 @@ describe('createBrowserNightscoutDataSources Day Graph', () => {
     expect(result.insulinSummary).toEqual({quality: 'unavailable'});
   });
 
+  it('reuses each daily profile over the 30-hour window without marking an estimate as recorded', async () => {
+    const nowMs = dayEndMs + 12 * HOUR;
+    const client = {
+      ...clientFixture(),
+      readRecordedTreatments: async () => ({
+        records: [
+          {
+            eventType: 'Temp Basal',
+            created_at: new Date(dayStartMs).toISOString(),
+            duration: 60,
+            deliveredUnits: 0.1,
+          },
+          {
+            eventType: 'Correction Bolus',
+            created_at: new Date(dayStartMs + HOUR).toISOString(),
+            insulin: 3,
+          },
+        ],
+        freshness: {kind: 'fresh' as const, fetchedAtMs: nowMs},
+        complete: true,
+      }),
+      readBasalProfileHistory: jest.fn(async (startMs: number) => ({
+        ...range([
+          {
+            effectiveFromMs: startMs,
+            entries: [
+              {
+                secondsFromMidnight: 0,
+                rateUnitsPerHour: startMs === dayStartMs ? 1 : 2,
+              },
+            ],
+          },
+        ]),
+        complete: true,
+      })),
+    };
+    const window = getPreviousDaySummaryWindow({
+      anchorDayStartMs: dayStartMs,
+      nowMs,
+    });
+    const {previousDaySummary} = createBrowserNightscoutDataSources({
+      client: client as unknown as BrowserNightscoutClient,
+      sourceId: 'source-1',
+      locale: 'en',
+      journal,
+      now: () => nowMs,
+    });
+    const result = await previousDaySummary.loadPreviousDaySummary(
+      window.period,
+    );
+    expect(client.readBasalProfileHistory).toHaveBeenCalledTimes(2);
+    expect(result.insulinSummary).toMatchObject({
+      quality: 'unavailable',
+      estimate: {
+        quality: 'partial',
+        basalUnits: 0.1,
+        estimatedBasalUnits: expect.closeTo(35.1, 8),
+        estimatedTotalUnits: expect.closeTo(38.1, 8),
+        bolusUnits: 3,
+      },
+    });
+    expect(result.insulinSummary).not.toHaveProperty('totalUnits');
+  });
+
   it('keeps complete recorded totals across the 30-hour previous-day window even if timeline loading fails', async () => {
     const nowMs = dayEndMs + 12 * HOUR;
     const client = {

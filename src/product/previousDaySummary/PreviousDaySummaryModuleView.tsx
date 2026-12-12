@@ -25,6 +25,11 @@ import {
   previousDayLocalStart,
 } from '../../modules/previousDaySummary';
 import type {TrendsRangeThresholds} from '../../modules/trends';
+import {DAILY_OVERVIEW_COPY} from '../dailyOverview/copy';
+import {
+  formatDailyValue,
+  recordedInsulinDisplay,
+} from '../dailyOverview/dailyOverviewPresentation';
 import type {DestinationLocale} from '../destinations';
 import type {DestinationFocus} from '../shell';
 import {useRefreshingNow} from '../time';
@@ -750,10 +755,18 @@ export const PreviousDaySummaryModuleView = ({
     );
   };
 
+  const estimate =
+    state.kind === 'ready' &&
+    state.summary.insulinSummary.quality === 'unavailable' &&
+    state.summary.insulinSummary.estimate
+      ? recordedInsulinDisplay(state.summary.insulinSummary.estimate)
+      : undefined;
+  const daily = DAILY_OVERVIEW_COPY[locale];
   const isEmpty =
     state.kind === 'ready' &&
     state.summary.overall.validSampleCount === 0 &&
     state.summary.events.length === 0 &&
+    !estimate?.showEstimatedBasal &&
     state.summary.insulinSummary.quality === 'unavailable';
 
   return (
@@ -1065,6 +1078,38 @@ export const PreviousDaySummaryModuleView = ({
                   value={formatUnits(state.summary.insulinSummary.bolusUnits)}
                 />
               </ResponsiveGrid>
+            ) : estimate?.showEstimatedBasal &&
+              estimate.estimatedBasal !== undefined ? (
+              <>
+                <ResponsiveGrid
+                  locale={locale}
+                  testID="previous-day-summary-insulin-estimate">
+                  {estimate.estimatedTotal !== undefined ? (
+                    <Metric
+                      label={daily.estimatedTotal}
+                      value={`≈${formatDailyValue(estimate.estimatedTotal)} U`}
+                      valueTestID="previous-day-summary-insulin-estimated-total"
+                    />
+                  ) : null}
+                  <Metric
+                    label={daily.estimatedBasal}
+                    value={`≈${formatDailyValue(estimate.estimatedBasal)} U`}
+                    valueTestID="previous-day-summary-insulin-estimated-basal"
+                  />
+                  <Metric
+                    label={daily.recordedBolus}
+                    value={
+                      estimate.bolus === undefined
+                        ? '—'
+                        : formatUnits(estimate.bolus)
+                    }
+                  />
+                </ResponsiveGrid>
+                <Text
+                  style={[styles.observationDisclaimer, rtl && styles.rtlText]}>
+                  {daily.estimateNote}
+                </Text>
+              </>
             ) : (
               <View style={styles.unavailableCard}>
                 <Text style={[styles.stateText, rtl && styles.rtlText]}>

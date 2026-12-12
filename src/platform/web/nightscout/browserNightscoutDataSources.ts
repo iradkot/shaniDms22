@@ -7,7 +7,10 @@ import type {
   DayGraphTimelineItem,
 } from '../../../modules/dayGraph';
 import type {DailyOverviewDataSource} from '../../../modules/dailyOverview';
-import type {PreviousDaySummaryDataSource} from '../../../modules/previousDaySummary';
+import {
+  toPreviousDayInsulinSource,
+  type PreviousDaySummaryDataSource,
+} from '../../../modules/previousDaySummary';
 import {
   buildTherapyContextSnapshot,
   type TherapyContextDataSource,
@@ -28,7 +31,10 @@ import {
 } from './browserInvestigationDataSources';
 import {projectNightscoutTherapyContext} from '../../nightscout/therapyContextProjection';
 import {mapNightscoutTreatmentsToInsulinDataEntries} from '../../../utils/nightscoutTreatments.utils';
-import {createRecordedInsulinDataSource} from '../../../services/insulin/createRecordedInsulinDataSource';
+import {
+  createRecordedInsulinDataSource,
+  DAILY_INSULIN_DISPLAY_OPTIONS,
+} from '../../../services/insulin/createRecordedInsulinDataSource';
 import {buildEstimatedBasalProfileHistoryFromSchedules} from '../../../services/insulin/estimatedBasalProfile';
 import {
   buildRecordedInsulinSummary,
@@ -451,7 +457,7 @@ export const createBrowserNightscoutDataSources = (input: {
         }),
         recordedInsulin.loadWindow(
           {...period, endMs: cutoff},
-          {includeEstimates: true},
+          DAILY_INSULIN_DISPLAY_OPTIONS,
         ),
       ]);
       input.client.assertCurrentSource?.();
@@ -463,7 +469,10 @@ export const createBrowserNightscoutDataSources = (input: {
     },
     async loadDailyInsulinComparison(request) {
       return (
-        await recordedInsulin.loadDailyBundle(request, {includeEstimates: true})
+        await recordedInsulin.loadDailyBundle(
+          request,
+          DAILY_INSULIN_DISPLAY_OPTIONS,
+        )
       ).comparison;
     },
   };
@@ -474,7 +483,9 @@ export const createBrowserNightscoutDataSources = (input: {
         input.client
           .readTreatments(period.startMs - DAY_MS, period.endMs)
           .catch(() => undefined),
-        recordedInsulin.loadWindow(period).catch(() => undefined),
+        recordedInsulin
+          .loadWindow(period, DAILY_INSULIN_DISPLAY_OPTIONS)
+          .catch(() => undefined),
       ]);
       input.client.assertCurrentSource?.();
       const events = [
@@ -510,12 +521,7 @@ export const createBrowserNightscoutDataSources = (input: {
         }));
       return {
         glucoseSamples,
-        // The legacy previous-day contract requires complete totals. Keep its
-        // total unavailable when only a recorded component is known.
-        insulinSummary:
-          insulinSummary?.quality === 'available'
-            ? insulinSummary
-            : {quality: 'unavailable'},
+        insulinSummary: toPreviousDayInsulinSource(insulinSummary),
         events,
       };
     },

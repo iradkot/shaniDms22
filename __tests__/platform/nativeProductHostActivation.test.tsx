@@ -1,21 +1,41 @@
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
+import {
+  fetchTreatmentsForDateRangeWithMetadata,
+  getBasalProfileHistoryFromNightscout,
+} from 'app/api/apiRequests';
 import ProductExperienceScreen from 'app/containers/ProductExperienceScreen';
+import {
+  type DailyOverviewDataSource,
+  getLocalDayPeriod,
+} from 'app/modules/dailyOverview';
 
 const mockLoadTherapyContext = jest.fn(async () => ({
   quality: {sourceReliability: 'reliable', coveragePercent: 100},
 }));
-let mockProfile: {id: string; baseUrl: string; apiSecretSha1: string} | null = {
+const syntheticProfile = {
   id: 'synthetic-source',
   baseUrl: 'https://synthetic.invalid',
   apiSecretSha1: 'synthetic-credential',
 };
+let mockProfile: typeof syntheticProfile | null;
 const mockEmptyOutbox = [] as const;
-let mockJournal: {status: string; workspace?: object} = {status: 'loading'};
+let mockJournal: {status: string; workspace?: object};
 let mockProductProps: {
   trendsRuntime?: {therapyContext?: {dataSource: unknown}};
+  dailyOverviewRuntime?: {dataSource: DailyOverviewDataSource};
 } = {};
 
+beforeEach(() => {
+  mockProfile = syntheticProfile;
+  mockJournal = {status: 'loading'};
+  mockProductProps = {};
+});
+
+jest.mock('app/api/apiRequests', () => ({
+  fetchTreatmentsForDateRangeWithMetadata: jest.fn(),
+  getBasalProfileHistoryFromNightscout: jest.fn(),
+}));
 jest.mock('@react-native-firebase/app', () => ({getApp: () => ({})}));
 jest.mock('@react-native-firebase/auth', () => ({
   getAuth: () => ({currentUser: {uid: 'synthetic-user'}}),
@@ -63,8 +83,8 @@ jest.mock('app/contexts/ProactiveCareSettingsContext', () => ({
   }),
 }));
 jest.mock('app/product/app', () => ({
-  ProductExperience: (props: typeof mockProductProps) => {
-    mockProductProps = props;
+  ProductExperience: (productProps: typeof mockProductProps) => {
+    mockProductProps = productProps;
     return null;
   },
 }));
@@ -85,8 +105,9 @@ jest.mock('app/platform/native/product', () => {
     createCurrentSnapshotViewModel: source,
     createNativeDayGraphDataSource: source,
     createNativeDayGraphTimelineLoader: source,
-    createNativeDailyInsulinSummaryLoader: source,
-    createNativeDailyOverviewDataSource: source,
+    ...jest.requireActual(
+      'app/platform/native/product/nativeDailyOverviewDataSource',
+    ),
     createNativePreviousDaySummaryDataSource: source,
     createNativeLoopChangesDataSource: source,
     createNativePreMealAssistanceDataSource: source,
@@ -95,7 +116,7 @@ jest.mock('app/platform/native/product', () => {
     createNativeTherapyContextDataSource: () => ({
       loadTherapyContext: mockLoadTherapyContext,
     }),
-    createNativeTrendsDataSource: source,
+    createNativeTrendsDataSource: () => ({loadGlucoseSamples: async () => []}),
     useLatestNightscoutSnapshotState: () => ({
       snapshot: null,
       isLoading: false,
@@ -128,13 +149,14 @@ jest.mock('app/hooks/useProactiveCareUpdateCenter', () => ({
 }));
 jest.mock('app/services/rebaseService', () => ({}));
 
+const props = {
+  navigation: {} as React.ComponentProps<
+    typeof ProductExperienceScreen
+  >['navigation'],
+  route: {},
+};
+
 it('does no historical Trends fetch when the native host or Journal starts', async () => {
-  const props = {
-    navigation: {} as React.ComponentProps<
-      typeof ProductExperienceScreen
-    >['navigation'],
-    route: {},
-  };
   let tree: renderer.ReactTestRenderer;
   await act(async () => {
     tree = renderer.create(<ProductExperienceScreen {...props} />);
@@ -168,4 +190,68 @@ it('does no historical Trends fetch when the native host or Journal starts', asy
   await act(async () => tree!.update(<ProductExperienceScreen {...props} />));
   expect(mockProductProps.trendsRuntime?.therapyContext).toBeUndefined();
   act(() => tree!.unmount());
+});
+
+it('enables the same basal estimate for the native daily runtime and both comparisons', async () => {
+  const asOfMs = new Date(2024, 11, 12, 23, 25).getTime();
+  const period = getLocalDayPeriod(asOfMs);
+  const boluses = [20.25, 19.15, 18.5, 18.5, 18.5, 18.5, 18.5, 18.83];
+  const records = boluses.flatMap((insulin, day) => {
+    const created_at = new Date(2024, 11, 12 - day, 12).toISOString();
+    return [
+      {eventType: 'Correction Bolus', created_at, insulin},
+      {
+        eventType: 'Temp Basal',
+        enteredBy: 'loop://fixture',
+        created_at,
+        duration: 91.5,
+        amount: 0.1,
+      },
+    ];
+  });
+  jest.mocked(fetchTreatmentsForDateRangeWithMetadata).mockResolvedValue({
+    records,
+    freshness: {kind: 'fresh', fetchedAtMs: asOfMs},
+  });
+  jest.mocked(getBasalProfileHistoryFromNightscout).mockResolvedValue([
+    {
+      startDate: '2024-01-01T00:00:00Z',
+      defaultProfile: 'Default',
+      store: {Default: {basal: [{time: '00:00', value: 1}]}},
+    },
+  ]);
+  let tree: renderer.ReactTestRenderer;
+  await act(async () => {
+    tree = renderer.create(<ProductExperienceScreen {...props} />);
+  });
+  try {
+    const source = mockProductProps.dailyOverviewRuntime!.dataSource;
+    const [{insulinSummary}, comparison] = await Promise.all([
+      source.loadDailyOverview(period, {asOfMs}),
+      source.loadDailyInsulinComparison!({period, asOfMs}),
+    ]);
+    expect(fetchTreatmentsForDateRangeWithMetadata).toHaveBeenCalledTimes(1);
+    expect(getBasalProfileHistoryFromNightscout).toHaveBeenCalled();
+    // The completed temp replaces 91.5 minutes of the 1 U/h schedule.
+    const estimatedBasal = (23 * 60 + 25 - 91.5) / 60 + 0.1;
+    expect(insulinSummary).toMatchObject({
+      quality: 'partial',
+      basalUnits: 0.1,
+      bolusUnits: 20.25,
+      basalCoveredMs: 91.5 * 60_000,
+      basalCoveragePercent: expect.closeTo(6.51, 2),
+    });
+    expect(insulinSummary.estimatedBasalUnits).toBeCloseTo(estimatedBasal);
+    expect(insulinSummary.estimatedTotalUnits).toBeCloseTo(
+      estimatedBasal + 20.25,
+    );
+    expect(comparison.yesterday?.estimatedTotalUnits).toBeCloseTo(
+      estimatedBasal + 19.15,
+    );
+    expect(comparison.weekAverage?.estimatedTotalUnits).toBeCloseTo(
+      estimatedBasal + 18.64,
+    );
+  } finally {
+    act(() => tree!.unmount());
+  }
 });

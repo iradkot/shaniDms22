@@ -26,8 +26,7 @@ import {
 } from '../../utils/nightscoutTreatments.utils';
 import {getActiveNightscoutCacheScope} from '../nightscoutCacheScope';
 import type {DailyInsulinSourceSummary} from '../../modules/dailyOverview';
-import {buildRecordedInsulinSummary} from './recordedInsulin';
-import {buildEstimatedBasalUnits} from './estimatedBasal';
+import {summarizeInsulinWindow} from './summarizeInsulinWindow';
 import {
   fetchEstimatedBasalProfileRange,
   type RecordedBasalProfileRange,
@@ -257,41 +256,22 @@ export const createInsulinContextLoader = (
           startMs,
           endMs: Math.min(endMs, observedAtMs, requestedObservedAtMs),
         };
-        let recordedInsulin: DailyInsulinSourceSummary =
+        const history =
+          basalHistoryResult.status === 'fulfilled' &&
+          basalHistoryResult.value?.freshness.kind === 'fresh' &&
+          Number.isFinite(basalHistoryResult.value.freshness.fetchedAtMs)
+            ? basalHistoryResult.value.profile
+            : undefined;
+        const recordedInsulin: DailyInsulinSourceSummary =
           treatmentsResult.status === 'fulfilled' &&
-          treatmentsResult.value.freshness.kind === 'fresh' &&
-          treatmentsResult.value.complete !== false
-            ? buildRecordedInsulinSummary(
+          availability.treatments === 'available'
+            ? await summarizeInsulinWindow(
                 treatments,
                 recordedPeriod,
                 observedAtMs,
+                history,
               )
             : {quality: 'unavailable'};
-        if (
-          recordedInsulin.quality === 'partial' &&
-          recordedInsulin.bolusUnits !== undefined &&
-          basalHistoryResult.status === 'fulfilled' &&
-          basalHistoryResult.value?.freshness.kind === 'fresh' &&
-          basalHistoryResult.value.profile
-        ) {
-          const estimatedBasalUnits = buildEstimatedBasalUnits(
-            treatments,
-            recordedPeriod,
-            observedAtMs,
-            basalHistoryResult.value.profile,
-          );
-          if (
-            estimatedBasalUnits !== undefined &&
-            Number.isFinite(estimatedBasalUnits + recordedInsulin.bolusUnits)
-          ) {
-            recordedInsulin = {
-              ...recordedInsulin,
-              estimatedBasalUnits,
-              estimatedTotalUnits:
-                estimatedBasalUnits + recordedInsulin.bolusUnits,
-            };
-          }
-        }
         const context: InsulinContext = {
           recordedInsulin,
           treatmentObservedAtMs: observedAtMs,

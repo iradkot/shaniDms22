@@ -7,6 +7,10 @@ import type {DeviceStatusEntry} from 'app/types/deviceStatus.types';
 import type {ProfileDataType} from 'app/types/insulin.types';
 import {calculateTotalInsulin} from 'app/utils/insulin.utils/calculateTotalInsulin';
 import {buildRecordedInsulinSummary} from 'app/services/insulin/recordedInsulin';
+import {
+  createRecordedInsulinDataSource,
+  DAILY_INSULIN_DISPLAY_OPTIONS,
+} from 'app/services/insulin/createRecordedInsulinDataSource';
 import {mapNightscoutTreatmentsToInsulinDataEntries} from 'app/utils/nightscoutTreatments.utils';
 
 const DAY_MS = 86_400_000;
@@ -83,6 +87,74 @@ function fixture() {
 }
 
 describe('shared insulin context source', () => {
+  it('uses the prefetched history once for a range beyond the daily request limit', async () => {
+    const from = endMs - 32 * DAY_MS;
+    const fetchBasalProfileHistory = jest.fn(async () => ({
+      profile: {entries: [{time: '00:00', value: 1}], timeZone: 'UTC'},
+      freshness: fresh([]).freshness,
+    }));
+    const context = await createInsulinContextLoader({
+      fetchTreatments: async () => fresh([bolus(1.25)]),
+      fetchDeviceStatus: async () => fresh([]),
+      fetchProfile: async () => profile,
+      fetchBasalProfileHistory,
+      getScopeKey: () => 'fixture',
+      now: () => endMs,
+    })({startMs: from, endMs});
+    expect(fetchBasalProfileHistory).toHaveBeenCalledTimes(1);
+    expect(context.recordedInsulin?.estimatedTotalUnits).toBeCloseTo(
+      32 * 24 + 1.25,
+    );
+  });
+
+  it.each([true, false])(
+    'keeps chart and daily estimates identical when the bolus is finalized=%s',
+    async finalized => {
+      const records = [
+        {...bolus(20.25), isMutable: !finalized},
+        {
+          eventType: 'Temp Basal',
+          created_at: iso(startMs),
+          duration: 6,
+          amount: 0.1,
+          enteredBy: 'loop://fixture',
+        },
+      ];
+      const shared = {
+        fetchTreatments: async () => fresh(records),
+        getScopeKey: () => 'fixture',
+        now: () => endMs,
+      };
+      const fetchBasalProfile = async () => ({
+        profile: {entries: [{time: '00:00', value: 2}]},
+        freshness: fresh([]).freshness,
+      });
+      const context = await createInsulinContextLoader({
+        ...shared,
+        fetchDeviceStatus: async () => fresh([]),
+        fetchProfile: async () => profile,
+        fetchBasalProfileHistory: fetchBasalProfile,
+      })(request);
+      const daily = await createRecordedInsulinDataSource({
+        ...shared,
+        fetchBasalProfile,
+      }).loadWindow(request, DAILY_INSULIN_DISPLAY_OPTIONS);
+      expect(context.recordedInsulin).toEqual(daily);
+      expect(daily).toMatchObject({
+        quality: 'partial',
+        basalCoveragePercent: 10,
+        basalUnits: 0.1,
+      });
+      expect(daily.estimatedBasalUnits).toBeCloseTo(1.9);
+      if (finalized) {
+        expect(daily.estimatedTotalUnits).toBeCloseTo(22.15);
+      } else {
+        expect(daily).not.toHaveProperty('bolusUnits');
+        expect(daily).not.toHaveProperty('estimatedTotalUnits');
+      }
+    },
+  );
+
   it('adds a separate verified estimate to the legacy context without inventing recorded basal', async () => {
     const fetchTreatments = jest.fn(async () => fresh([bolus(1.25)]));
     const load = createInsulinContextLoader({

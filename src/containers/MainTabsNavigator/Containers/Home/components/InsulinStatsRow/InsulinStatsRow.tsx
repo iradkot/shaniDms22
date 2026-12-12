@@ -9,7 +9,10 @@ import {GradientColumnComponent} from './GradientColumnComponent';
 import {computeInsulinStats} from './InsulinDataCalculations';
 import type {DailyInsulinSourceSummary} from 'app/modules/dailyOverview';
 import {DAILY_OVERVIEW_COPY} from 'app/product/dailyOverview/copy';
-import {formatDailyValue} from 'app/product/dailyOverview/dailyOverviewPresentation';
+import {
+  formatBasalCoverage,
+  formatDailyValue,
+} from 'app/product/dailyOverview/dailyOverviewPresentation';
 
 const Container = styled.View`
   background-color: ${props => props.theme.backgroundColor};
@@ -34,31 +37,11 @@ export const InsulinStatsRow: React.FC<InsulinStatsRowProps> = ({
   const copy = DAILY_OVERVIEW_COPY[locale];
   const units = (value: number | undefined) =>
     value === undefined ? '—' : `${formatDailyValue(value)} U`;
-  const estimated =
-    insulin.total === undefined && insulin.estimatedTotal !== undefined;
-  const primary =
-    insulin.total ??
-    insulin.estimatedTotal ??
-    insulin.subtotal ??
-    insulin.bolus ??
-    insulin.basal;
-  const primaryLabel =
-    insulin.total !== undefined
-      ? copy.recordedTotal
-      : estimated
-      ? copy.estimatedTotal
-      : insulin.subtotal !== undefined
-      ? copy.recordedSubtotal
-      : insulin.bolus !== undefined
-      ? copy.recordedBolus
-      : insulin.basal !== undefined
-      ? insulin.basalComplete
-        ? copy.recordedBasal
-        : copy.recordedSubtotal
-      : copy.insulinUnavailable;
+  const {primary, showEstimatedBasal} = insulin;
+  const basalOnly = primary?.id === 'estimated-basal';
   const coverage =
     !insulin.basalComplete && insulin.basalCoveragePercent !== undefined
-      ? `${formatDailyValue(insulin.basalCoveragePercent)}% ${
+      ? `${formatBasalCoverage(insulin.basalCoveragePercent)} ${
           copy.basalCoverage
         }`
       : undefined;
@@ -66,10 +49,10 @@ export const InsulinStatsRow: React.FC<InsulinStatsRowProps> = ({
   return (
     <Container>
       <GradientColumnComponent
-        label={estimated ? copy.estimatedBasal : copy.basal}
-        value={units(estimated ? insulin.estimatedBasal : insulin.basal)}
+        label={showEstimatedBasal ? copy.estimatedBasal : copy.basal}
+        value={units(insulin.displayedBasal)}
         time={
-          estimated
+          showEstimatedBasal
             ? `${copy.recordedBasal}: ${units(insulin.basal)}${
                 coverage ? ` · ${coverage}` : ''
               }`
@@ -105,10 +88,16 @@ export const InsulinStatsRow: React.FC<InsulinStatsRowProps> = ({
         ]}
       />
       <GradientColumnComponent
-        label={primaryLabel}
-        value={units(primary)}
+        label={
+          basalOnly
+            ? copy.totalUnavailable
+            : primary
+            ? copy[primary.label]
+            : copy.insulinUnavailable
+        }
+        value={units(basalOnly ? undefined : primary?.value)}
         time={
-          estimated
+          showEstimatedBasal
             ? copy.estimateNote
             : insulin.total === undefined && primary !== undefined
             ? copy.totalIncomplete

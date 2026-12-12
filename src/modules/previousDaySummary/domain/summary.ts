@@ -1,3 +1,7 @@
+import {
+  buildDailyInsulinSummary,
+  type DailyInsulinSourceSummary,
+} from '../../dailyOverview';
 import type {
   TrendsCoverageQuality,
   TrendsPeriod,
@@ -66,7 +70,7 @@ export type PreviousDayInsulinSummary =
       readonly bolusUnits: number;
       readonly totalUnits: number;
     }
-  | {readonly quality: 'unavailable'};
+  | Extract<PreviousDaySummaryInsulinSource, {quality: 'unavailable'}>;
 
 export interface PreviousDaySummary {
   readonly window: PreviousDaySummaryWindow;
@@ -495,28 +499,41 @@ const buildGlucoseMetrics = (input: {
   };
 };
 
+/** Retain the separate estimate without promoting partial evidence to a total. */
+const unavailableInsulin = (
+  source: DailyInsulinSourceSummary | undefined,
+): Extract<PreviousDaySummaryInsulinSource, {quality: 'unavailable'}> =>
+  source?.quality === 'partial' && source.estimatedBasalUnits !== undefined
+    ? {quality: 'unavailable', estimate: source}
+    : {quality: 'unavailable'};
+
+export const toPreviousDayInsulinSource = (
+  source: DailyInsulinSourceSummary | undefined,
+): PreviousDaySummaryInsulinSource =>
+  source?.quality === 'available' ? source : unavailableInsulin(source);
+
 const buildInsulinSummary = (
   source: PreviousDaySummaryInsulinSource,
 ): PreviousDayInsulinSummary => {
-  if (source.quality === 'unavailable') {
+  const evidence = source.quality === 'available' ? source : source.estimate;
+  if (!evidence) {
     return {quality: 'unavailable'};
   }
-  if (
-    !Number.isFinite(source.basalUnits) ||
-    !Number.isFinite(source.bolusUnits) ||
-    source.basalUnits < 0 ||
-    source.bolusUnits < 0
-  ) {
+  try {
+    const summary = buildDailyInsulinSummary(evidence);
+    if (summary.quality === 'available' && source.quality === 'available') {
+      const {basalUnits, bolusUnits, totalUnits} = summary;
+      return {quality: 'available', basalUnits, bolusUnits, totalUnits};
+    }
+    return unavailableInsulin(summary);
+  } catch {
+    if (source.quality === 'unavailable') {
+      return {quality: 'unavailable'};
+    }
     throw new PreviousDaySummaryInputError(
       'Authoritative insulin totals must be finite and non-negative.',
     );
   }
-  return {
-    quality: 'available',
-    basalUnits: source.basalUnits,
-    bolusUnits: source.bolusUnits,
-    totalUnits: roundTo(source.basalUnits + source.bolusUnits),
-  };
 };
 
 const interpretedPeriod = (

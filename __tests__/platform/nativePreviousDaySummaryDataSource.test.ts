@@ -3,6 +3,23 @@ import {createNativePreviousDaySummaryDataSource} from 'app/platform/native/prod
 const period = {startMs: 1_000, endMs: 10_000};
 
 describe('createNativePreviousDaySummaryDataSource', () => {
+  it('keeps reconstructed basal separate from an unavailable recorded total', async () => {
+    const estimate = {
+      quality: 'partial' as const,
+      basalCoveredMs: 900,
+      basalCoveragePercent: 10,
+      basalUnits: 0.1,
+      estimatedBasalUnits: 0.2,
+    };
+    const source = createNativePreviousDaySummaryDataSource({
+      glucoseDataSource: {loadGlucoseSamples: async () => []},
+      loadInsulinSummary: async () => estimate,
+      loadTimelineItems: async () => [],
+    });
+    const snapshot = await source.loadPreviousDaySummary(period);
+    expect(snapshot.insulinSummary).toEqual({quality: 'unavailable', estimate});
+  });
+
   it('combines one glucose read with authoritative insulin and stable event references', async () => {
     const loadGlucoseSamples = jest.fn(async () => [
       {timestampMs: 2_000, valueMgDl: 110},

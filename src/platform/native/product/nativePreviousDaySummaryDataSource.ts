@@ -1,7 +1,8 @@
-import type {
-  PreviousDaySummaryDataSource,
-  PreviousDaySummaryEvent,
-  PreviousDaySummaryInsulinSource,
+import {
+  toPreviousDayInsulinSource,
+  type PreviousDaySummaryDataSource,
+  type PreviousDaySummaryEvent,
+  type PreviousDaySummaryInsulinSource,
 } from '../../../modules/previousDaySummary';
 import type {TrendsDataSource} from '../../../modules/trends';
 import type {DayGraphTimelineItem} from '../../../modules/dayGraph';
@@ -94,10 +95,7 @@ export const createNativePreviousDaySummaryDataSource = (
     end: Date,
   ): Promise<PreviousDaySummaryInsulinSource> => {
     try {
-      const summary = await loadInsulinSummary(start, end);
-      return summary.quality === 'available'
-        ? summary
-        : {quality: 'unavailable'};
+      return toPreviousDayInsulinSource(await loadInsulinSummary(start, end));
     } catch {
       return {quality: 'unavailable'};
     }

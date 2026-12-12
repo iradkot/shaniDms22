@@ -10,6 +10,7 @@ import {DailyInsulinComparison} from './DailyInsulinComparison';
 import {DailyPeriodLabel} from './DailyPeriodLabel';
 import {INSULIN_COLORS, InsulinSplitGraphic} from './DailyInsulinGraphics';
 import {
+  formatBasalCoverage,
   formatDailyValue,
   recordedInsulinDisplay,
 } from './dailyOverviewPresentation';
@@ -85,7 +86,7 @@ const InsulinComponent = ({
       ) : null}
       {kind === 'basal' && !complete && coverage !== undefined ? (
         <Text style={[styles.note, align]}>
-          {formatDailyValue(coverage)}% {copy.basalCoverage}
+          {formatBasalCoverage(coverage)} {copy.basalCoverage}
         </Text>
       ) : null}
     </View>
@@ -108,46 +109,8 @@ export const DailyInsulinCard = ({
   const align = rtl && styles.rtl;
   const row = [styles.row, rtl && styles.reverse];
   const insulin = recordedInsulinDisplay(overview.insulinSummary);
-  const primary =
-    insulin.total !== undefined
-      ? {value: insulin.total, label: copy.recordedTotal, id: 'total'}
-      : insulin.estimatedTotal !== undefined
-      ? {
-          value: insulin.estimatedTotal,
-          label: copy.estimatedTotal,
-          id: 'estimated-total',
-        }
-      : insulin.subtotal !== undefined
-      ? {
-          value: insulin.subtotal,
-          label: copy.recordedSubtotal,
-          id: 'recorded-subtotal',
-        }
-      : insulin.bolus !== undefined
-      ? {value: insulin.bolus, label: copy.recordedBolus, id: 'recorded-bolus'}
-      : insulin.basal !== undefined
-      ? {
-          value: insulin.basal,
-          label: insulin.basalComplete
-            ? copy.recordedBasal
-            : copy.recordedSubtotal,
-          id: 'recorded-basal',
-        }
-      : undefined;
-  const graphBasal =
-    insulin.total !== undefined
-      ? insulin.basal
-      : insulin.estimatedTotal !== undefined
-      ? insulin.estimatedBasal
-      : insulin.subtotal !== undefined
-      ? insulin.basal
-      : undefined;
-  const split =
-    (insulin.total !== undefined || insulin.estimatedTotal !== undefined) &&
-    graphBasal !== undefined &&
-    insulin.bolus !== undefined
-      ? {basalUnits: graphBasal, bolusUnits: insulin.bolus}
-      : undefined;
+  const {primary, hasTotal, showEstimatedBasal, split} = insulin;
+  const primaryLabel = primary && copy[primary.label];
   if (compact) {
     return (
       <View style={row}>
@@ -155,10 +118,10 @@ export const DailyInsulinCard = ({
           <InsulinSplitGraphic insulin={split} miniature rtl={rtl} />
         ) : null}
         <Text style={styles.compactValue}>
-          {insulin.total === undefined && insulin.estimatedTotal === undefined
+          {!hasTotal && primary?.id !== 'estimated-basal'
             ? copy.totalUnavailable
             : primary
-            ? `${primary.label} · ${units(primary.value)}`
+            ? `${primaryLabel} · ${units(primary.value)}`
             : copy.noData}
         </Text>
       </View>
@@ -176,7 +139,7 @@ export const DailyInsulinCard = ({
         testID="daily-overview-insulin-period"
       />
       <View testID="daily-overview-insulin-metrics">
-        {insulin.total === undefined && insulin.estimatedTotal === undefined ? (
+        {!hasTotal ? (
           <View style={[row, styles.hero]}>
             <Text style={[styles.heroLabel, align]}>
               {copy.totalUnavailable}
@@ -188,21 +151,12 @@ export const DailyInsulinCard = ({
             </Text>
           </View>
         ) : null}
-        {primary ? (
-          <View
-            style={[
-              row,
-              (insulin.total !== undefined ||
-                insulin.estimatedTotal !== undefined) &&
-                styles.hero,
-            ]}>
-            <Text style={[styles.heroLabel, align]}>{primary.label}</Text>
+        {primary?.id === 'estimated-basal' ? null : primary ? (
+          <View style={[row, hasTotal && styles.hero]}>
+            <Text style={[styles.heroLabel, align]}>{primaryLabel}</Text>
             <Text
               style={[
-                insulin.total !== undefined ||
-                insulin.estimatedTotal !== undefined
-                  ? styles.total
-                  : styles.note,
+                hasTotal ? styles.total : styles.note,
                 primary.id === 'recorded-bolus' && styles.bolus,
               ]}
               testID={`daily-overview-insulin-${primary.id}`}>
@@ -222,9 +176,9 @@ export const DailyInsulinCard = ({
             accessibilityLabel={
               primary?.value === 0
                 ? copy.noRatio
-                : `${primary?.label}: ${copy.basal} ${units(
-                    split.basalUnits,
-                  )}, ${copy.bolus} ${units(split.bolusUnits)}`
+                : `${primaryLabel}: ${copy.basal} ${units(split.basalUnits)}, ${
+                    copy.bolus
+                  } ${units(split.bolusUnits)}`
             }>
             <InsulinSplitGraphic insulin={split} rtl={rtl} />
           </View>
@@ -234,9 +188,7 @@ export const DailyInsulinCard = ({
             kind="basal"
             amount={insulin.basal}
             estimatedAmount={
-              primary?.id === 'estimated-total'
-                ? insulin.estimatedBasal
-                : undefined
+              showEstimatedBasal ? insulin.estimatedBasal : undefined
             }
             percent={insulin.basalPercent}
             complete={insulin.basalComplete}
@@ -253,7 +205,7 @@ export const DailyInsulinCard = ({
             locale={locale}
           />
         </View>
-        {insulin.estimatedTotal !== undefined && insulin.total === undefined ? (
+        {showEstimatedBasal ? (
           <View style={styles.estimate}>
             {insulin.subtotal !== undefined ? (
               <Text
@@ -267,9 +219,7 @@ export const DailyInsulinCard = ({
         ) : null}
         {insulin.total === undefined ? (
           <Text style={[styles.incomplete, align]}>
-            {insulin.estimatedTotal === undefined
-              ? copy.subtotalNote
-              : copy.totalIncomplete}
+            {!showEstimatedBasal ? copy.subtotalNote : copy.totalIncomplete}
           </Text>
         ) : insulin.total === 0 ? (
           <Text style={[styles.note, align]}>{copy.noRatio}</Text>

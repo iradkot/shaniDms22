@@ -392,6 +392,36 @@ describe('Previous Day Summary domain', () => {
     expect(summary.overall.meanGlucoseMgDl).toBeUndefined();
   });
 
+  it('drops inconsistent estimates without hiding glucose evidence', () => {
+    const nowMs = localTime(2026, 7, 30, 10);
+    const window = getPreviousDaySummaryWindow({
+      anchorDayStartMs: getLatestPreviousDayAnchor(nowMs),
+      nowMs,
+    });
+    const summary = buildPreviousDaySummary({
+      window,
+      expectedSampleIntervalMs: 300_000,
+      thresholds,
+      source: {
+        glucoseSamples: [{timestampMs: window.period.startMs, valueMgDl: 105}],
+        insulinSummary: {
+          quality: 'unavailable',
+          estimate: {
+            quality: 'partial',
+            basalCoveredMs: 0,
+            basalCoveragePercent: 0,
+            estimatedBasalUnits: 12,
+            bolusUnits: 3,
+            estimatedTotalUnits: 18,
+          },
+        },
+        events: [],
+      },
+    });
+    expect(summary.insulinSummary).toEqual({quality: 'unavailable'});
+    expect(summary.overall.validSampleCount).toBe(1);
+  });
+
   it('rejects future anchors and invalid authoritative insulin totals', () => {
     const nowMs = localTime(2026, 7, 30, 10);
 

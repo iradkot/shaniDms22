@@ -45,13 +45,20 @@ metrics path can fill time from a profile. Their output must be called a model o
 estimate, never used to populate recorded daily/widget totals. IOB is insulin
 still active according to the source model; it is not today's administered dose.
 
-Daily Overview, Personal Home and the Android summary widget may show a separate
+Daily Overview, Personal Home, Previous Day and the Android widget may show a separate
 `estimatedBasalUnits` / `estimatedTotalUnits`. This uses the raw recorded-dose
 rules first, then fills uncovered time with the effective basal schedule and
 temporary controls. A temp basal replaces scheduled delivery over its interval;
 it is not added on top. The estimate never overwrites recorded basal, coverage
 or quality. The primary basal/bolus amounts use the same basis as the displayed
 total, with recorded subtotals still visible separately.
+
+Use `DAILY_INSULIN_DISPLAY_OPTIONS` for daily report reads. The native daily
+adapter applies these defaults. Raw reads still omit estimates. Use
+`recordedInsulinDisplay` to select the amount, label and split for cards and
+charts. A valid basal estimate can stand alone when the bolus is unknown.
+Previous Day keeps its recorded total unavailable in that case and stores any
+estimate separately for its own reporting window.
 
 Use the returned quality state instead of inventing defaults:
 

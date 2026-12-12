@@ -10,11 +10,8 @@ import type {
   DailyInsulinSourceSummary,
   DailyOverviewPeriod,
 } from '../../modules/dailyOverview';
-import {buildRecordedInsulinSummary} from './recordedInsulin';
-import {
-  buildEstimatedBasalUnits,
-  type EstimatedBasalProfile,
-} from './estimatedBasal';
+import type {EstimatedBasalProfile} from './estimatedBasal';
+import {summarizeInsulinWindow} from './summarizeInsulinWindow';
 
 /** Complete treatment transport result with its original observation time. */
 export interface RecordedTreatmentRange {
@@ -33,6 +30,8 @@ export interface RecordedDailyInsulinBundle {
 export interface DailyInsulinLoadOptions {
   readonly includeEstimates?: boolean;
 }
+/** Daily displays opt in together. Raw evidence consumers stay recorded-only. */
+export const DAILY_INSULIN_DISPLAY_OPTIONS = {includeEstimates: true} as const;
 export interface RecordedBasalProfileRange {
   readonly profile?: EstimatedBasalProfile;
   readonly freshness: RecordedTreatmentRange['freshness'];
@@ -255,56 +254,16 @@ export const createRecordedInsulinDataSource = (
     if (!result) {
       return {quality: 'unavailable'};
     }
-    const recorded = buildRecordedInsulinSummary(
+    const summary = await summarizeInsulinWindow(
       result.records,
       period,
       result.observedAtMs,
+      options?.includeEstimates && dependencies.fetchBasalProfile
+        ? (startMs, endMs) => profileAt(startMs, endMs, result.scope)
+        : undefined,
     );
-    if (
-      !options?.includeEstimates ||
-      recorded.quality !== 'partial' ||
-      recorded.bolusUnits === undefined ||
-      !dependencies.fetchBasalProfile
-    ) {
-      return recorded;
-    }
-    let cursor = period.startMs;
-    let estimatedBasalUnits = 0;
-    let days = 0;
-    while (cursor < period.endMs) {
-      // The estimator is intended for daily summaries, not unbounded history.
-      if (++days > 31) {
-        return recorded;
-      }
-      const endMs = Math.min(period.endMs, getLocalDayPeriod(cursor).endMs);
-      const profile = await profileAt(cursor, endMs, result.scope);
-      const units =
-        profile &&
-        buildEstimatedBasalUnits(
-          result.records,
-          {startMs: cursor, endMs},
-          result.observedAtMs,
-          profile,
-        );
-      if (units === undefined || !Number.isFinite(units) || units < 0) {
-        return recorded;
-      }
-      estimatedBasalUnits += units;
-      if (!Number.isFinite(estimatedBasalUnits)) {
-        return recorded;
-      }
-      cursor = endMs;
-    }
     assertScope(result.scope);
-    const estimatedTotalUnits = estimatedBasalUnits + recorded.bolusUnits;
-    if (!Number.isFinite(estimatedTotalUnits)) {
-      return recorded;
-    }
-    return {
-      ...recorded,
-      estimatedBasalUnits,
-      estimatedTotalUnits,
-    };
+    return summary;
   };
   return {
     async loadWindow(period, options) {

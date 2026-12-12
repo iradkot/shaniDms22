@@ -1,7 +1,59 @@
 import type {EstimatedBasalProfile} from './estimatedBasal';
+import {parseInsulinNumber} from './recordedInsulin';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// Nightscout entries may supply one or both fields. Reject a malformed or
+// conflicting pair even if one of the two fields would be usable alone.
+export const basalScheduleSeconds = (
+  time: unknown,
+  timeAsSeconds: unknown,
+): number | undefined => {
+  const numeric = parseInsulinNumber(timeAsSeconds);
+  if (
+    timeAsSeconds != null &&
+    (numeric === undefined || !Number.isInteger(numeric) || numeric >= 86_400)
+  ) {
+    return undefined;
+  }
+  if (time == null) {
+    return numeric;
+  }
+  const match =
+    typeof time === 'string'
+      ? /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(time)
+      : null;
+  if (
+    !match ||
+    Number(match[1]) > 23 ||
+    Number(match[2]) > 59 ||
+    Number(match[3] ?? 0) > 59
+  ) {
+    return undefined;
+  }
+  const seconds =
+    Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] ?? 0);
+  return numeric === undefined || numeric === seconds ? seconds : undefined;
+};
+
+// Use one representation before comparing tied uploads from different clients.
+const scheduleEntry = (seconds: number, value: number) => ({
+  time: [
+    Math.floor(seconds / 3600),
+    Math.floor((seconds % 3600) / 60),
+    seconds % 60,
+  ]
+    .map(part => String(part).padStart(2, '0'))
+    .join(':'),
+  timeAsSeconds: seconds,
+  value,
+});
+
+const byTime = (
+  a: ReturnType<typeof scheduleEntry>,
+  b: ReturnType<typeof scheduleEntry>,
+) => a.timeAsSeconds - b.timeAsSeconds;
 
 /** Decode only the effective profile returned by an as-of Nightscout read. */
 export const decodeEstimatedBasalProfile = (
@@ -28,28 +80,19 @@ export const decodeEstimatedBasalProfile = (
   ) {
     return undefined;
   }
-  const entries: EstimatedBasalProfile['entries'][number][] = [];
+  const entries: ReturnType<typeof scheduleEntry>[] = [];
   for (const entry of selected.basal) {
-    if (
-      !record(entry) ||
-      typeof entry.time !== 'string' ||
-      (typeof entry.value !== 'number' && typeof entry.value !== 'string') ||
-      String(entry.value).trim() === '' ||
-      !Number.isFinite(Number(entry.value)) ||
-      Number(entry.value) < 0 ||
-      (entry.timeAsSeconds !== undefined &&
-        !Number.isInteger(Number(entry.timeAsSeconds)))
-    ) {
+    if (!record(entry)) {
       return undefined;
     }
-    entries.push({
-      time: entry.time,
-      value: Number(entry.value),
-      ...(entry.timeAsSeconds === undefined
-        ? {}
-        : {timeAsSeconds: Number(entry.timeAsSeconds)}),
-    });
+    const seconds = basalScheduleSeconds(entry.time, entry.timeAsSeconds);
+    const rate = parseInsulinNumber(entry.value);
+    if (seconds === undefined || rate === undefined) {
+      return undefined;
+    }
+    entries.push(scheduleEntry(seconds, rate));
   }
+  entries.sort(byTime);
   const timeZone = selected.timezone ?? row.timezone;
   if (
     timeZone !== undefined &&
@@ -142,17 +185,11 @@ export const buildEstimatedBasalProfileHistoryFromSchedules = (
     ) {
       return undefined;
     }
-    const entries = schedule.entries.map(entry => {
-      const seconds = entry.secondsFromMidnight;
-      const time = [
-        Math.floor(seconds / 3600),
-        Math.floor((seconds % 3600) / 60),
-        seconds % 60,
-      ]
-        .map(part => String(part).padStart(2, '0'))
-        .join(':');
-      return {time, timeAsSeconds: seconds, value: entry.rateUnitsPerHour};
-    });
+    const entries = schedule.entries
+      .map(entry =>
+        scheduleEntry(entry.secondsFromMidnight, entry.rateUnitsPerHour),
+      )
+      .sort(byTime);
     profiles.push({
       startMs: effectiveFromMs,
       entries,
