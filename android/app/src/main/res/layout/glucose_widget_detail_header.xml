@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="44dp" android:gravity="center_vertical" android:orientation="horizontal">
+  <TextView android:id="@+id/summary_detail_title" style="@style/SummaryMetric"
+      android:layout_width="0dp" android:layout_weight="1" android:textSize="16sp"/>
+  <TextView android:id="@+id/summary_close" style="@style/SummaryMetric"
+      android:layout_width="44dp" android:layout_height="match_parent" android:text="×"
+      android:textSize="23sp" android:gravity="center" android:contentDescription="@string/summary_close"/>
+</LinearLayout>

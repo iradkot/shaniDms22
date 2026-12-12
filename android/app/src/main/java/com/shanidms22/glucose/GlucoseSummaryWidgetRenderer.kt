@@ -22,10 +22,10 @@ import android.view.View
 import android.widget.RemoteViews
 import com.shanidms22.MainActivity
 import com.shanidms22.R
+import java.math.BigDecimal
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal enum class WidgetInsulinBasis { RECORDED, ESTIMATED, PARTIAL, BOLUS }
@@ -62,18 +62,25 @@ internal fun widgetInsulinComparison(today: WidgetInsulinStats?, baseline: Widge
 internal object GlucoseSummaryWidgetPreferences {
   private fun prefs(context: Context) = context.getSharedPreferences("glucose_summary_widget_ui_v1", Context.MODE_PRIVATE)
   fun isWeek(context: Context, widgetId: Int): Boolean = prefs(context).getBoolean("week_$widgetId", false)
+  fun page(context: Context, widgetId: Int): SummaryPage {
+    val name = prefs(context).getString("page_$widgetId", null)
+    return SummaryPage.entries.firstOrNull { it.name == name } ?: SummaryPage.OVERVIEW
+  }
+  fun show(context: Context, widgetId: Int, page: SummaryPage) {
+    prefs(context).edit().putString("page_$widgetId", page.name).apply()
+  }
   fun toggle(context: Context, widgetId: Int) {
     prefs(context).edit().putBoolean("week_$widgetId", !isWeek(context, widgetId)).apply()
   }
   fun remove(context: Context, widgetIds: IntArray) {
     val editor = prefs(context).edit()
-    widgetIds.forEach { editor.remove("week_$it") }
+    widgetIds.forEach { editor.remove("week_$it").remove("page_$it") }
     editor.apply()
   }
   fun restore(context: Context, oldIds: IntArray, newIds: IntArray) {
     val choices = oldIds.map { isWeek(context, it) }
     val editor = prefs(context).edit()
-    oldIds.forEach { editor.remove("week_$it") }
+    oldIds.forEach { editor.remove("week_$it").remove("page_$it") }
     newIds.zip(choices).forEach { (id, week) -> editor.putBoolean("week_$id", week) }
     editor.apply()
   }
@@ -97,18 +104,36 @@ internal object GlucoseSummaryWidgetRenderer {
     glucose: Int?,
     trend: String,
     glucoseTimestampMs: Long?,
+    forecast: WidgetSummaryForecast? = null,
   ): RemoteViews {
     val height = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 250)?.takeIf { it > 0 } ?: 250
     val width = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280)?.takeIf { it > 0 } ?: 280
-    val compact = height < 240 || width < 230
-    val views = RemoteViews(context.packageName, if (compact) R.layout.glucose_widget_compact else R.layout.glucose_widget)
+    val compact = height < 200 || width < 230
+    val page = if (compact) SummaryPage.OVERVIEW else GlucoseSummaryWidgetPreferences.page(context, widgetId)
+    val views = RemoteViews(context.packageName, when {
+      compact -> R.layout.glucose_widget_compact
+      page == SummaryPage.OVERVIEW -> R.layout.glucose_widget
+      page == SummaryPage.INSULIN -> R.layout.glucose_widget_insulin
+      else -> R.layout.glucose_widget_detail
+    })
+    val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    fun navigate(id: Int, destination: SummaryPage) {
+      val intent = Intent(context, GlucoseWidgetProvider::class.java)
+        .setAction(GlucoseWidgetProvider.ACTION_SHOW_PAGE)
+        .setData(Uri.parse("shanidms22://summary-widget/$widgetId/${destination.name}"))
+        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+      views.setOnClickPendingIntent(id, PendingIntent.getBroadcast(context, widgetId, intent, flags))
+    }
+    val launch = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    views.setOnClickPendingIntent(R.id.glucose_widget_root, PendingIntent.getActivity(context, widgetId, launch, flags))
+    if (page != SummaryPage.OVERVIEW) navigate(R.id.summary_close, SummaryPage.OVERVIEW)
     val range = summary?.range
     val stats = summary?.insulin?.today
     val week = GlucoseSummaryWidgetPreferences.isWeek(context, widgetId)
     val baseline = if (week) summary?.insulin?.weekAverage else summary?.insulin?.yesterday
     val now = System.currentTimeMillis()
     val freshness = freshness(context, glucoseTimestampMs, now)
-    val stale = glucoseTimestampMs == null || now - glucoseTimestampMs > 15 * 60_000L
+    val stale = glucoseTimestampMs == null || !widgetTimestampIsFresh(glucoseTimestampMs, now)
     val glucoseClock = glucoseTimestampMs?.takeIf { it > 0 }?.let {
       val pattern = if (widgetStartOfDayMs(it) == widgetStartOfDayMs(now)) "HH:mm" else "dd/MM HH:mm"
       SimpleDateFormat(pattern, context.resources.configuration.locales[0]).format(Date(it))
@@ -122,7 +147,8 @@ internal object GlucoseSummaryWidgetRenderer {
       maximumFractionDigits = 1
     }
     fun ltrToken(value: String): String = BidiFormatter.getInstance(isRtl(context)).unicodeWrap(value, TextDirectionHeuristics.LTR)
-    fun amount(value: Double?): String = value?.takeIf { it.isFinite() && it >= 0 }?.let { number.format(it) } ?: MISSING
+    fun rounded(value: Double) = BigDecimal.valueOf(value).setScale(1, number.roundingMode)
+    fun amount(value: Double?): String = value?.takeIf { it.isFinite() && it >= 0 }?.let { number.format(rounded(it)) } ?: MISSING
     fun unit(value: Double?): String = ltrToken(context.getString(R.string.summary_units, amount(value)))
     fun percent(value: Int?): String = ltrToken(value?.let { "$it%" } ?: MISSING)
     val selectedAmount = widgetInsulinAmount(stats)
@@ -151,7 +177,7 @@ internal object GlucoseSummaryWidgetRenderer {
     val comparedToday = comparison?.today
     val comparedBaseline = comparison?.baseline
     val comparingBolus = comparison?.basis == WidgetInsulinBasis.BOLUS
-    val rangeDescription = if (range != null && summary != null) context.getString(
+    val rangeDescription = if (range != null) context.getString(
       R.string.summary_range_description, percent(range.inRangePercent), percent(range.lowPercent), percent(range.highPercent),
       summary.low, summary.high, range.coveragePercent,
     ) else context.getString(R.string.summary_no_today_data)
@@ -162,6 +188,31 @@ internal object GlucoseSummaryWidgetRenderer {
     ) else if (stats != null) context.getString(
       R.string.summary_insulin_partial_description, amount(stats.totalBolus), amount(stats.totalBasal), basalCoverage,
     ) else context.getString(R.string.summary_waiting)
+    val headline = if (estimated) ltrToken("≈${context.getString(R.string.summary_units, amount(todayTotal))}") else unit(todayTotal)
+    val glucoseDescription = context.getString(
+      R.string.summary_glucose_description, glucose?.toString() ?: MISSING, trendDescription(context, trend), freshness,
+    )
+    if (!compact && page != SummaryPage.INSULIN) {
+      val overview = WidgetSummaryOverview(context, views, width, height, summary, now)
+      if (page != SummaryPage.RANGE) {
+        overview.glucose(page, glucose, glucoseTimestampMs, glucoseClock, age(context, glucoseTimestampMs, now),
+          trendDescription(context, trend), glucoseDescription, forecast)
+      }
+      if (page != SummaryPage.GLUCOSE) {
+        overview.distribution(page, rangeDescription)
+        views.setImageViewBitmap(if (page == SummaryPage.RANGE) R.id.summary_detail_bar else R.id.summary_range_ring,
+          rangeBar(range, isRtl(context)))
+      }
+      if (page == SummaryPage.OVERVIEW) {
+        overview.insulin(week, baseline, ::unit, basalCoverage, estimated, headline, insulinDescription)
+        overview.sizeOverview()
+        navigate(R.id.summary_glucose_panel, SummaryPage.GLUCOSE)
+        navigate(R.id.summary_range_panel, SummaryPage.RANGE)
+        navigate(R.id.summary_insulin_panel, SummaryPage.INSULIN)
+      }
+      return views
+    }
+
     val comparisonLabel = context.getString(if (week) R.string.summary_week_average else R.string.summary_yesterday)
     val comparisonTitle = context.getString(when {
       comparison?.basis == WidgetInsulinBasis.ESTIMATED && week -> R.string.summary_compare_estimated_week
@@ -174,34 +225,38 @@ internal object GlucoseSummaryWidgetRenderer {
       else -> R.string.summary_compare_yesterday
     })
     val delta = if (comparedToday != null && comparedBaseline != null) {
-      val difference = comparedToday - comparedBaseline
-      val sign = if (abs(difference) < 0.05) "" else if (difference > 0) "+" else "−"
-      ltrToken(context.getString(R.string.summary_units, sign + number.format(abs(difference))))
+      // Use the same displayed precision for both amounts and the change.
+      val difference = rounded(comparedToday) - rounded(comparedBaseline)
+      val sign = when (difference.signum()) {
+        1 -> "+"
+        -1 -> "−"
+        else -> ""
+      }
+      ltrToken(context.getString(R.string.summary_units, sign + number.format(difference.abs())))
     } else MISSING
 
-    views.setTextViewText(R.id.summary_glucose, "${glucose ?: MISSING} ${trend.ifBlank { "•" }}")
-    views.setTextColor(R.id.summary_glucose, if (stale) muted else Color.rgb(243, 247, 255))
-    views.setContentDescription(R.id.summary_glucose, context.getString(
-      R.string.summary_glucose_description, glucose?.toString() ?: MISSING, trendDescription(context, trend), freshness,
-    ))
-    views.setTextViewText(R.id.summary_tir, percent(range?.inRangePercent))
-    views.setTextColor(R.id.summary_tir, if (range == null) muted else teal)
-    views.setContentDescription(R.id.summary_range_panel, rangeDescription)
-    views.setImageViewBitmap(R.id.summary_range_ring, if (compact) rangeBar(range, isRtl(context)) else rangeRing(range))
     val summaryTime = summary?.updatedAtMs?.let { SimpleDateFormat("HH:mm", context.resources.configuration.locales[0]).format(Date(it)) } ?: MISSING
     val summaryWindow = ltrToken("00:00–$summaryTime")
-    val coverage = if (range == null) context.getString(R.string.summary_no_today_data) else context.getString(
-      when { summaryStale -> R.string.summary_coverage_stale; compact -> R.string.summary_coverage_short; else -> R.string.summary_coverage },
-      range.coveragePercent, summaryTime,
-    )
-    views.setTextViewText(R.id.summary_coverage, coverage)
-    views.setContentDescription(R.id.summary_coverage, "$coverage. ${freshness(context, summary?.updatedAtMs, now)}")
-    views.setTextColor(R.id.summary_coverage, if (range != null && (range.coveragePercent < 70 || summaryStale)) highColor else muted)
-    views.setImageViewBitmap(R.id.summary_insulin_split, if (todayTotal == null)
-      comparisonBar(stats?.basalCoveragePercent, 100.0, teal, isRtl(context)) else insulinBar(displayBasal, stats?.totalBolus, todayTotal, isRtl(context)))
-    views.setViewVisibility(R.id.summary_insulin_split, if (compact && todayTotal == null) View.GONE else View.VISIBLE)
+    if (compact) {
+      val arrow = if (stale) "" else " ${trend.ifBlank { "•" }}"
+      views.setTextViewText(R.id.summary_glucose, "${glucose ?: MISSING}$arrow")
+      views.setTextColor(R.id.summary_glucose, if (stale) muted else Color.rgb(243, 247, 255))
+      views.setContentDescription(R.id.summary_glucose, glucoseDescription)
+      views.setTextViewText(R.id.summary_tir, percent(range?.inRangePercent))
+      views.setTextColor(R.id.summary_tir, if (range == null) muted else teal)
+      views.setContentDescription(R.id.summary_range_panel, rangeDescription)
+      views.setImageViewBitmap(R.id.summary_range_ring, rangeBar(range, isRtl(context)))
+      val coverage = if (range == null) context.getString(R.string.summary_no_today_data) else context.getString(
+        if (summaryStale) R.string.summary_coverage_stale else R.string.summary_coverage_short, range.coveragePercent, summaryTime,
+      )
+      views.setTextViewText(R.id.summary_coverage, coverage)
+      views.setContentDescription(R.id.summary_coverage, "$coverage. ${freshness(context, summary?.updatedAtMs, now)}")
+      views.setTextColor(R.id.summary_coverage, if (range != null && (range.coveragePercent < 70 || summaryStale)) highColor else muted)
+    }
+    if (todayTotal != null) views.setImageViewBitmap(R.id.summary_insulin_split,
+      insulinBar(displayBasal, stats?.totalBolus, todayTotal, isRtl(context)))
+    views.setViewVisibility(R.id.summary_insulin_split, if (todayTotal == null) View.GONE else View.VISIBLE)
     views.setContentDescription(R.id.summary_insulin_split, insulinDescription)
-    val headline = if (estimated) ltrToken("≈${context.getString(R.string.summary_units, amount(todayTotal))}") else unit(todayTotal)
     views.setTextViewText(R.id.summary_insulin_total, when {
       compact && estimated -> context.getString(R.string.summary_estimated_compact, headline)
       compact && totalMissing -> context.getString(R.string.summary_total_unavailable_compact)
@@ -239,15 +294,8 @@ internal object GlucoseSummaryWidgetRenderer {
       views.setTextViewText(R.id.summary_day, if (glucoseClock == null || stale) visibleGlucoseTime else context.getString(R.string.summary_compact_clock, glucoseClock))
       views.setTextViewTextSize(R.id.summary_compact_split_legend, TypedValue.COMPLEX_UNIT_SP, if (width < 210 || todayTotal == null) 8f else 10f)
     } else {
-      if (height < 280) views.setTextViewTextSize(R.id.summary_tir, TypedValue.COMPLEX_UNIT_SP, 23f)
+      views.setTextViewText(R.id.summary_detail_title, context.getString(R.string.summary_insulin))
       views.setTextViewText(R.id.summary_comparison_delta, delta)
-      views.setTextViewText(R.id.summary_freshness, visibleGlucoseTime)
-      views.setTextColor(R.id.summary_freshness, if (stale) highColor else muted)
-      val thresholds = if (summary == null) GlucoseWidgetUpdater.getRangeThresholds(context) else Pair(summary.low, summary.high)
-      views.setTextViewText(R.id.summary_thresholds, context.getString(R.string.summary_thresholds, thresholds.first, thresholds.second))
-      views.setTextViewText(R.id.summary_low, context.getString(R.string.summary_low, percent(range?.lowPercent)))
-      views.setTextViewText(R.id.summary_in_range, context.getString(R.string.summary_in_range, percent(range?.inRangePercent)))
-      views.setTextViewText(R.id.summary_high, context.getString(R.string.summary_high, percent(range?.highPercent)))
       views.setTextViewText(R.id.summary_insulin_title, context.getString(
         when {
           estimated -> R.string.summary_insulin_estimated_until
@@ -255,6 +303,10 @@ internal object GlucoseSummaryWidgetRenderer {
           else -> R.string.summary_insulin_until
         }, summaryWindow,
       ))
+      val scale = context.resources.configuration.fontScale.coerceAtLeast(1f)
+      val doseSize = minOf(12f, width * .042f / scale, height * .05f)
+      views.setTextViewTextSize(R.id.summary_basal, TypedValue.COMPLEX_UNIT_SP, doseSize)
+      views.setTextViewTextSize(R.id.summary_bolus, TypedValue.COMPLEX_UNIT_SP, doseSize)
       views.setTextViewText(R.id.summary_basal, basalLabel)
       views.setTextViewText(R.id.summary_bolus, if (bolusShare == null) context.getString(R.string.summary_bolus_compact, unit(stats?.totalBolus))
         else context.getString(R.string.summary_bolus, unit(stats?.totalBolus), percent(bolusShare)))
@@ -264,7 +316,7 @@ internal object GlucoseSummaryWidgetRenderer {
         else if (partial && totalMissing) context.getString(
         R.string.summary_recorded_coverage, unit(selectedAmount?.value), basalCoverage)
         else context.getString(R.string.summary_basal_coverage, basalCoverage))
-      val showComparisonBars = height >= 300
+      val showComparisonBars = height >= 270 && comparison != null
       views.setTextViewText(R.id.summary_comparison_hint, when {
         comparison == null -> context.getString(R.string.summary_compare_unavailable)
         !showComparisonBars -> context.getString(R.string.summary_compare_values, unit(comparedToday), unit(comparedBaseline))
@@ -278,8 +330,6 @@ internal object GlucoseSummaryWidgetRenderer {
       views.setImageViewBitmap(R.id.summary_today_bar, comparisonBar(comparedToday, maximum, Color.rgb(210, 225, 248), isRtl(context)))
       views.setImageViewBitmap(R.id.summary_baseline_bar, comparisonBar(comparedBaseline, maximum, Color.rgb(128, 151, 184), isRtl(context)))
     }
-    val launch = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    views.setOnClickPendingIntent(R.id.glucose_widget_root, PendingIntent.getActivity(context, widgetId, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
     val toggle = Intent(context, GlucoseWidgetProvider::class.java)
       .setAction(GlucoseWidgetProvider.ACTION_CYCLE_COMPARISON)
       .setData(Uri.parse("shanidms22://summary-widget/$widgetId/comparison"))
@@ -290,15 +340,20 @@ internal object GlucoseSummaryWidgetRenderer {
 
   private fun isRtl(context: Context) = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
 
-  private fun freshness(context: Context, timestamp: Long?, now: Long): String {
+  private fun age(context: Context, timestamp: Long?, now: Long): String {
     if (timestamp == null || timestamp <= 0) return context.getString(R.string.summary_waiting)
     val minutes = ((now - timestamp).coerceAtLeast(0) / 60_000).toInt()
-    val age = when {
+    return when {
       minutes < 1 -> context.getString(R.string.summary_live)
       minutes < 60 -> context.getString(R.string.summary_minutes_ago, minutes)
       else -> context.getString(R.string.summary_hours_ago, minutes / 60)
     }
-    return context.getString(if (minutes > 15) R.string.summary_stale else R.string.summary_fresh, age)
+  }
+
+  private fun freshness(context: Context, timestamp: Long?, now: Long): String {
+    if (timestamp == null || timestamp <= 0) return context.getString(R.string.summary_waiting)
+    return context.getString(if (widgetTimestampIsFresh(timestamp, now)) R.string.summary_fresh else R.string.summary_stale,
+      age(context, timestamp, now))
   }
 
   private fun trendDescription(context: Context, trend: String): String = context.getString(when (trend) {
@@ -311,26 +366,6 @@ internal object GlucoseSummaryWidgetRenderer {
     "⇊" -> R.string.summary_trend_double_down
     else -> R.string.summary_trend_unknown
   })
-
-  private fun rangeRing(range: WidgetDailyRange?): Bitmap {
-    val bitmap = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-    val bounds = RectF(18f, 18f, 238f, 238f)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 20f; color = track }
-    canvas.drawOval(bounds, paint)
-    if (range == null) return bitmap
-    var angle = -90f
-    listOf(range.lowPercent to lowColor, range.inRangePercent to teal, range.highPercent to highColor).forEach { (value, color) ->
-      val sweep = value.coerceIn(0, 100) * 3.6f
-      if (sweep > 0) {
-        paint.color = color
-        val gap = if (value == 100) 0f else minOf(2.4f, sweep * 0.18f)
-        canvas.drawArc(bounds, angle + gap / 2, sweep - gap, false, paint)
-      }
-      angle += sweep
-    }
-    return bitmap
-  }
 
   private fun rangeBar(range: WidgetDailyRange?, rtl: Boolean): Bitmap = segmentedBar(
     if (range == null) emptyList() else listOf(range.lowPercent.toDouble() to lowColor, range.inRangePercent.toDouble() to teal, range.highPercent.toDouble() to highColor),

@@ -9,15 +9,21 @@ import android.os.Bundle
 
 class GlucoseWidgetProvider : AppWidgetProvider() {
   companion object {
+    const val ACTION_SHOW_PAGE = "com.shanidms22.glucose.SHOW_SUMMARY_PAGE"
     const val ACTION_CYCLE_COMPARISON = "com.shanidms22.glucose.CYCLE_SUMMARY_COMPARISON"
   }
 
   override fun onReceive(context: Context, intent: Intent) {
-    if (intent.action == ACTION_CYCLE_COMPARISON) {
+    if (intent.action == ACTION_CYCLE_COMPARISON || intent.action == ACTION_SHOW_PAGE) {
       val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
       val activeIds = AppWidgetManager.getInstance(context).getAppWidgetIds(ComponentName(context, GlucoseWidgetProvider::class.java))
       if (id in activeIds) {
-        GlucoseSummaryWidgetPreferences.toggle(context, id)
+        if (intent.action == ACTION_SHOW_PAGE) {
+          val page = SummaryPage.entries.firstOrNull { it.name == intent.data?.lastPathSegment } ?: return
+          GlucoseSummaryWidgetPreferences.show(context, id, page)
+        } else {
+          GlucoseSummaryWidgetPreferences.toggle(context, id)
+        }
         GlucoseWidgetUpdater.updateWidgets(context)
       }
       return

@@ -55,6 +55,7 @@ object GlucoseWidgetUpdater {
   private const val KEY_FORECAST = "forecast_shared_v1"
   private const val KEY_NATIVE_FORECAST = "forecast_native_v1"
   private const val KEY_FORECAST_ACCOUNT = "forecast_account_v1"
+  private const val KEY_SUMMARY_LOOP = "summary_published_loop_v1"
   private const val KEY_IOB_TIMESTAMP = "iob_timestamp"
   private const val KEY_COB_TIMESTAMP = "cob_timestamp"
   private const val KEY_SPARKLINE_STYLE = "sparkline_style"
@@ -109,14 +110,26 @@ object GlucoseWidgetUpdater {
     historyPoints: List<WidgetEntryPoint>? = null,
     iobTimestampMs: Long? = null,
     cobTimestampMs: Long? = null,
+    summarySource: WidgetSyncConfiguration.Ready? = null,
+    publishedLoop: WidgetForecastSeries? = null,
   ) {
     if (!BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) clearExperimentalForecasts(context)
-    if (timestamp < prefs(context).getLong(KEY_TIMESTAMP, 0)) return
-    val e = prefs(context)
+    val p = prefs(context)
+    val previousTimestamp = p.getLong(KEY_TIMESTAMP, 0)
+    if (timestamp < previousTimestamp) return
+    val e = p
       .edit()
       .putInt(KEY_VALUE, value)
       .putString(KEY_TREND, trend ?: "")
       .putLong(KEY_TIMESTAMP, timestamp)
+
+    if (summarySource != null) {
+      // Native sync replaces both the reading and its forecast, including a missing device status.
+      e.putString(KEY_SUMMARY_LOOP, widgetSummaryForecastJson(summarySource, value, timestamp, publishedLoop, System.currentTimeMillis()))
+    } else if (timestamp != previousTimestamp || value != p.getInt(KEY_VALUE, 0)) {
+      // A newer or corrected foreground reading invalidates the previous Loop pair.
+      e.remove(KEY_SUMMARY_LOOP)
+    }
 
     if (iob != null && iob.isFinite()) e.putString(KEY_IOB, String.format("%.1f", iob)) else e.remove(KEY_IOB)
     if (cob != null && cob.isFinite()) e.putString(KEY_COB, String.format("%.0f", cob)) else e.remove(KEY_COB)
@@ -305,7 +318,17 @@ object GlucoseWidgetUpdater {
   private fun buildSummaryViews(context: Context, widgetId: Int, state: WidgetState, options: Bundle?): RemoteViews =
     GlucoseSummaryWidgetRenderer.build(
       context, widgetId, options, WidgetDailySummaryStore.read(context), state.value, state.trend, state.ts,
+      forecast = readSummaryForecast(context, state.value, state.ts),
     )
+
+  internal fun readSummaryForecast(context: Context, value: Int?, timestamp: Long?): WidgetSummaryForecast? =
+    GlucoseWidgetCredentialStore.withConfigurationLock {
+      if (value == null || timestamp == null) return@withConfigurationLock null
+      val raw = prefs(context).getString(KEY_SUMMARY_LOOP, null) ?: return@withConfigurationLock null
+      val source = GlucoseWidgetCredentialStore.readSyncConfiguration(context) as? WidgetSyncConfiguration.Ready
+        ?: return@withConfigurationLock null
+      parseWidgetSummaryForecast(raw, source, value, timestamp, System.currentTimeMillis())
+    }
 
   private fun buildGraphViews(context: Context, state: WidgetState, widgetOptions: Bundle?): RemoteViews {
     val views = RemoteViews(context.packageName, R.layout.glucose_graph_widget)

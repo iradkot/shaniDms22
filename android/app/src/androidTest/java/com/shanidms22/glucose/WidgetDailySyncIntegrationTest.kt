@@ -53,6 +53,36 @@ class WidgetDailySyncIntegrationTest {
     assertEquals("Repeated renders must respect the one-minute retry throttle", 1, refreshes)
   }
 
+  @Test fun publishedLoopPairBelongsToTheSyncedReadingAndSource() = withSource { context ->
+    val now = System.currentTimeMillis()
+    val reading = now - 30_000L
+    val entries = JSONArray().put(JSONObject().put("date", reading).put("sgv", 107))
+    val prediction = JSONObject().put("startDate", widgetIsoUtc(reading))
+      .put("values", JSONArray(listOf(107, 112, 117, 119)))
+    val status = JSONObject().put("created_at", widgetIsoUtc(now)).put("loop",
+      JSONObject().put("timestamp", widgetIsoUtc(now)).put("predicted", prediction))
+    assertTrue(GlucoseWidgetSync.syncOnce(context) { url, _ ->
+      when {
+        url.contains("entries.json") -> entries
+        url.contains("devicestatus") -> JSONArray().put(status)
+        else -> JSONArray()
+      }
+    })
+
+    val pair = checkNotNull(GlucoseWidgetUpdater.readSummaryForecast(context, 107, reading))
+    assertEquals(112, pair.first.sgv)
+    assertEquals(reading + 5 * 60_000L, pair.first.ts)
+    assertEquals(117, pair.second.sgv)
+    assertEquals(reading + 10 * 60_000L, pair.second.ts)
+    assertNull("A corrected reading invalidates the pair", GlucoseWidgetUpdater.readSummaryForecast(context, 108, reading))
+    assertNull("A different CGM cycle cannot reuse the pair", GlucoseWidgetUpdater.readSummaryForecast(context, 107, reading - 5 * 60_000L))
+
+    // Simulate a source change before the old preferences have been cleared.
+    context.getSharedPreferences(GlucoseSyncWorker.PREFS, Context.MODE_PRIVATE).edit()
+      .putString(GlucoseSyncWorker.KEY_BASE_URL, "https://replacement.invalid").commit()
+    assertNull(GlucoseWidgetUpdater.readSummaryForecast(context, 107, reading))
+  }
+
   @Test fun dailyRangeReachesLauncherBeforeOptionalInsulinRequests() = withSource { context ->
     val now = System.currentTimeMillis()
     val entries = readings(now)
@@ -78,7 +108,7 @@ class WidgetDailySyncIntegrationTest {
     instrumentation.runOnMainSync {
       val views = GlucoseSummaryWidgetRenderer.build(context, 90328001, Bundle(), summary, 100, "→", now)
       val root = views.apply(context, FrameLayout(context)) as ViewGroup
-      assertEquals("100%", root.findViewById<TextView>(R.id.summary_tir).text.toString())
+      assertEquals("100%", root.findViewById<TextView>(R.id.summary_tir).text.toString().replace(Regex("\\p{Cf}"), ""))
       assertFalse(root.findViewById<TextView>(R.id.summary_coverage).text.toString().contains("No readings"))
     }
   }
