@@ -148,6 +148,66 @@ const committedMealById = (
   return meal as MealSnapshot;
 };
 
+const mealExternalLink = (
+  input: LinkMealExternalEventInput,
+  now: number,
+): MealExternalEventLink =>
+  ({
+    record: input.record,
+    role: input.role,
+    linkedAt: now,
+    external: {
+      kind: 'available',
+      checkedAt: now,
+      snapshot: input.snapshot,
+    },
+  } as MealExternalEventLink);
+
+const mealLinkMutation = (
+  current: MealSnapshot,
+  externalLinks: MealSnapshot['externalLinks'],
+  now: number,
+) => {
+  const snapshot = {
+    ...current,
+    revision: nextRevision(current.revision),
+    updatedAt: now,
+    externalLinks,
+  };
+  const reported = deriveReportedCarbohydrates(externalLinks);
+  if (reported === undefined) {
+    // An absent optional field must stay absent after the last carb is unlinked.
+    delete snapshot.reportedCarbohydrates;
+  } else {
+    snapshot.reportedCarbohydrates = reported;
+  }
+  return {
+    kind: 'meal',
+    snapshot,
+    baseRevision: current.revision,
+    changedFields: ['externalLinks'],
+  } as const;
+};
+
+const commitMealLinks = async (
+  runtime: JournalWorkspaceRuntime,
+  current: MealSnapshot,
+  externalLinks: MealSnapshot['externalLinks'],
+  now: number,
+): Promise<JournalResult<MealSnapshot>> => {
+  const mutation = mealLinkMutation(current, externalLinks, now);
+  const issues = validateMealSnapshot(mutation.snapshot);
+  if (issues.length > 0) {
+    return invalidInput(issues);
+  }
+  try {
+    const committed = await runtime.commitMutations([mutation]);
+    return journalOk(committedMeal(committed));
+  } catch (error) {
+    return storageFailure(error);
+  }
+};
+
 const mealRevisionProposal = (
   input: ReviseMealInput,
   normalized: NormalizedCaptureMealInput,
@@ -552,44 +612,12 @@ export class LocalMealsWorkspace implements MealsWorkspace {
         });
       }
       const now = validNow(this.runtime);
-      const link: MealExternalEventLink = {
-        record: linkInput.record,
-        role: linkInput.role,
-        linkedAt: now,
-        external: {
-          kind: 'available',
-          checkedAt: now,
-          snapshot: linkInput.snapshot,
-        },
-      } as MealExternalEventLink;
-      const externalLinks = [...current.externalLinks, link];
-      const reportedCarbohydrates = deriveReportedCarbohydrates(externalLinks);
-      const snapshot: MealSnapshot = {
-        ...current,
-        revision: nextRevision(current.revision),
-        updatedAt: now,
-        externalLinks,
-        ...(reportedCarbohydrates === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates}),
-      } as MealSnapshot;
-      const issues = validateMealSnapshot(snapshot);
-      if (issues.length > 0) {
-        return invalidInput(issues);
-      }
-      try {
-        const committed = await this.runtime.commitMutations([
-          {
-            kind: 'meal',
-            snapshot,
-            baseRevision: current.revision,
-            changedFields: ['externalLinks'],
-          },
-        ]);
-        return journalOk(committedMeal(committed));
-      } catch (error) {
-        return storageFailure(error);
-      }
+      return commitMealLinks(
+        this.runtime,
+        current,
+        [...current.externalLinks, mealExternalLink(linkInput, now)],
+        now,
+      );
     });
   }
 
@@ -642,30 +670,12 @@ export class LocalMealsWorkspace implements MealsWorkspace {
           entity: 'external_record',
         });
       }
-      const now = validNow(this.runtime);
-      const reportedCarbohydrates = deriveReportedCarbohydrates(externalLinks);
-      const snapshot: MealSnapshot = {
-        ...current,
-        revision: nextRevision(current.revision),
-        updatedAt: now,
+      return commitMealLinks(
+        this.runtime,
+        current,
         externalLinks,
-        ...(reportedCarbohydrates === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates}),
-      } as MealSnapshot;
-      try {
-        const committed = await this.runtime.commitMutations([
-          {
-            kind: 'meal',
-            snapshot,
-            baseRevision: current.revision,
-            changedFields: ['externalLinks'],
-          },
-        ]);
-        return journalOk(committedMeal(committed));
-      } catch (error) {
-        return storageFailure(error);
-      }
+        validNow(this.runtime),
+      );
     });
   }
 
@@ -725,33 +735,7 @@ export class LocalMealsWorkspace implements MealsWorkspace {
           ? refreshedLink
           : link,
       );
-      const reportedCarbohydrates = deriveReportedCarbohydrates(externalLinks);
-      const snapshot = {
-        ...current,
-        revision: nextRevision(current.revision),
-        updatedAt: now,
-        externalLinks,
-        ...(reportedCarbohydrates === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates}),
-      } as MealSnapshot;
-      const issues = validateMealSnapshot(snapshot);
-      if (issues.length > 0) {
-        return invalidInput(issues);
-      }
-      try {
-        const committed = await this.runtime.commitMutations([
-          {
-            kind: 'meal',
-            snapshot,
-            baseRevision: current.revision,
-            changedFields: ['externalLinks'],
-          },
-        ]);
-        return journalOk(committedMeal(committed));
-      } catch (error) {
-        return storageFailure(error);
-      }
+      return commitMealLinks(this.runtime, current, externalLinks, now);
     });
   }
 
@@ -835,54 +819,23 @@ export class LocalMealsWorkspace implements MealsWorkspace {
       const sourceLinks = source.externalLinks.filter(
         link => !areExactExternalDuplicates(link.record, linkInput.record),
       );
-      const destinationLink = {
-        record: linkInput.record,
-        role: linkInput.role,
-        linkedAt: now,
-        external: {kind: 'available', checkedAt: now, snapshot: linkInput.snapshot},
-      } as MealExternalEventLink;
-      const destinationLinks = [...destination.externalLinks, destinationLink];
-      const sourceReported = deriveReportedCarbohydrates(sourceLinks);
-      const destinationReported = deriveReportedCarbohydrates(destinationLinks);
-      const nextSource = {
-        ...source,
-        revision: nextRevision(source.revision),
-        updatedAt: now,
-        externalLinks: sourceLinks,
-        ...(sourceReported === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates: sourceReported}),
-      } as MealSnapshot;
-      const nextDestination = {
-        ...destination,
-        revision: nextRevision(destination.revision),
-        updatedAt: now,
-        externalLinks: destinationLinks,
-        ...(destinationReported === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates: destinationReported}),
-      } as MealSnapshot;
+      const nextSource = mealLinkMutation(source, sourceLinks, now);
+      const nextDestination = mealLinkMutation(
+        destination,
+        [...destination.externalLinks, mealExternalLink(linkInput, now)],
+        now,
+      );
       const issues = [
-        ...validateMealSnapshot(nextSource),
-        ...validateMealSnapshot(nextDestination),
+        ...validateMealSnapshot(nextSource.snapshot),
+        ...validateMealSnapshot(nextDestination.snapshot),
       ];
       if (issues.length > 0) {
         return invalidInput(issues);
       }
       try {
         const committed = await this.runtime.commitMutations([
-          {
-            kind: 'meal',
-            snapshot: nextSource,
-            baseRevision: source.revision,
-            changedFields: ['externalLinks'],
-          },
-          {
-            kind: 'meal',
-            snapshot: nextDestination,
-            baseRevision: destination.revision,
-            changedFields: ['externalLinks'],
-          },
+          nextSource,
+          nextDestination,
         ]);
         const committedSource = committedMealById(committed, source.id);
         const committedDestination = committedMealById(
@@ -944,54 +897,29 @@ export class LocalMealsWorkspace implements MealsWorkspace {
       const error = validateTransferOwnership(originalSource, previousDestination, record);
       if (error) return error;
       const now = validNow(this.runtime);
-      const restoredSourceLinks = [
-        ...originalSource.externalLinks,
-        receipt.previousSourceLink,
-      ];
-      const destinationLinks = previousDestination.externalLinks.filter(
-        link => !areExactExternalDuplicates(link.record, record),
+      const restoredSource = mealLinkMutation(
+        originalSource,
+        [...originalSource.externalLinks, receipt.previousSourceLink],
+        now,
       );
-      const sourceReported = deriveReportedCarbohydrates(restoredSourceLinks);
-      const destinationReported = deriveReportedCarbohydrates(destinationLinks);
-      const restoredSource = {
-        ...originalSource,
-        revision: nextRevision(originalSource.revision),
-        updatedAt: now,
-        externalLinks: restoredSourceLinks,
-        ...(sourceReported === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates: sourceReported}),
-      } as MealSnapshot;
-      const restoredDestination = {
-        ...previousDestination,
-        revision: nextRevision(previousDestination.revision),
-        updatedAt: now,
-        externalLinks: destinationLinks,
-        ...(destinationReported === undefined
-          ? {reportedCarbohydrates: undefined}
-          : {reportedCarbohydrates: destinationReported}),
-      } as MealSnapshot;
+      const restoredDestination = mealLinkMutation(
+        previousDestination,
+        previousDestination.externalLinks.filter(
+          link => !areExactExternalDuplicates(link.record, record),
+        ),
+        now,
+      );
       const issues = [
-        ...validateMealSnapshot(restoredSource),
-        ...validateMealSnapshot(restoredDestination),
+        ...validateMealSnapshot(restoredSource.snapshot),
+        ...validateMealSnapshot(restoredDestination.snapshot),
       ];
       if (issues.length > 0) {
         return invalidInput(issues);
       }
       try {
         const committed = await this.runtime.commitMutations([
-          {
-            kind: 'meal',
-            snapshot: restoredDestination,
-            baseRevision: previousDestination.revision,
-            changedFields: ['externalLinks'],
-          },
-          {
-            kind: 'meal',
-            snapshot: restoredSource,
-            baseRevision: originalSource.revision,
-            changedFields: ['externalLinks'],
-          },
+          restoredDestination,
+          restoredSource,
         ]);
         return journalOk({
           source: committedMealById(committed, previousDestination.id),

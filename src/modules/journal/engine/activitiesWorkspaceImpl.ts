@@ -150,6 +150,59 @@ const committedActivityById = (
   return activity;
 };
 
+const activityExternalLink = (
+  input: LinkActivityExternalEventInput,
+  now: number,
+): ActivityExternalEventLink =>
+  ({
+    record: input.record,
+    role: input.role,
+    linkedAt: now,
+    external: {
+      kind: 'available',
+      checkedAt: now,
+      snapshot: input.snapshot,
+    },
+  } as ActivityExternalEventLink);
+
+const activityLinkMutation = (
+  current: ActivitySnapshot,
+  externalLinks: ActivitySnapshot['externalLinks'],
+  now: number,
+) => {
+  const snapshot: ActivitySnapshot = {
+    ...current,
+    revision: nextRevision(current.revision),
+    updatedAt: now,
+    externalLinks,
+  };
+  return {
+    kind: 'activity',
+    snapshot,
+    baseRevision: current.revision,
+    changedFields: ['externalLinks'],
+  } as const;
+};
+
+const commitActivityLinks = async (
+  runtime: JournalWorkspaceRuntime,
+  current: ActivitySnapshot,
+  externalLinks: ActivitySnapshot['externalLinks'],
+  now: number,
+): Promise<JournalResult<ActivitySnapshot>> => {
+  const mutation = activityLinkMutation(current, externalLinks, now);
+  const issues = validateActivitySnapshot(mutation.snapshot);
+  if (issues.length > 0) {
+    return invalidInput(issues);
+  }
+  try {
+    const committed = await runtime.commitMutations([mutation]);
+    return journalOk(committedActivity(committed));
+  } catch (error) {
+    return storageFailure(error);
+  }
+};
+
 const activityRevisionProposal = (
   input: ReviseActivityInput,
   normalized: NormalizedCaptureActivityInput,
@@ -543,39 +596,12 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
         });
       }
       const now = validNow(this.runtime);
-      const link: ActivityExternalEventLink = {
-        record: linkInput.record,
-        role: linkInput.role,
-        linkedAt: now,
-        external: {
-          kind: 'available',
-          checkedAt: now,
-          snapshot: linkInput.snapshot,
-        },
-      } as ActivityExternalEventLink;
-      const snapshot: ActivitySnapshot = {
-        ...current,
-        revision: nextRevision(current.revision),
-        updatedAt: now,
-        externalLinks: [...current.externalLinks, link],
-      };
-      const issues = validateActivitySnapshot(snapshot);
-      if (issues.length > 0) {
-        return invalidInput(issues);
-      }
-      try {
-        const committed = await this.runtime.commitMutations([
-          {
-            kind: 'activity',
-            snapshot,
-            baseRevision: current.revision,
-            changedFields: ['externalLinks'],
-          },
-        ]);
-        return journalOk(committedActivity(committed));
-      } catch (error) {
-        return storageFailure(error);
-      }
+      return commitActivityLinks(
+        this.runtime,
+        current,
+        [...current.externalLinks, activityExternalLink(linkInput, now)],
+        now,
+      );
     });
   }
 
@@ -628,26 +654,12 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
           entity: 'external_record',
         });
       }
-      const now = validNow(this.runtime);
-      const snapshot: ActivitySnapshot = {
-        ...current,
-        revision: nextRevision(current.revision),
-        updatedAt: now,
+      return commitActivityLinks(
+        this.runtime,
+        current,
         externalLinks,
-      };
-      try {
-        const committed = await this.runtime.commitMutations([
-          {
-            kind: 'activity',
-            snapshot,
-            baseRevision: current.revision,
-            changedFields: ['externalLinks'],
-          },
-        ]);
-        return journalOk(committedActivity(committed));
-      } catch (error) {
-        return storageFailure(error);
-      }
+        validNow(this.runtime),
+      );
     });
   }
 
@@ -710,29 +722,7 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
           ? refreshedLink
           : link,
       );
-      const snapshot = {
-        ...current,
-        revision: nextRevision(current.revision),
-        updatedAt: now,
-        externalLinks,
-      } as ActivitySnapshot;
-      const issues = validateActivitySnapshot(snapshot);
-      if (issues.length > 0) {
-        return invalidInput(issues);
-      }
-      try {
-        const committed = await this.runtime.commitMutations([
-          {
-            kind: 'activity',
-            snapshot,
-            baseRevision: current.revision,
-            changedFields: ['externalLinks'],
-          },
-        ]);
-        return journalOk(committedActivity(committed));
-      } catch (error) {
-        return storageFailure(error);
-      }
+      return commitActivityLinks(this.runtime, current, externalLinks, now);
     });
   }
 
@@ -820,49 +810,23 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
       const sourceLinks = source.externalLinks.filter(
         link => !areExactExternalDuplicates(link.record, linkInput.record),
       );
-      const destinationLink = {
-        record: linkInput.record,
-        role: linkInput.role,
-        linkedAt: now,
-        external: {
-          kind: 'available',
-          checkedAt: now,
-          snapshot: linkInput.snapshot,
-        },
-      } as ActivityExternalEventLink;
-      const nextSource = {
-        ...source,
-        revision: nextRevision(source.revision),
-        updatedAt: now,
-        externalLinks: sourceLinks,
-      } as ActivitySnapshot;
-      const nextDestination = {
-        ...destination,
-        revision: nextRevision(destination.revision),
-        updatedAt: now,
-        externalLinks: [...destination.externalLinks, destinationLink],
-      } as ActivitySnapshot;
+      const nextSource = activityLinkMutation(source, sourceLinks, now);
+      const nextDestination = activityLinkMutation(
+        destination,
+        [...destination.externalLinks, activityExternalLink(linkInput, now)],
+        now,
+      );
       const issues = [
-        ...validateActivitySnapshot(nextSource),
-        ...validateActivitySnapshot(nextDestination),
+        ...validateActivitySnapshot(nextSource.snapshot),
+        ...validateActivitySnapshot(nextDestination.snapshot),
       ];
       if (issues.length > 0) {
         return invalidInput(issues);
       }
       try {
         const committed = await this.runtime.commitMutations([
-          {
-            kind: 'activity',
-            snapshot: nextSource,
-            baseRevision: source.revision,
-            changedFields: ['externalLinks'],
-          },
-          {
-            kind: 'activity',
-            snapshot: nextDestination,
-            baseRevision: destination.revision,
-            changedFields: ['externalLinks'],
-          },
+          nextSource,
+          nextDestination,
         ]);
         const committedSource = committedActivityById(committed, source.id);
         const committedDestination = committedActivityById(
@@ -929,44 +893,29 @@ export class LocalActivitiesWorkspace implements ActivitiesWorkspace {
       const error = validateTransferOwnership(originalSource, previousDestination, record);
       if (error) return error;
       const now = validNow(this.runtime);
-      const restoredSource = {
-        ...originalSource,
-        revision: nextRevision(originalSource.revision),
-        updatedAt: now,
-        externalLinks: [
-          ...originalSource.externalLinks,
-          receipt.previousSourceLink,
-        ],
-      } as ActivitySnapshot;
-      const restoredDestination = {
-        ...previousDestination,
-        revision: nextRevision(previousDestination.revision),
-        updatedAt: now,
-        externalLinks: previousDestination.externalLinks.filter(
+      const restoredSource = activityLinkMutation(
+        originalSource,
+        [...originalSource.externalLinks, receipt.previousSourceLink],
+        now,
+      );
+      const restoredDestination = activityLinkMutation(
+        previousDestination,
+        previousDestination.externalLinks.filter(
           link => !areExactExternalDuplicates(link.record, record),
         ),
-      } as ActivitySnapshot;
+        now,
+      );
       const issues = [
-        ...validateActivitySnapshot(restoredSource),
-        ...validateActivitySnapshot(restoredDestination),
+        ...validateActivitySnapshot(restoredSource.snapshot),
+        ...validateActivitySnapshot(restoredDestination.snapshot),
       ];
       if (issues.length > 0) {
         return invalidInput(issues);
       }
       try {
         const committed = await this.runtime.commitMutations([
-          {
-            kind: 'activity',
-            snapshot: restoredDestination,
-            baseRevision: previousDestination.revision,
-            changedFields: ['externalLinks'],
-          },
-          {
-            kind: 'activity',
-            snapshot: restoredSource,
-            baseRevision: originalSource.revision,
-            changedFields: ['externalLinks'],
-          },
+          restoredDestination,
+          restoredSource,
         ]);
         return journalOk({
           source: committedActivityById(committed, previousDestination.id),

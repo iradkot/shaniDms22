@@ -36,13 +36,13 @@ import {
 } from './settingsShared';
 import {t as tr} from 'app/i18n/translations';
 import {addOpacity} from 'app/style/styling.utils';
-import {setAndroidWidgetChartStyle, setAndroidWidgetLiveModeEnabled, setAndroidWidgetRangeHours} from 'app/services/androidGlucoseLiveSurface';
+import {WidgetSettingRow, WidgetChoices} from './sections/WidgetSettingRow';
+import {useAndroidWidgetSettings} from './useAndroidWidgetSettings';
 import {useThemeSettings} from 'app/contexts/ThemeSettingsContext';
 import {NATIVE_RUNTIME_CONFIG} from 'app/platform/native/runtimeConfig';
 import {AppVersionRow} from 'app/product/settings/AppVersionRow';
 
 const UI_STORAGE_KEY = 'settings.ui.v1';
-const WIDGET_STORAGE_KEY = 'settings.widget.v1';
 
 const Settings: React.FC = () => {
   const navigation = useNavigation<any>();
@@ -100,9 +100,7 @@ const Settings: React.FC = () => {
   const [dailyBriefMinuteText, setDailyBriefMinuteText] = useState('00');
   const [dailyBriefStatus, setDailyBriefStatus] = useState<string | null>(null);
   const [rangeError, setRangeError] = useState<string | null>(null);
-  const [androidLiveMode, setAndroidLiveMode] = useState(true);
-  const [androidWidgetRangeHours, setAndroidWidgetRangeHoursState] = useState<1 | 3>(3);
-  const [androidWidgetChartStyle, setAndroidWidgetChartStyleState] = useState<'line' | 'points'>('line');
+  const {widget, updateWidget} = useAndroidWidgetSettings();
 
   const openAiModelOptions = useMemo(
     () => [
@@ -277,51 +275,6 @@ const Settings: React.FC = () => {
     }
   }, [route?.params?.focusSection, navigation]);
 
-  useEffect(() => {
-    if (Platform.OS !== 'android') return;
-    let isMounted = true;
-
-    const loadWidgetPrefs = async () => {
-      try {
-        const raw = await AsyncStorage.getItem(WIDGET_STORAGE_KEY);
-        if (!isMounted) return;
-        if (!raw) {
-          setAndroidLiveMode(true);
-          setAndroidWidgetRangeHoursState(3);
-          setAndroidWidgetChartStyleState('line');
-          setAndroidWidgetLiveModeEnabled(true);
-          setAndroidWidgetRangeHours(3);
-          setAndroidWidgetChartStyle('line');
-          return;
-        }
-
-        const parsed = JSON.parse(raw) as Partial<{liveMode: boolean; rangeHours: number; chartStyle: 'line' | 'points'}>;
-        const liveMode = typeof parsed.liveMode === 'boolean' ? parsed.liveMode : true;
-        const rangeHours = parsed.rangeHours === 1 ? 1 : 3;
-        const chartStyle = parsed.chartStyle === 'points' ? 'points' : 'line';
-        setAndroidLiveMode(liveMode);
-        setAndroidWidgetRangeHoursState(rangeHours);
-        setAndroidWidgetChartStyleState(chartStyle);
-        setAndroidWidgetLiveModeEnabled(liveMode);
-        setAndroidWidgetRangeHours(rangeHours);
-        setAndroidWidgetChartStyle(chartStyle);
-      } catch {
-        if (!isMounted) return;
-        setAndroidLiveMode(true);
-        setAndroidWidgetRangeHoursState(3);
-        setAndroidWidgetChartStyleState('line');
-        setAndroidWidgetLiveModeEnabled(true);
-        setAndroidWidgetRangeHours(3);
-        setAndroidWidgetChartStyle('line');
-      }
-    };
-
-    loadWidgetPrefs();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
-
   const rowStyle = getRowStyle();
   const iconContainerStyle = getIconContainerStyle();
   const labelStyle = getLabelStyle();
@@ -344,39 +297,6 @@ const Settings: React.FC = () => {
     const n = Number(trimmed);
     if (!Number.isFinite(n)) return null;
     return Math.trunc(n);
-  };
-
-  const setAndroidLiveModeAndPersist = (enabled: boolean) => {
-    setAndroidLiveMode(enabled);
-    setAndroidWidgetLiveModeEnabled(enabled);
-    AsyncStorage.setItem(
-      WIDGET_STORAGE_KEY,
-      JSON.stringify({liveMode: enabled, rangeHours: androidWidgetRangeHours, chartStyle: androidWidgetChartStyle}),
-    ).catch(() => {
-      // Best-effort persistence.
-    });
-  };
-
-  const setAndroidWidgetRangeAndPersist = (hours: 1 | 3) => {
-    setAndroidWidgetRangeHoursState(hours);
-    setAndroidWidgetRangeHours(hours);
-    AsyncStorage.setItem(
-      WIDGET_STORAGE_KEY,
-      JSON.stringify({liveMode: androidLiveMode, rangeHours: hours, chartStyle: androidWidgetChartStyle}),
-    ).catch(() => {
-      // Best-effort persistence.
-    });
-  };
-
-  const setAndroidWidgetChartStyleAndPersist = (style: 'line' | 'points') => {
-    setAndroidWidgetChartStyleState(style);
-    setAndroidWidgetChartStyle(style);
-    AsyncStorage.setItem(
-      WIDGET_STORAGE_KEY,
-      JSON.stringify({liveMode: androidLiveMode, rangeHours: androidWidgetRangeHours, chartStyle: style}),
-    ).catch(() => {
-      // Best-effort persistence.
-    });
   };
 
   const validateAndApplyRanges = () => {
@@ -670,112 +590,36 @@ const Settings: React.FC = () => {
           onToggle={() => setShowDisplayedTabs(v => !v)}
         />
 
-        {showDisplayedTabs && (
-          <>
-            <View style={rowStyle}>
+        {showDisplayedTabs && ([
+          {icon: 'home', label: tr(language, 'settings.tabHome')},
+          {icon: 'timeline', label: tr(language, 'settings.tabTrends')},
+          {icon: 'settings', label: tr(language, 'settings.tabSettings')},
+          {icon: 'fastfood', label: tr(language, 'settings.tabFoodTracking'),
+            key: 'showFoodTracking', testID: E2E_TEST_IDS.settings.toggleFoodTab},
+          {icon: 'directions-run', label: tr(language, 'settings.tabSportTracking'),
+            key: 'showSportTracking', testID: E2E_TEST_IDS.settings.toggleSportTab},
+          {icon: 'notification', label: tr(language, 'settings.tabNotifications'),
+            key: 'showNotifications', testID: E2E_TEST_IDS.settings.toggleNotificationsTab},
+          {icon: 'smart-toy', label: language === 'he' ? 'המלצות AI' : 'AI recommendations',
+            key: 'showAiAnalyst', testID: E2E_TEST_IDS.settings.toggleAiAnalystTab},
+        ] as const).map(tab => {
+          const Icon = tab.icon === 'notification' ? ADIcon : MaterialIcons;
+          return (
+            <View key={tab.icon} style={rowStyle}>
               <View style={iconContainerStyle}>
-                <MaterialIcons
-                  name="home"
-                  size={theme.typography.size.xl}
-                  color={theme.textColor}
-                />
+                <Icon name={tab.icon} size={theme.typography.size.xl} color={theme.textColor} />
               </View>
-              <Text style={labelStyle}>{tr(language, 'settings.tabHome')}</Text>
-              <Switch value={true} disabled={true} />
-            </View>
-
-            <View style={rowStyle}>
-              <View style={iconContainerStyle}>
-                <MaterialIcons
-                  name="timeline"
-                  size={theme.typography.size.xl}
-                  color={theme.textColor}
+              <Text style={labelStyle}>{tab.label}</Text>
+              {'key' in tab ? (
+                <Switch
+                  testID={tab.testID}
+                  value={settings[tab.key]}
+                  onValueChange={v => setSetting(tab.key, v)}
                 />
-              </View>
-              <Text style={labelStyle}>{tr(language, 'settings.tabTrends')}</Text>
-              <Switch value={true} disabled={true} />
+              ) : <Switch value disabled />}
             </View>
-
-            <View style={rowStyle}>
-              <View style={iconContainerStyle}>
-                <MaterialIcons
-                  name="settings"
-                  size={theme.typography.size.xl}
-                  color={theme.textColor}
-                />
-              </View>
-              <Text style={labelStyle}>{tr(language, 'settings.tabSettings')}</Text>
-              <Switch value={true} disabled={true} />
-            </View>
-
-            <View style={rowStyle}>
-              <View style={iconContainerStyle}>
-                <MaterialIcons
-                  name="fastfood"
-                  size={theme.typography.size.xl}
-                  color={theme.textColor}
-                />
-              </View>
-              <Text style={labelStyle}>{tr(language, 'settings.tabFoodTracking')}</Text>
-              <Switch
-                testID={E2E_TEST_IDS.settings.toggleFoodTab}
-                value={settings.showFoodTracking}
-                onValueChange={v => setSetting('showFoodTracking', v)}
-              />
-            </View>
-
-            <View style={rowStyle}>
-              <View style={iconContainerStyle}>
-                <MaterialIcons
-                  name="directions-run"
-                  size={theme.typography.size.xl}
-                  color={theme.textColor}
-                />
-              </View>
-              <Text style={labelStyle}>{tr(language, 'settings.tabSportTracking')}</Text>
-              <Switch
-                testID={E2E_TEST_IDS.settings.toggleSportTab}
-                value={settings.showSportTracking}
-                onValueChange={v => setSetting('showSportTracking', v)}
-              />
-            </View>
-
-            <View style={rowStyle}>
-              <View style={iconContainerStyle}>
-                <ADIcon
-                  name="notification"
-                  size={theme.typography.size.xl}
-                  color={theme.textColor}
-                />
-              </View>
-              <Text style={labelStyle}>{tr(language, 'settings.tabNotifications')}</Text>
-              <Switch
-                testID={E2E_TEST_IDS.settings.toggleNotificationsTab}
-                value={settings.showNotifications}
-                onValueChange={v => setSetting('showNotifications', v)}
-              />
-            </View>
-
-            <View style={rowStyle}>
-              <View style={iconContainerStyle}>
-                <MaterialIcons
-                  name="smart-toy"
-                  size={theme.typography.size.xl}
-                  color={theme.textColor}
-                />
-              </View>
-              <Text style={labelStyle}>
-                {language === 'he' ? 'המלצות AI' : 'AI recommendations'}
-              </Text>
-              <Switch
-                testID={E2E_TEST_IDS.settings.toggleAiAnalystTab}
-                value={settings.showAiAnalyst}
-                onValueChange={v => setSetting('showAiAnalyst', v)}
-              />
-            </View>
-
-          </>
-        )}
+          );
+        })}
       </View>
 
       <View>
@@ -1273,93 +1117,39 @@ const Settings: React.FC = () => {
             expanded={showAndroidWidget}
             onToggle={() => setShowAndroidWidget(v => !v)}
           />
-          {showAndroidWidget && (
+          {showAndroidWidget && widget && (
             <>
-          <View style={rowStyle}>
-            <View style={iconContainerStyle}>
-              <MaterialIcons name="bolt" size={theme.typography.size.xl} color={theme.textColor} />
-            </View>
-            <View style={{flex: 1, paddingRight: theme.spacing.sm}}>
-              <Text style={labelStyle}>{language === 'he' ? 'Live Mode (כל דקה)' : 'Live Mode (every minute)'}</Text>
-              <Text style={{color: theme.textColor, opacity: 0.72, fontSize: theme.typography.size.xs}}>
-                {language === 'he'
+              <WidgetSettingRow
+                icon="bolt"
+                title={language === 'he' ? 'Live Mode (כל דקה)' : 'Live Mode (every minute)'}
+                description={language === 'he'
                   ? 'עדכון כמעט רציף דרך שירות רקע. צורך יותר סוללה ומציג התראה קבועה.'
-                  : 'Near real-time refresh via foreground service. Uses more battery and keeps a persistent notification.'}
-              </Text>
-            </View>
-            <Switch value={androidLiveMode} onValueChange={setAndroidLiveModeAndPersist} />
-          </View>
-
-          <View style={rowStyle}>
-            <View style={iconContainerStyle}>
-              <MaterialIcons name="timeline" size={theme.typography.size.xl} color={theme.textColor} />
-            </View>
-            <View style={{flex: 1, paddingRight: theme.spacing.sm}}>
-              <Text style={labelStyle}>{language === 'he' ? 'טווח גרף בווידג׳ט' : 'Widget chart range'}</Text>
-              <Text style={{color: theme.textColor, opacity: 0.72, fontSize: theme.typography.size.xs}}>
-                {language === 'he' ? 'בחר 1ש׳ או 3ש׳ לפי מה שנוח לך לראות.' : 'Choose 1h or 3h for the sparkline view.'}
-              </Text>
-            </View>
-            <View style={{flexDirection: 'row', alignItems: 'center'}}>
-              {[1, 3].map(hours => {
-                const selected = androidWidgetRangeHours === hours;
-                return (
-                  <Pressable
-                    key={String(hours)}
-                    onPress={() => setAndroidWidgetRangeAndPersist(hours as 1 | 3)}
-                    style={({pressed}) => ({
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
-                      marginLeft: theme.spacing.xs,
-                      borderRadius: 999,
-                      borderWidth: 1,
-                      borderColor: selected ? theme.textColor : theme.borderColor,
-                      backgroundColor: selected ? addOpacity(theme.textColor, 0.12) : (pressed ? addOpacity(theme.borderColor, 0.4) : theme.white),
-                    })}
-                  >
-                    <Text style={{color: theme.textColor, fontWeight: selected ? '700' : '500'}}>{hours}h</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-
-          <View style={rowStyle}>
-            <View style={iconContainerStyle}>
-              <MaterialIcons name="scatter-plot" size={theme.typography.size.xl} color={theme.textColor} />
-            </View>
-            <View style={{flex: 1, paddingRight: theme.spacing.sm}}>
-              <Text style={labelStyle}>{language === 'he' ? 'סגנון גרף בווידג׳ט' : 'Widget chart style'}</Text>
-              <Text style={{color: theme.textColor, opacity: 0.72, fontSize: theme.typography.size.xs}}>
-                {language === 'he' ? 'קו רציף או נקודות בצבעי סוכר.' : 'Continuous line or glucose-colored points.'}
-              </Text>
-            </View>
-            <View style={{flexDirection: 'row', alignItems: 'center'}}>
-              {[
-                {id: 'line' as const, label: language === 'he' ? 'קו' : 'Line'},
-                {id: 'points' as const, label: language === 'he' ? 'נק׳' : 'Dots'},
-              ].map(opt => {
-                const selected = androidWidgetChartStyle === opt.id;
-                return (
-                  <Pressable
-                    key={opt.id}
-                    onPress={() => setAndroidWidgetChartStyleAndPersist(opt.id)}
-                    style={({pressed}) => ({
-                      paddingHorizontal: 10,
-                      paddingVertical: 6,
-                      marginLeft: theme.spacing.xs,
-                      borderRadius: 999,
-                      borderWidth: 1,
-                      borderColor: selected ? theme.textColor : theme.borderColor,
-                      backgroundColor: selected ? addOpacity(theme.textColor, 0.12) : (pressed ? addOpacity(theme.borderColor, 0.4) : theme.white),
-                    })}
-                  >
-                    <Text style={{color: theme.textColor, fontWeight: selected ? '700' : '500'}}>{opt.label}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
+                  : 'Near real-time refresh via foreground service. Uses more battery and keeps a persistent notification.'}>
+                <Switch value={widget.liveMode} onValueChange={liveMode => updateWidget({liveMode})} />
+              </WidgetSettingRow>
+              <WidgetSettingRow
+                icon="timeline"
+                title={language === 'he' ? 'טווח גרף בווידג׳ט' : 'Widget chart range'}
+                description={language === 'he' ? 'בחר 1ש׳ או 3ש׳ לפי מה שנוח לך לראות.' : 'Choose 1h or 3h for the sparkline view.'}>
+                <WidgetChoices
+                  options={[{id: 1, label: '1h'}, {id: 3, label: '3h'}] as const}
+                  value={widget.rangeHours}
+                  onSelect={rangeHours => updateWidget({rangeHours})}
+                />
+              </WidgetSettingRow>
+              <WidgetSettingRow
+                icon="scatter-plot"
+                title={language === 'he' ? 'סגנון גרף בווידג׳ט' : 'Widget chart style'}
+                description={language === 'he' ? 'קו רציף או נקודות בצבעי סוכר.' : 'Continuous line or glucose-colored points.'}>
+                <WidgetChoices
+                  options={[
+                    {id: 'line', label: language === 'he' ? 'קו' : 'Line'},
+                    {id: 'points', label: language === 'he' ? 'נק׳' : 'Dots'},
+                  ] as const}
+                  value={widget.chartStyle}
+                  onSelect={chartStyle => updateWidget({chartStyle})}
+                />
+              </WidgetSettingRow>
             </>
           )}
         </View>

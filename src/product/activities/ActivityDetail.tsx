@@ -11,9 +11,9 @@ import type {DayGraphDataSource} from '../../modules/dayGraph';
 import {
   JournalButton,
   JournalFormActions,
-  JournalNotice,
   runPresentedJournalAction,
 } from '../journal';
+import {JournalLinks} from '../journal/JournalLinks';
 import {
   JournalDetailHeader,
   JournalDetailNotes,
@@ -21,7 +21,6 @@ import {
   activityDetailStyles as styles,
 } from '../journal/JournalDetail';
 import {
-  recordIdentity,
   testIdentity,
   useJournalDetail,
   useJournalLinks,
@@ -51,12 +50,6 @@ const COPY = {
     linksReadOnly:
       'Links are read-only and explicit. ShaniDms never edits Nightscout or links by proximity alone.',
     findLinks: 'Find records near this activity',
-    candidateActivity: 'Activity record',
-    linkActivity: 'Link activity record',
-    linkBolus: 'Link as bolus context',
-    linkCorrection: 'Link as correction context',
-    linkOther: 'Link as other treatment',
-    moveAs: (label: string) => `Move here · ${label}`,
     confirmMove: (source: string) =>
       `Move this read-only link from “${source}” to this activity?`,
     moved: 'Link moved between activities. Nightscout was not changed.',
@@ -82,12 +75,6 @@ const COPY = {
     linksReadOnly:
       'הקישורים הם לקריאה בלבד ונוצרים רק בפעולה מפורשת. ShaniDms לא משנה את Nightscout ולא מקשר לפי קרבה בלבד.',
     findLinks: 'חיפוש רשומות ליד הפעילות',
-    candidateActivity: 'רשומת פעילות',
-    linkActivity: 'קישור רשומת הפעילות',
-    linkBolus: 'קישור כבולוס תומך',
-    linkCorrection: 'קישור כתיקון תומך',
-    linkOther: 'קישור כטיפול אחר',
-    moveAs: (label: string) => `העברה לכאן · ${label}`,
     confirmMove: (source: string) =>
       `להעביר את הקישור לקריאה בלבד מ״${source}״ לפעילות הזו?`,
     moved: 'הקישור הועבר בין הפעילויות. Nightscout לא השתנה.',
@@ -186,14 +173,7 @@ export const ActivityDetail = ({
     buildRevision: buildActivityRevision,
     revise: input => workspace.revise(input),
   });
-  const {
-    availableCandidates,
-    empty,
-    findCandidates,
-    candidateError,
-    completeTransfer,
-    undoLastTransfer,
-  } = useJournalLinks<
+  const {completeTransfer, undoLastTransfer, ...linkSearch} = useJournalLinks<
     ActivityExternalCandidate,
     ActivityExternalTransferUndoReceipt
   >({
@@ -522,169 +502,22 @@ export const ActivityDetail = ({
         </>
       )}
 
-      <View style={styles.linksSection}>
-        <Text
-          accessibilityRole="header"
-          style={[styles.sectionTitle, rtl && styles.rtlText]}>
-          {copy.linksTitle}
-        </Text>
-        <Text style={[styles.body, rtl && styles.rtlText]}>
-          {copy.linksReadOnly}
-        </Text>
-        {activity.externalLinks.map(link => {
-          const id = testIdentity(link);
-          const snapshot =
-            link.external.kind === 'available'
-              ? link.external.snapshot
-              : link.external.lastKnown;
-          return (
-            <View
-              key={link.record.recordKey}
-              style={[styles.linkItem, rtl && styles.rowReverse]}>
-              <View style={styles.linkText}>
-                <Text style={[styles.bodyStrong, rtl && styles.rtlText]}>
-                  {link.role.kind === 'activity'
-                    ? copy.candidateActivity
-                    : copy.candidateTreatment(
-                        snapshot?.kind === 'treatment'
-                          ? snapshot.insulinUnits
-                          : undefined,
-                      )}
-                </Text>
-                <Text style={[styles.meta, rtl && styles.rtlText]}>
-                  {recordIdentity(link.record)}
-                  {link.external.kind === 'unavailable'
-                    ? ` · ${copy.unavailable}`
-                    : ''}
-                </Text>
-              </View>
-              <JournalFormActions locale={locale}>
-                <JournalButton
-                  disabled={busy !== undefined}
-                  label={copy.refresh}
-                  onPress={() => refreshLink(link.record)}
-                  testID={`activity-refresh-${id}`}
-                  tone="secondary"
-                />
-                <JournalButton
-                  disabled={busy !== undefined}
-                  label={copy.unlink}
-                  onPress={() => unlink(link.record)}
-                  testID={`activity-unlink-${id}`}
-                  tone="quiet"
-                />
-              </JournalFormActions>
-            </View>
-          );
-        })}
-        {candidateError ? (
-          <JournalNotice locale={locale} message={candidateError} />
-        ) : null}
-        <JournalButton
-          disabled={busy !== undefined || activity.lifecycle.kind === 'trashed'}
-          label={busy === 'find' ? copy.findingLinks : copy.findLinks}
-          onPress={findCandidates}
-          testID={`activity-find-links-${activity.id}`}
-        />
-        {empty ? (
-          <Text style={[styles.meta, rtl && styles.rtlText]}>
-            {copy.noCandidates}
-          </Text>
-        ) : null}
-        {availableCandidates?.map(candidate => {
-          const id = testIdentity(candidate);
-          const owner = linkedOwner(candidate);
-          const transferPending =
-            pendingTransfer?.candidate.record.recordKey ===
-            candidate.record.recordKey;
-          const eventTime =
-            candidate.kind === 'activity'
-              ? candidate.snapshot.startedAt
-              : candidate.snapshot.treatmentTime;
-          return (
-            <View key={candidate.record.recordKey} style={styles.candidate}>
-              <Text style={[styles.bodyStrong, rtl && styles.rtlText]}>
-                {candidate.kind === 'activity'
-                  ? copy.candidateActivity
-                  : copy.candidateTreatment(candidate.snapshot.insulinUnits)}
-              </Text>
-              <Text style={[styles.meta, rtl && styles.rtlText]}>
-                {formatTime(eventTime)} · {candidate.reason}
-              </Text>
-              <JournalFormActions locale={locale}>
-                {candidate.kind === 'activity' ? (
-                  <JournalButton
-                    disabled={busy !== undefined}
-                    label={
-                      owner === undefined
-                        ? copy.linkActivity
-                        : copy.moveAs(copy.linkActivity)
-                    }
-                    onPress={() => chooseLinkAction(candidate)}
-                    testID={`activity-link-${id}`}
-                    tone="primary"
-                  />
-                ) : (
-                  <>
-                    {(['bolus', 'correction', 'other'] as const).map(
-                      purpose => (
-                        <JournalButton
-                          disabled={busy !== undefined}
-                          key={purpose}
-                          label={
-                            owner === undefined
-                              ? purpose === 'bolus'
-                                ? copy.linkBolus
-                                : purpose === 'correction'
-                                ? copy.linkCorrection
-                                : copy.linkOther
-                              : copy.moveAs(
-                                  purpose === 'bolus'
-                                    ? copy.linkBolus
-                                    : purpose === 'correction'
-                                    ? copy.linkCorrection
-                                    : copy.linkOther,
-                                )
-                          }
-                          onPress={() => chooseLinkAction(candidate, purpose)}
-                          testID={`activity-link-${id}-${purpose}`}
-                        />
-                      ),
-                    )}
-                  </>
-                )}
-              </JournalFormActions>
-              {transferPending && owner !== undefined ? (
-                <View
-                  style={styles.transferConfirmation}
-                  testID={`activity-transfer-confirmation-${id}`}>
-                  <Text style={[styles.bodyStrong, rtl && styles.rtlText]}>
-                    {copy.confirmMove(
-                      owner.customName ?? copy.candidateActivity,
-                    )}
-                  </Text>
-                  <JournalFormActions locale={locale}>
-                    <JournalButton
-                      disabled={busy !== undefined}
-                      label={copy.confirm}
-                      onPress={confirmTransfer}
-                      testID={`activity-transfer-confirm-${id}`}
-                      tone="primary"
-                    />
-                    <JournalButton
-                      disabled={busy !== undefined}
-                      label={copy.cancel}
-                      onPress={() => setPendingTransfer(undefined)}
-                      testID={`activity-transfer-cancel-${id}`}
-                      tone="quiet"
-                    />
-                  </JournalFormActions>
-                </View>
-              ) : null}
-            </View>
-          );
-        })}
-      </View>
+      <JournalLinks
+        kind="activity"
+        entry={activity}
+        locale={locale}
+        copy={copy}
+        busy={busy}
+        formatTime={formatTime}
+        refreshLink={refreshLink}
+        unlink={unlink}
+        {...linkSearch}
+        linkedOwner={linkedOwner}
+        chooseLinkAction={chooseLinkAction}
+        pendingRecordKey={pendingTransfer?.candidate.record.recordKey}
+        confirmTransfer={confirmTransfer}
+        cancelTransfer={() => setPendingTransfer(undefined)}
+      />
     </View>
   );
 };

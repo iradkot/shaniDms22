@@ -14,11 +14,11 @@ import type {ComparableMealFacts} from '../../modules/eventOutcomes';
 import {
   JournalButton,
   JournalFormActions,
-  JournalNotice,
   runPresentedJournalAction,
 } from '../journal';
 import {buildMealRevision, mealDraftFromSnapshot} from './formModel';
 import type {MealFormFailure} from './formModel';
+import {JournalLinks} from '../journal/JournalLinks';
 import {
   JournalDetailHeader,
   JournalDetailNotes,
@@ -26,7 +26,6 @@ import {
   mealDetailStyles as styles,
 } from '../journal/JournalDetail';
 import {
-  recordIdentity,
   testIdentity,
   useJournalDetail,
   useJournalLinks,
@@ -54,19 +53,9 @@ const COPY = {
     linksReadOnly:
       'Links are read-only. ShaniDms never edits Nightscout, and nearby records are never linked automatically.',
     findLinks: 'Find records near this meal',
-    moveAs: (purpose: string) => `Move here · ${purpose}`,
     confirmMove: (source: string) =>
       `Move this read-only link from “${source}” to this meal?`,
     moved: 'Link moved between meals. Nightscout was not changed.',
-    candidateCarb: (grams: number) => `${grams} g carbohydrate record`,
-    purposes: {
-      meal: 'Link as meal report',
-      low_treatment: 'Link as low treatment',
-      unknown: 'Link, purpose unknown',
-      bolus: 'Link as bolus context',
-      correction: 'Link as correction context',
-      other: 'Link as other treatment',
-    },
     invalid_time: 'Use a valid date and time in YYYY-MM-DD HH:mm format.',
     invalid_carbohydrates: 'Carbohydrates must be a positive number.',
     meal_required: 'Add a name or Meal Carbohydrates.',
@@ -88,19 +77,9 @@ const COPY = {
     linksReadOnly:
       'הקישורים הם לקריאה בלבד. ShaniDms לא משנה את Nightscout ולעולם לא מקשר רשומות קרובות אוטומטית.',
     findLinks: 'חיפוש רשומות ליד הארוחה',
-    moveAs: (purpose: string) => `העברה לכאן · ${purpose}`,
     confirmMove: (source: string) =>
       `להעביר את הקישור לקריאה בלבד מ״${source}״ לארוחה הזו?`,
     moved: 'הקישור הועבר בין הארוחות. Nightscout לא השתנה.',
-    candidateCarb: (grams: number) => `רשומת פחמימות של ${grams} גר׳`,
-    purposes: {
-      meal: 'קישור כדיווח ארוחה',
-      low_treatment: 'קישור כטיפול בהיפו',
-      unknown: 'קישור ללא סיווג',
-      bolus: 'קישור כבולוס תומך',
-      correction: 'קישור כתיקון תומך',
-      other: 'קישור כטיפול אחר',
-    },
     invalid_time: 'צריך תאריך ושעה תקינים בפורמט YYYY-MM-DD HH:mm.',
     invalid_carbohydrates: 'כמות הפחמימות צריכה להיות מספר חיובי.',
     meal_required: 'צריך להוסיף שם או פחמימות בארוחה.',
@@ -173,14 +152,10 @@ export const MealDetail = ({
     buildRevision: buildMealRevision,
     revise: input => workspace.revise(input),
   });
-  const {
-    availableCandidates,
-    empty,
-    findCandidates,
-    candidateError,
-    completeTransfer,
-    undoLastTransfer,
-  } = useJournalLinks<MealExternalCandidate, MealExternalTransferUndoReceipt>({
+  const {completeTransfer, undoLastTransfer, ...linkSearch} = useJournalLinks<
+    MealExternalCandidate,
+    MealExternalTransferUndoReceipt
+  >({
     locale,
     copy,
     setBusy,
@@ -490,173 +465,22 @@ export const MealDetail = ({
         </>
       )}
 
-      <View style={styles.linksSection}>
-        <Text
-          accessibilityRole="header"
-          style={[styles.sectionTitle, rtl && styles.rtlText]}>
-          {copy.linksTitle}
-        </Text>
-        <Text style={[styles.body, rtl && styles.rtlText]}>
-          {copy.linksReadOnly}
-        </Text>
-        {meal.externalLinks.map(link => {
-          const id = testIdentity(link);
-          const snapshot =
-            link.external.kind === 'available'
-              ? link.external.snapshot
-              : link.external.lastKnown;
-          const label =
-            link.role.kind === 'reported_carbohydrate'
-              ? copy.candidateCarb(
-                  snapshot?.kind === 'carbohydrate'
-                    ? snapshot.carbohydratesGrams
-                    : 0,
-                )
-              : copy.candidateTreatment(
-                  snapshot?.kind === 'treatment'
-                    ? snapshot.insulinUnits
-                    : undefined,
-                );
-          return (
-            <View
-              key={link.record.recordKey}
-              style={[styles.linkItem, rtl && styles.rowReverse]}>
-              <View style={styles.linkText}>
-                <Text style={[styles.bodyStrong, rtl && styles.rtlText]}>
-                  {label}
-                </Text>
-                <Text style={[styles.meta, rtl && styles.rtlText]}>
-                  {recordIdentity(link.record)}
-                  {link.external.kind === 'unavailable'
-                    ? ` · ${copy.unavailable}`
-                    : ''}
-                </Text>
-              </View>
-              <JournalFormActions locale={locale}>
-                <JournalButton
-                  disabled={busy !== undefined}
-                  label={copy.refresh}
-                  onPress={() => refreshLink(link.record)}
-                  testID={`meal-refresh-${id}`}
-                  tone="secondary"
-                />
-                <JournalButton
-                  disabled={busy !== undefined}
-                  label={copy.unlink}
-                  onPress={() => unlink(link.record)}
-                  testID={`meal-unlink-${id}`}
-                  tone="quiet"
-                />
-              </JournalFormActions>
-            </View>
-          );
-        })}
-        {candidateError ? (
-          <JournalNotice locale={locale} message={candidateError} />
-        ) : null}
-        <JournalButton
-          disabled={busy !== undefined || meal.lifecycle.kind === 'trashed'}
-          label={busy === 'find' ? copy.findingLinks : copy.findLinks}
-          onPress={findCandidates}
-          testID={`meal-find-links-${meal.id}`}
-        />
-        {empty ? (
-          <Text style={[styles.meta, rtl && styles.rtlText]}>
-            {copy.noCandidates}
-          </Text>
-        ) : null}
-        {availableCandidates?.map(candidate => {
-          const id = testIdentity(candidate);
-          const owner = linkedOwner(candidate);
-          const transferPending =
-            pendingTransfer?.candidate.record.recordKey ===
-            candidate.record.recordKey;
-          return (
-            <View key={candidate.record.recordKey} style={styles.candidate}>
-              <Text style={[styles.bodyStrong, rtl && styles.rtlText]}>
-                {candidate.kind === 'carbohydrate'
-                  ? copy.candidateCarb(candidate.snapshot.carbohydratesGrams)
-                  : copy.candidateTreatment(candidate.snapshot.insulinUnits)}
-              </Text>
-              <Text style={[styles.meta, rtl && styles.rtlText]}>
-                {formatTime(
-                  candidate.kind === 'carbohydrate'
-                    ? candidate.snapshot.externalCarbTime
-                    : candidate.snapshot.treatmentTime,
-                )}{' '}
-                · {candidate.reason}
-              </Text>
-              <JournalFormActions locale={locale}>
-                {candidate.kind === 'carbohydrate' ? (
-                  <>
-                    {(['meal', 'low_treatment', 'unknown'] as const).map(
-                      purpose => (
-                        <JournalButton
-                          disabled={busy !== undefined}
-                          key={purpose}
-                          label={
-                            owner === undefined
-                              ? copy.purposes[purpose]
-                              : copy.moveAs(copy.purposes[purpose])
-                          }
-                          onPress={() => chooseLinkAction(candidate, purpose)}
-                          testID={`meal-link-${id}-${
-                            purpose === 'low_treatment' ? 'low' : purpose
-                          }`}
-                          tone={purpose === 'meal' ? 'primary' : 'secondary'}
-                        />
-                      ),
-                    )}
-                  </>
-                ) : (
-                  <>
-                    {(['bolus', 'correction', 'other'] as const).map(
-                      purpose => (
-                        <JournalButton
-                          disabled={busy !== undefined}
-                          key={purpose}
-                          label={
-                            owner === undefined
-                              ? copy.purposes[purpose]
-                              : copy.moveAs(copy.purposes[purpose])
-                          }
-                          onPress={() => chooseLinkAction(candidate, purpose)}
-                          testID={`meal-link-${id}-${purpose}`}
-                        />
-                      ),
-                    )}
-                  </>
-                )}
-              </JournalFormActions>
-              {transferPending && owner !== undefined ? (
-                <View
-                  style={styles.transferConfirmation}
-                  testID={`meal-transfer-confirmation-${id}`}>
-                  <Text style={[styles.bodyStrong, rtl && styles.rtlText]}>
-                    {copy.confirmMove(owner.name ?? copy.details)}
-                  </Text>
-                  <JournalFormActions locale={locale}>
-                    <JournalButton
-                      disabled={busy !== undefined}
-                      label={copy.confirm}
-                      onPress={confirmTransfer}
-                      testID={`meal-transfer-confirm-${id}`}
-                      tone="primary"
-                    />
-                    <JournalButton
-                      disabled={busy !== undefined}
-                      label={copy.cancel}
-                      onPress={() => setPendingTransfer(undefined)}
-                      testID={`meal-transfer-cancel-${id}`}
-                      tone="quiet"
-                    />
-                  </JournalFormActions>
-                </View>
-              ) : null}
-            </View>
-          );
-        })}
-      </View>
+      <JournalLinks
+        kind="meal"
+        entry={meal}
+        locale={locale}
+        copy={copy}
+        busy={busy}
+        formatTime={formatTime}
+        refreshLink={refreshLink}
+        unlink={unlink}
+        {...linkSearch}
+        linkedOwner={linkedOwner}
+        chooseLinkAction={chooseLinkAction}
+        pendingRecordKey={pendingTransfer?.candidate.record.recordKey}
+        confirmTransfer={confirmTransfer}
+        cancelTransfer={() => setPendingTransfer(undefined)}
+      />
     </View>
   );
 };
