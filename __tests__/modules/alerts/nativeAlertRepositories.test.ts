@@ -126,6 +126,9 @@ describe('native local alert repositories', () => {
     await disabled.refresh();
     expect(disabled.getSnapshot()).toEqual({status: 'ready', rules: [measured]});
     await expect(disabled.add(forecastInput)).rejects.toThrow('unavailable');
+    await expect(repository.add({...forecastInput, lowerBoundMgDl: 10})).rejects.toThrow(
+      'unreachable-glucose-forecast-bounds',
+    );
     await expect(repository.update(five.id, measuredInput)).rejects.toThrow('trigger type');
     await expect(repository.update(measured.id, forecastInput)).rejects.toThrow('trigger type');
 

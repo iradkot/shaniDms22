@@ -115,6 +115,8 @@ const COPY = {
       'name-required': 'Enter an alert name.',
       'invalid-glucose-forecast-rule':
         'Choose a 5-, 10-, or 15-minute forecast window.',
+      'unreachable-glucose-forecast-bounds':
+        'Choose a lower limit above 10 or an upper limit below 1000 mg/dL.',
       'name-too-long': 'Keep the alert name to 80 characters or fewer.',
       'glucose-not-integer': 'Glucose values must be whole numbers.',
       'glucose-out-of-bounds':
@@ -210,6 +212,8 @@ const COPY = {
       'name-required': 'צריך להזין שם להתראה.',
       'invalid-glucose-forecast-rule':
         'צריך לבחור חלון תחזית של 5, 10 או 15 דקות.',
+      'unreachable-glucose-forecast-bounds':
+        'צריך לבחור סף תחתון מעל 10 או סף עליון מתחת ל־1000 mg/dL.',
       'name-too-long': 'שם ההתראה יכול להכיל עד 80 תווים.',
       'glucose-not-integer': 'ערכי הסוכר צריכים להיות מספרים שלמים.',
       'glucose-out-of-bounds': 'ערכי הסוכר צריכים להיות בין 1 ל־1000 mg/dL.',

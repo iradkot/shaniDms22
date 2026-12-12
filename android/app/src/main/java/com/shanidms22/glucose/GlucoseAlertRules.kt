@@ -221,7 +221,7 @@ internal fun planNativeAlerts(
     val stateKey = forecastAlertStateKey(configuration, rule.id)
     val maxAheadMs = forecastRule.minutes * 60_000L
     val point = freshForecast.points.firstOrNull { point ->
-      point.ts - nowMs in 1L..maxAheadMs && point.rawSgv >= 10.0 &&
+      point.ts - nowMs in 1L..maxAheadMs && point.rawSgv >= MIN_LOOP_FORECAST_GLUCOSE_MG_DL &&
         shouldFire(rule, point.rawSgv, null, stateKey)
     } ?: return@mapNotNull null
     NativeForecastTrigger(rule, point)
@@ -287,6 +287,8 @@ private fun parseForecastAlertRule(json: JSONObject): NativeForecastAlertRule? {
     ?: return null
   val minutes = if (json.has(FORECAST_MINUTES_KEY)) {
     if (json.has(LEGACY_FORECAST_MINUTES_KEY)) return null
+    // This range contains every valid Loop forecast value.
+    if (rule.lowerBoundMgDl <= MIN_LOOP_FORECAST_GLUCOSE_MG_DL && rule.upperBoundMgDl == 1000) return null
     json.strictInt(FORECAST_MINUTES_KEY)?.takeIf { it == 5 || it == 10 || it == 15 }
   } else {
     // Older configurations could only forecast a low below 70 mg/dL.

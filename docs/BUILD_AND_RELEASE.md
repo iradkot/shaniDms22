@@ -167,9 +167,10 @@ The GitHub workflows use the equivalent encrypted Secrets plus
   explicitly for an internal build covering all common Android ABIs.
 
 Both routes run `yarn verify:all` before building. Workflow names, step summaries,
-and artifact names identify preview builds. Preview version names end in
-`-preview`. Production fails if any signing secret is missing and explicitly
-disables debug signing; it never switches to preview automatically.
+and artifact names identify internal builds. Pilot previews use the `-preview`
+version suffix. Lite development builds use `-development`. Production fails if
+any signing secret is missing, disables debug signing, and requires release
+signing throughout.
 
 Both workflows generate one version code immediately before the build and reuse
 it for every APK in that build:

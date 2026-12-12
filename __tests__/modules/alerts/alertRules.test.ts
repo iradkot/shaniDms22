@@ -68,6 +68,32 @@ describe('alert-rule validation', () => {
     }
   });
 
+  it('requires the forecast condition to match at least one possible Loop value', () => {
+    const unreachable = {
+      ...validRule,
+      lowerBoundMgDl: 10,
+      upperBoundMgDl: 1000,
+    };
+    const forecast = {...unreachable, forecastMinutes: 5 as const};
+    expect(validateAlertRuleInput(forecast)).toEqual({
+      ok: false,
+      issues: [
+        {code: 'unreachable-glucose-forecast-bounds', field: 'lowerBoundMgDl'},
+      ],
+    });
+    expect(validateAlertRuleInput({...forecast, upperBoundMgDl: 1001})).toEqual({
+      ok: false,
+      issues: [{code: 'glucose-out-of-bounds', field: 'upperBoundMgDl'}],
+    });
+    for (const reachable of [
+      {...forecast, lowerBoundMgDl: 11},
+      {...forecast, upperBoundMgDl: 999},
+      unreachable,
+    ]) {
+      expect(validateAlertRuleInput(reachable)).toEqual({ok: true, value: reachable});
+    }
+  });
+
   it('does not trigger forecast rules from measured glucose', () => {
     const rule = {
       ...validRule,

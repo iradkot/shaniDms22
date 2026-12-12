@@ -181,7 +181,8 @@ export type AlertRuleValidationCode =
   | 'time-not-integer'
   | 'time-out-of-bounds'
   | 'time-window-empty'
-  | 'invalid-glucose-forecast-rule';
+  | 'invalid-glucose-forecast-rule'
+  | 'unreachable-glucose-forecast-bounds';
 
 export interface AlertRuleValidationIssue {
   readonly code: AlertRuleValidationCode;
@@ -231,11 +232,10 @@ export const validateAlertRuleInput = (
     }
   }
 
-  if (
+  const boundsInRange =
     isIntegerInRange(input.lowerBoundMgDl, 1, 1000) &&
-    isIntegerInRange(input.upperBoundMgDl, 1, 1000) &&
-    input.lowerBoundMgDl >= input.upperBoundMgDl
-  ) {
+    isIntegerInRange(input.upperBoundMgDl, 1, 1000);
+  if (boundsInRange && input.lowerBoundMgDl >= input.upperBoundMgDl) {
     issues.push({code: 'glucose-range-order', field: 'upperBoundMgDl'});
   }
 
@@ -263,6 +263,18 @@ export const validateAlertRuleInput = (
       input.trend !== 'any')
   ) {
     issues.push({code: 'invalid-glucose-forecast-rule', field: 'forecastMinutes'});
+  }
+  // The Loop parser accepts predictions from 10 through 1000 mg/dL.
+  if (
+    input.forecastMinutes !== undefined &&
+    boundsInRange &&
+    input.lowerBoundMgDl <= 10 &&
+    input.upperBoundMgDl >= 1000
+  ) {
+    issues.push({
+      code: 'unreachable-glucose-forecast-bounds',
+      field: 'lowerBoundMgDl',
+    });
   }
 
   if (issues.length > 0) {

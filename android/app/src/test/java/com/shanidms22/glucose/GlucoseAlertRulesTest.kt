@@ -249,6 +249,7 @@ class GlucoseAlertRulesTest {
         "rules",
         JSONArray()
           .put(ruleJson("valid"))
+          .put(ruleJson("measured_below_ten").put("lowerBoundMgDl", 10))
           .put(ruleJson("reversed").put("lowerBoundMgDl", 200).put("upperBoundMgDl", 100))
           .put(ruleJson("empty-window").put("activeFromMinute", 10).put("activeToMinute", 10))
           .put(ruleJson("bad-trend").put("trend", "sideways"))
@@ -261,13 +262,14 @@ class GlucoseAlertRulesTest {
         "forecastRules",
         JSONArray()
           .put(ruleJson("forecast_rule_valid").put("predictedLowMinutes", 5))
-          .put(ruleJson("forecast_rule_new_low").put("forecastMinutes", 5).put("lowerBoundMgDl", 80))
+          .put(ruleJson("forecast_rule_new_low").put("forecastMinutes", 5).put("lowerBoundMgDl", 11))
           .put(ruleJson("forecast_rule_high").put("forecastMinutes", 15).put("lowerBoundMgDl", 1).put("upperBoundMgDl", 200))
           .put(ruleJson("forecast_rule_range").put("forecastMinutes", 10).put("upperBoundMgDl", 180))
           .put(ruleJson("forecast_rule_wrong_threshold").put("predictedLowMinutes", 5).put("lowerBoundMgDl", 65))
           .put(ruleJson("forecast_rule_wrong_horizon").put("predictedLowMinutes", 20))
           .put(ruleJson("forecast_rule_wrong_legacy_horizon").put("predictedLowMinutes", 15))
           .put(ruleJson("forecast_rule_unsupported_horizon").put("forecastMinutes", 20))
+          .put(ruleJson("forecast_rule_impossible_bounds").put("forecastMinutes", 15).put("lowerBoundMgDl", 10))
           .put(ruleJson("forecast_rule_conflicting_horizons").put("forecastMinutes", 15).put("predictedLowMinutes", 5))
           .put(ruleJson("forecast_rule_with_trend").put("forecastMinutes", 15).put("trend", "single-up"))
           .put(ruleJson("forecast_rule_no_horizon"))
@@ -281,8 +283,8 @@ class GlucoseAlertRulesTest {
       listOf("forecast_rule_valid" to 5, "forecast_rule_new_low" to 5, "forecast_rule_high" to 15, "forecast_rule_range" to 10)
     } else emptyList()
     assertEquals(expectedForecasts, parsed.forecastRules.map { it.rule.id to it.minutes })
-    assertEquals(listOf("valid"), parsed.rules.map { it.id })
-    assertEquals(1_725_667_100_000L, parsed.rules.single().lastTriggeredAtMs)
+    assertEquals(listOf("valid", "measured_below_ten"), parsed.rules.map { it.id })
+    assertEquals(1_725_667_100_000L, parsed.rules.first().lastTriggeredAtMs)
     assertTrue(parsed.hasEnabledRules)
   }
 
