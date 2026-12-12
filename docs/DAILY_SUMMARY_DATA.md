@@ -67,7 +67,9 @@ overlap shorter than one second is aligned to the next start if both events
 are completed temp basals with explicit amounts from the same Loop uploader.
 Both starts must be whole seconds, both ends must be duration-derived, and
 both starts and ends must increase. The estimator preserves both amounts
-before splitting at schedule changes. Other conflicts still block the estimate.
+before splitting at schedule changes. For a historical cutoff, a unique completed
+successor in the next second can establish the boundary, without adding any
+later delivery. Other conflicts within the window still block the estimate.
 Recorded coverage and subtotals always use the original intervals.
 
 Reconstruction overlays completed delivered basal amounts before filling gaps

@@ -344,10 +344,19 @@ const estimateIntervals = (
   period: Period,
   observedAtMs: number,
 ): RecordedBasalInterval[] | undefined => {
-  const evidence = getRecordedBasalEvidence(records, period, observedAtMs);
+  // A completed successor at the cutoff can establish a historical boundary.
+  // Never include its amount or reject the window for a later conflict.
+  const evidence = getRecordedBasalEvidence(
+    records,
+    {...period, endMs: Math.min(period.endMs + 1000, observedAtMs)},
+    observedAtMs,
+  );
   evidence.sort((a, b) => a.interval.startMs - b.interval.startMs);
   const intervals: RecordedBasalInterval[] = [];
   for (const [index, {interval, loopUploader}] of evidence.entries()) {
+    if (interval.startMs >= period.endMs) {
+      break;
+    }
     const next = evidence[index + 1];
     if (!next || interval.endMs <= next.interval.startMs) {
       intervals.push(interval);
@@ -358,8 +367,13 @@ const estimateIntervals = (
       loopUploader !== next.loopUploader ||
       interval.startMs >= next.interval.startMs ||
       interval.endMs >= next.interval.endMs ||
-      interval.endMs - next.interval.startMs >= 1000
+      interval.endMs - next.interval.startMs >= 1000 ||
+      evidence[index + 2]?.interval.startMs === next.interval.startMs
     ) {
+      if (next.interval.startMs >= period.endMs) {
+        intervals.push(interval);
+        break;
+      }
       return undefined;
     }
     intervals.push({...interval, endMs: next.interval.startMs});
