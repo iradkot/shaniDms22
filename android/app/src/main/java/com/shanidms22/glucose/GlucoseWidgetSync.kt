@@ -68,12 +68,21 @@ internal object GlucoseWidgetSync {
     val secret = configuration.apiSecretSha1
     val sparklineHours = prefs.getInt(GlucoseSyncWorker.KEY_SPARKLINE_HOURS, 3).coerceIn(1, 12)
     val entries = fetchRecentEntries(baseUrl, secret, sparklineHours, guardedFetch)
-    val latest = latestWidgetBgFromEntries(entries) ?: return false
+    val latest = latestWidgetBgFromEntries(entries)
+    if (latest == null && (GlucoseAlertStore.readConfiguration(context)?.predictedLowMinutes ?: 0) == 0) return false
     val load = runCatching {
       guardedFetch("${baseUrl.trimEnd('/')}/api/v1/devicestatus.json?count=12", secret)?.let {
         parseWidgetLoad(it, System.currentTimeMillis())
       }
     }.getOrNull()
+    if (latest == null) {
+      if (GlucoseWidgetCredentialStore.readSyncConfiguration(context) == configuration) {
+        runCatching {
+          GlucoseAlertEngine.onGlucoseSample(context, configuration.sourceIdentity, sample = null, forecast = load?.loopForecast)
+        }
+      }
+      return false
+    }
     val (low, high) = GlucoseWidgetUpdater.getRangeThresholds(context)
 
     val glucoseSaved = GlucoseWidgetCredentialStore.withConfigurationLock {
@@ -120,6 +129,7 @@ internal object GlucoseWidgetSync {
           context,
           configuration.sourceIdentity,
           NativeAlertSample(newest.sgv, newest.ts, newest.direction),
+          forecast = load?.loopForecast,
         )
       }
     }

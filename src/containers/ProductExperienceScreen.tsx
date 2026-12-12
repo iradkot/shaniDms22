@@ -74,6 +74,7 @@ import {NATIVE_RUNTIME_CONFIG} from 'app/platform/native/runtimeConfig';
 import {sha1WorkspaceIdentityDigest} from 'app/modules/workspaces';
 import {useGlucoseRuleNotifications} from 'app/hooks/useGlucoseRuleNotifications';
 import {useAlertDeliveryMode} from 'app/hooks/useAlertDeliveryMode';
+import {usePredictedLowPreference} from 'app/hooks/usePredictedLowPreference';
 import {useAndroidBackgroundGlucoseAlerts} from 'app/hooks/useAndroidBackgroundGlucoseAlerts';
 import {configureNativeGlucoseAlerts} from 'app/services/androidGlucoseAlerts';
 import {unregisterDeviceToken} from 'app/services/rebaseService';
@@ -503,6 +504,7 @@ const ProductExperienceScreen = ({
       }),
     [alertRulesRepository, updateCenterRepository],
   );
+  const predictedLow = usePredictedLowPreference(alertWorkspaceId, alertOwnerId);
   const androidBackgroundAlerts = useAndroidBackgroundGlucoseAlerts({
     ...(alertWorkspaceId === undefined
       ? {}
@@ -516,6 +518,7 @@ const ProductExperienceScreen = ({
     deliveryMode: alertDelivery.mode,
     deliveryModeReady: alertDelivery.ready,
     refreshKey: latestNightscoutSnapshotState.snapshot,
+    ...(predictedLow?.minutes === undefined ? {} : {predictedLowMinutes: predictedLow.minutes}),
   });
   const {
     alarm: alertAlarm,
@@ -558,6 +561,7 @@ const ProductExperienceScreen = ({
               deliveryModeLoadError: alertDelivery.error,
               retryDeliveryMode: alertDelivery.retry,
               setDeliveryMode: alertDelivery.setMode,
+              ...(predictedLow === undefined ? {} : {predictedLow}),
               interpreter: alertRuleInterpreter,
               ...(alertAlarm === undefined ? {} : {alarm: alertAlarm}),
               ...(alertBackgroundMonitoring === undefined
@@ -575,6 +579,7 @@ const ProductExperienceScreen = ({
       alertRuleInterpreter,
       alertAlarm,
       alertBackgroundMonitoring,
+      predictedLow,
       alertWorkspaceId,
       updateCenterRepository,
     ],

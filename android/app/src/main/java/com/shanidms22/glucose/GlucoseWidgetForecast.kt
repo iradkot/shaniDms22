@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
 internal const val WIDGET_FORECAST_FRESH_MS = 15L * 60L * 1000L
 internal const val WIDGET_FORECAST_STEP_MS = 5L * 60L * 1000L
 
-internal data class WidgetForecastPoint(val ts: Long, val sgv: Int, val lower: Int? = null, val upper: Int? = null)
+internal data class WidgetForecastPoint(val ts: Long, val sgv: Int, val lower: Int? = null, val upper: Int? = null, val rawSgv: Double = sgv.toDouble())
 internal data class WidgetForecastSeries(
   val id: String,
   val label: String,
@@ -22,6 +22,7 @@ internal data class WidgetForecastSeries(
   val coveragePercent: Double? = null,
   val sampleCount: Int = 0,
   val within20Percent: Double? = null,
+  val alertSourceTimestampMs: Long? = null,
 )
 internal data class WidgetForecastLoad(val iob: Double?, val cob: Double?, val iobTimestampMs: Long?, val cobTimestampMs: Long?)
 internal data class WidgetForecastSnapshot(

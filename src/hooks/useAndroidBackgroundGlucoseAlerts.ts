@@ -13,6 +13,7 @@ import type {
   AlertDeliveryMode,
   AlertRulesRepository,
   AlertRulesSnapshot,
+  PredictedLowMinutes,
 } from 'app/modules/alerts';
 import type {NativeUpdateCenterRepository} from 'app/platform/native/alerts/localNotificationRepositories';
 import type {
@@ -26,6 +27,7 @@ import {
   configureNativeGlucoseAlerts,
   decodeNativeGlucoseAlertOccurrences,
   getPendingNativeGlucoseAlertOccurrences,
+  evaluateNativePredictedLow,
   isNativeGlucoseAlertingActive,
   isNativeGlucoseAlertingAvailable,
   nativeAlarmControls,
@@ -51,6 +53,7 @@ export interface AndroidBackgroundGlucoseAlertsOptions {
   readonly deliveryModeReady: boolean;
   /** Any value that changes when a new glucose reading arrives. */
   readonly refreshKey?: unknown;
+  readonly predictedLowMinutes?: PredictedLowMinutes;
 }
 
 export interface AndroidBackgroundGlucoseAlerts {
@@ -89,6 +92,7 @@ export function useAndroidBackgroundGlucoseAlerts({
   deliveryMode,
   deliveryModeReady,
   refreshKey,
+  predictedLowMinutes,
 }: AndroidBackgroundGlucoseAlertsOptions): AndroidBackgroundGlucoseAlerts {
   const available = isNativeGlucoseAlertingAvailable();
   const rules = useSyncExternalStore(
@@ -145,14 +149,19 @@ export function useAndroidBackgroundGlucoseAlerts({
         locale,
         deliveryMode,
         rules: rules.rules,
+        ...(predictedLowMinutes === undefined ? {} : {predictedLowMinutes}),
       }),
     );
     configuredWorkspaceRef.current = workspaceScopeId;
+    if (predictedLowMinutes && refreshKey && typeof refreshKey === 'object' && 'deviceStatus' in refreshKey) {
+      evaluateNativePredictedLow(workspaceScopeId, sourceIdentity, refreshKey.deviceStatus);
+    }
   }, [
     available,
     deliveryMode,
     deliveryModeReady,
     locale,
+    predictedLowMinutes,
     refreshKey,
     rules,
     workspaceScopeId,
@@ -217,7 +226,9 @@ export function useAndroidBackgroundGlucoseAlerts({
             kind: 'alert',
             occurredAtMs: occurrence.occurredAtMs,
             idempotencyKey: occurrence.id,
-            content: {
+            content: 'forecast' in occurrence ? {
+              kind: 'message', ...occurrence.forecast,
+            } : {
               kind: 'alert-rule-occurrence',
               rule: occurrence.rule,
               observation: {
@@ -228,11 +239,13 @@ export function useAndroidBackgroundGlucoseAlerts({
               },
             },
           });
-          await markNotificationRuleCalled(
-            occurrence.rule.id,
-            occurrence.occurredAtMs,
-            scope,
-          );
+          if ('rule' in occurrence) {
+            await markNotificationRuleCalled(
+              occurrence.rule.id,
+              occurrence.occurredAtMs,
+              scope,
+            );
+          }
           recorded.push(occurrence.id);
         } catch (error) {
           console.warn(

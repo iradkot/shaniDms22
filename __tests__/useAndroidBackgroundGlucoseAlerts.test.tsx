@@ -15,6 +15,7 @@ import {
 } from 'app/services/notifications/localNotificationsStore';
 
 const mockConfigure = jest.fn();
+const mockEvaluateForecast = jest.fn();
 const mockGetPending = jest.fn();
 const mockAcknowledge = jest.fn();
 const mockGetStatus = jest.fn();
@@ -31,6 +32,7 @@ jest.mock('app/services/androidGlucoseAlerts', () => {
       mockIsActive(...args),
     configureNativeGlucoseAlerts: (...args: unknown[]) =>
       mockConfigure(...args),
+    evaluateNativePredictedLow: (...args: unknown[]) => mockEvaluateForecast(...args),
     getPendingNativeGlucoseAlertOccurrences: () => mockGetPending(),
     acknowledgeNativeGlucoseAlertOccurrences: (...args: unknown[]) =>
       mockAcknowledge(...args),
@@ -102,6 +104,41 @@ describe('useAndroidBackgroundGlucoseAlerts', () => {
       ignoringBatteryOptimizations: false,
       exactAlarmsAllowed: true,
     });
+  });
+
+  it('configures and forwards the published forecast to the same Android evaluator', async () => {
+    const repository = createInMemoryAlertRulesRepository();
+    const deviceStatus = {loop: {predicted: {values: [100, 69.8]}}};
+    const Harness = () => {
+      useAndroidBackgroundGlucoseAlerts({
+        workspaceScopeId: 'workspace_alpha',
+        rulesRepository: repository,
+        locale: 'en',
+        deliveryMode: 'alarm',
+        deliveryModeReady: true,
+        predictedLowMinutes: 5,
+        refreshKey: {deviceStatus},
+      });
+      return null;
+    };
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(<Harness />);
+      await flushPromises();
+    });
+    expect(JSON.parse(mockConfigure.mock.calls[0][0])).toMatchObject({
+      predictedLowMinutes: 5,
+      rules: [],
+    });
+    expect(mockEvaluateForecast).toHaveBeenCalledWith(
+      'workspace_alpha',
+      'b'.repeat(40),
+      deviceStatus,
+    );
+    expect(mockConfigure.mock.invocationCallOrder[0]).toBeLessThan(
+      mockEvaluateForecast.mock.invocationCallOrder[0],
+    );
+    act(() => tree.unmount());
   });
 
   it('hands the rules to native and records alerts it fired while closed', async () => {

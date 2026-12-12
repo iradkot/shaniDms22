@@ -35,6 +35,26 @@ const change = (
     .props.onChangeText(value);
 
 describe('AlertRulesView', () => {
+  it('offers off, five, and ten minutes when the host supplies predicted low settings', async () => {
+    const repository = createInMemoryAlertRulesRepository();
+    const setMinutes = jest.fn().mockResolvedValue(undefined);
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(
+        <AlertRulesView
+          locale="he"
+          repository={repository}
+          predictedLow={{minutes: 0, setMinutes, loadError: false, retry: jest.fn()}}
+        />,
+      );
+    });
+    expect(textValues(tree)).toContain('תחזית סוכר נמוך');
+    await act(async () => press(tree, 'predicted-low-minutes-5'));
+    await act(async () => press(tree, 'predicted-low-minutes-10'));
+    expect(setMinutes.mock.calls).toEqual([[5], [10]]);
+    act(() => tree.unmount());
+  });
+
   it('adds, edits, disables, and deletes a rule through the repository seam', async () => {
     const repository = createInMemoryAlertRulesRepository([], {
       createId: () => 'rule-1',

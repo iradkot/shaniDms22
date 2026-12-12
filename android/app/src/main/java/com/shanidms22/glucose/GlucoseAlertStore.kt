@@ -3,6 +3,7 @@ package com.shanidms22.glucose
 import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Device-local alert storage for the background evaluator.
@@ -54,10 +55,10 @@ internal object GlucoseAlertStore {
     writeState(context, state.copy(snoozedUntilMs = state.snoozedUntilMs + (ruleId to untilMs)))
   }
 
-  fun appendOccurrences(context: Context, occurrences: List<NativeAlertOccurrence>) = synchronized(lock) {
+  fun appendOccurrences(context: Context, occurrences: List<JSONObject>) = synchronized(lock) {
     if (occurrences.isEmpty()) return@synchronized
     val existing = readPendingArray(context)
-    occurrences.forEach { existing.put(nativeAlertOccurrenceToJson(it)) }
+    occurrences.forEach { existing.put(it) }
     val start = (existing.length() - MAX_PENDING).coerceAtLeast(0)
     val trimmed = JSONArray()
     for (index in start until existing.length()) trimmed.put(existing.get(index))
