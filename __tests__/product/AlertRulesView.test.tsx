@@ -2,9 +2,11 @@ import React from 'react';
 import {Pressable, Text, TextInput} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 import type {
+  AlertRuleCondition,
   AlertRuleInput,
   AlertRulesRepository,
   AlertRulesSnapshot,
+  GlucoseForecastMinutes,
 } from 'app/modules/alerts';
 import {createInMemoryAlertRulesRepository} from 'app/modules/alerts';
 import {AlertRulesView} from 'app/product/alerts/AlertRulesView';
@@ -35,7 +37,7 @@ const change = (
     .props.onChangeText(value);
 
 describe('AlertRulesView', () => {
-  it('configures the forecast window for each alert in its own editor', async () => {
+  it('edits forecast windows and conditions with the shared alert form', async () => {
     let nextId = 0;
     const repository = createInMemoryAlertRulesRepository([], {
       createId: () => `forecast-${++nextId}`,
@@ -46,38 +48,45 @@ describe('AlertRulesView', () => {
         <AlertRulesView
           locale="he"
           repository={repository}
-          supportsPredictedLow
+          supportsGlucoseForecast
         />,
       );
     });
 
-    expect(
-      tree.root.findAllByProps({testID: 'predicted-low-settings'}),
-    ).toHaveLength(0);
-    expect(textValues(tree)).not.toContain('תחזית סוכר נמוך');
+    expect(textValues(tree)).not.toContain('לפי איזה סוכר?');
 
-    const createForecast = async (name: string, minutes: 5 | 10) => {
+    const createForecast = async (
+      minutes: GlucoseForecastMinutes,
+      condition: AlertRuleCondition,
+      bounds: {lower?: string; upper?: string},
+    ) => {
       act(() => press(tree, 'alert-rule-add'));
-      act(() => press(tree, 'alert-rule-condition-predicted-low'));
+      act(() => press(tree, `alert-rule-source-${minutes}`));
+      act(() => press(tree, `alert-rule-condition-${condition}`));
       expect(
         tree.root.findAllByProps({testID: 'alert-rule-form-trend-any'}),
       ).toHaveLength(0);
-      expect(
-        tree.root.findAllByProps({testID: 'alert-rule-form-lower'}),
-      ).toHaveLength(0);
-      act(() => press(tree, `alert-rule-predicted-low-minutes-${minutes}`));
-      act(() => change(tree, 'alert-rule-form-name', name));
+      act(() => {
+        if (bounds.lower !== undefined) {
+          change(tree, 'alert-rule-form-lower', bounds.lower);
+        }
+        if (bounds.upper !== undefined) {
+          change(tree, 'alert-rule-form-upper', bounds.upper);
+        }
+      });
       await act(async () => {
         press(tree, 'alert-rule-form-save');
       });
     };
 
-    await createForecast('התראת בוקר', 5);
-    await createForecast('התראת לילה', 10);
+    await createForecast(5, 'below', {lower: '65'});
+    await createForecast(10, 'above', {upper: '180'});
+    await createForecast(15, 'outside-range', {lower: '75', upper: '220'});
     expect(textValues(tree)).toEqual(
       expect.arrayContaining([
-        'תחזית מתחת ל־70 mg/dL בתוך 5 דקות',
-        'תחזית מתחת ל־70 mg/dL בתוך 10 דקות',
+        'תחזית מתחת ל־65 mg/dL בתוך 5 דקות',
+        'תחזית מעל ל־180 mg/dL בתוך 10 דקות',
+        'תחזית מתחת ל־75 או מעל ל־220 mg/dL בתוך 15 דקות',
       ]),
     );
     expect(repository.getSnapshot()).toMatchObject({
@@ -85,26 +94,39 @@ describe('AlertRulesView', () => {
       rules: expect.arrayContaining([
         expect.objectContaining({
           id: 'forecast-1',
-          predictedLowMinutes: 5,
+          forecastMinutes: 5,
           enabled: true,
-          lowerBoundMgDl: 70,
+          lowerBoundMgDl: 65,
           upperBoundMgDl: 1000,
           trend: 'any',
         }),
-        expect.objectContaining({id: 'forecast-2', predictedLowMinutes: 10}),
+        expect.objectContaining({
+          id: 'forecast-2',
+          forecastMinutes: 10,
+          lowerBoundMgDl: 1,
+          upperBoundMgDl: 180,
+        }),
+        expect.objectContaining({
+          id: 'forecast-3',
+          forecastMinutes: 15,
+          lowerBoundMgDl: 75,
+          upperBoundMgDl: 220,
+        }),
       ]),
     });
 
     await act(async () => press(tree, 'alert-rule-toggle-forecast-2'));
     act(() => press(tree, 'alert-rule-edit-forecast-2'));
     const selectedHorizon = tree.root.findAllByProps({
-      testID: 'alert-rule-predicted-low-minutes-10',
+      testID: 'alert-rule-source-10',
     }).find(node => node.type === Pressable);
     expect(selectedHorizon?.props.accessibilityState.selected).toBe(true);
     expect(
-      tree.root.findAllByProps({testID: 'alert-rule-condition-below'}),
+      tree.root.findAllByProps({testID: 'alert-rule-source-measured'}),
     ).toHaveLength(0);
-    act(() => press(tree, 'alert-rule-predicted-low-minutes-5'));
+    act(() => press(tree, 'alert-rule-source-15'));
+    act(() => press(tree, 'alert-rule-condition-outside-range'));
+    act(() => change(tree, 'alert-rule-form-lower', '72'));
     act(() => press(tree, 'alert-rule-schedule-night'));
     await act(async () => press(tree, 'alert-rule-form-save'));
     expect(repository.getSnapshot()).toMatchObject({
@@ -112,13 +134,15 @@ describe('AlertRulesView', () => {
       rules: expect.arrayContaining([
         expect.objectContaining({
           id: 'forecast-1',
-          predictedLowMinutes: 5,
+          forecastMinutes: 5,
           activeFromMinute: 0,
           enabled: true,
         }),
         expect.objectContaining({
           id: 'forecast-2',
-          predictedLowMinutes: 5,
+          forecastMinutes: 15,
+          lowerBoundMgDl: 72,
+          upperBoundMgDl: 180,
           activeFromMinute: 22 * 60,
           enabled: false,
         }),
@@ -143,7 +167,7 @@ describe('AlertRulesView', () => {
 
     act(() => press(tree!, 'alert-rule-add'));
     expect(
-      tree!.root.findAllByProps({testID: 'alert-rule-condition-predicted-low'}),
+      tree!.root.findAllByProps({testID: 'alert-rule-source-5'}),
     ).toHaveLength(0);
     act(() => press(tree!, 'alert-rule-condition-outside-range'));
     act(() => press(tree!, 'alert-rule-schedule-custom'));

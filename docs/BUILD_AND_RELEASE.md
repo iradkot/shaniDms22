@@ -77,6 +77,10 @@ remote setting cannot turn the experiments on. Android also gates forecast
 storage and background/native widget rendering in the binary. Production
 signing rejects the development channel.
 
+To build a versioned APK for internal testing in GitHub Actions, run **Android
+APK (Lite)** with `signing=preview` and `preview_channel=development`. Turn on
+`run_e2e` to also check the forecast alert form on an Android emulator.
+
 The day graph can display the next 30 minutes of a current prediction already
 published by Loop through Nightscout in every channel. This uses recent glucose
 and device status only; it does not run the experimental prediction models or
@@ -163,9 +167,10 @@ The GitHub workflows use the equivalent encrypted Secrets plus
   explicitly for an internal build covering all common Android ABIs.
 
 Both routes run `yarn verify:all` before building. Workflow names, step summaries,
-and artifact names identify preview builds. Preview version names end in
-`-preview`. Production fails if any signing secret is missing and explicitly
-disables debug signing; it never switches to preview automatically.
+and artifact names identify internal builds. Pilot previews use the `-preview`
+version suffix. Lite development builds use `-development`. Production fails if
+any signing secret is missing, disables debug signing, and requires release
+signing throughout.
 
 Both workflows generate one version code immediately before the build and reuse
 it for every APK in that build:

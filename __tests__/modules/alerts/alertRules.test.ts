@@ -3,7 +3,7 @@ import {
   evaluateAlertRule,
   inferAlertRuleCondition,
   parseClockTime,
-  type PredictedLowMinutes,
+  type GlucoseForecastMinutes,
   validateAlertRuleInput,
 } from 'app/modules/alerts/domain/alertRules';
 
@@ -42,24 +42,55 @@ describe('alert-rule validation', () => {
     },
   );
 
-  it('validates the horizon and the fixed low forecast condition', () => {
+  it.each([
+    {forecastMinutes: 5, lowerBoundMgDl: 65, upperBoundMgDl: 1000},
+    {forecastMinutes: 10, lowerBoundMgDl: 1, upperBoundMgDl: 170},
+    {forecastMinutes: 15, lowerBoundMgDl: 80, upperBoundMgDl: 190},
+  ] as const)('accepts forecast conditions with any valid alert bounds', bounds => {
+    const forecast = {...validRule, ...bounds};
+    expect(validateAlertRuleInput(forecast)).toEqual({ok: true, value: forecast});
+  });
+
+  it('requires a supported forecast window and rejects measured trend filters', () => {
     const forecast = {
       ...validRule,
-      upperBoundMgDl: 1000,
-      predictedLowMinutes: 5 as const,
+      forecastMinutes: 15 as const,
     };
-    expect(validateAlertRuleInput(forecast)).toEqual({ok: true, value: forecast});
     for (const invalid of [
-      {...forecast, predictedLowMinutes: 3 as PredictedLowMinutes},
+      {...forecast, forecastMinutes: 3 as GlucoseForecastMinutes},
       {...forecast, trend: 'single-down' as const},
-      {...forecast, lowerBoundMgDl: 65},
-      {...forecast, upperBoundMgDl: 160},
     ]) {
       const result = validateAlertRuleInput(invalid);
       expect(result).toEqual({
         ok: false,
-        issues: [{code: 'invalid-predicted-low-rule', field: 'predictedLowMinutes'}],
+        issues: [{code: 'invalid-glucose-forecast-rule', field: 'forecastMinutes'}],
       });
+    }
+  });
+
+  it('requires the forecast condition to match at least one possible Loop value', () => {
+    const unreachable = {
+      ...validRule,
+      lowerBoundMgDl: 10,
+      upperBoundMgDl: 1000,
+    };
+    const forecast = {...unreachable, forecastMinutes: 5 as const};
+    expect(validateAlertRuleInput(forecast)).toEqual({
+      ok: false,
+      issues: [
+        {code: 'unreachable-glucose-forecast-bounds', field: 'lowerBoundMgDl'},
+      ],
+    });
+    expect(validateAlertRuleInput({...forecast, upperBoundMgDl: 1001})).toEqual({
+      ok: false,
+      issues: [{code: 'glucose-out-of-bounds', field: 'upperBoundMgDl'}],
+    });
+    for (const reachable of [
+      {...forecast, lowerBoundMgDl: 11},
+      {...forecast, upperBoundMgDl: 999},
+      unreachable,
+    ]) {
+      expect(validateAlertRuleInput(reachable)).toEqual({ok: true, value: reachable});
     }
   });
 
@@ -67,12 +98,19 @@ describe('alert-rule validation', () => {
     const rule = {
       ...validRule,
       upperBoundMgDl: 1000,
-      predictedLowMinutes: 10 as const,
+      forecastMinutes: 10 as const,
       id: 'forecast-rule',
       triggeredAtMs: [],
     };
     expect(
       evaluateAlertRule(rule, {valueMgDl: 60}, new Date(2026, 0, 1, 23).getTime()),
+    ).toEqual({trigger: false, reason: 'forecast-required'});
+    expect(
+      evaluateAlertRule(
+        {...validRule, id: 'forecast_rule_old', triggeredAtMs: []},
+        {valueMgDl: 60},
+        new Date(2026, 0, 1, 23).getTime(),
+      ),
     ).toEqual({trigger: false, reason: 'forecast-required'});
   });
 

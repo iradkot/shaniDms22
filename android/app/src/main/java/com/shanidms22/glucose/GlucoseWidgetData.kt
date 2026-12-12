@@ -5,6 +5,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.roundToInt
 
+internal const val MIN_LOOP_FORECAST_GLUCOSE_MG_DL = 10
+
 internal data class WidgetEntryPoint(val ts: Long, val sgv: Int, val direction: String?)
 
 internal data class WidgetLatestBg(val sgv: Int, val date: Long, val trend: String)
@@ -129,7 +131,7 @@ internal fun parseWidgetLoad(arr: JSONArray, nowMs: Long): WidgetLoadData {
     if (rawValues.any { !it.isFinite() || it < -1000 || it > 1000 }) continue
     // A distant, nonphysical Loop tail must not discard useful near-term predictions.
     // Stop before that tail; never bridge an impossible glucose value with interpolation.
-    val points = rawValues.takeWhile { it >= 10 }.mapIndexed { pointIndex, value ->
+    val points = rawValues.takeWhile { it >= MIN_LOOP_FORECAST_GLUCOSE_MG_DL }.mapIndexed { pointIndex, value ->
       WidgetForecastPoint(startMs + pointIndex * WIDGET_FORECAST_STEP_MS, value.roundToInt(), rawSgv = value)
     }
     if (points.size < 2 || points.none { it.ts > nowMs }) continue

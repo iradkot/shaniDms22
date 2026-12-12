@@ -24,7 +24,7 @@ import type {DestinationLocale} from '../destinations';
 import {ProductPage, ProductSection, productUiTokens} from '../ui';
 import {AlertChoices} from './AlertChoices';
 import {AlertRuleForm, createBelow65NightAlertDraft} from './AlertRuleForm';
-import {formatPredictedLowCondition} from './predictedLowCopy';
+import {formatGlucoseForecastCondition} from './glucoseForecastCopy';
 import {
   AlarmSoundSettings,
   BackgroundMonitoringCard,
@@ -203,7 +203,7 @@ type EditorState =
 export interface AlertRulesViewProps {
   readonly locale: DestinationLocale;
   readonly repository: AlertRulesRepository;
-  readonly supportsPredictedLow?: boolean;
+  readonly supportsGlucoseForecast?: boolean;
   readonly interpreter?: AlertRuleDraftInterpreter;
   readonly deliveryMode?: AlertDeliveryMode;
   readonly deliveryModeReady?: boolean;
@@ -229,10 +229,16 @@ const scheduleText = (locale: DestinationLocale, rule: AlertRule): string => {
 };
 
 const conditionText = (locale: DestinationLocale, rule: AlertRule): string => {
-  if (rule.predictedLowMinutes !== undefined) {
-    return formatPredictedLowCondition(locale, rule.predictedLowMinutes);
-  }
   const condition = inferAlertRuleCondition(rule);
+  if (rule.forecastMinutes !== undefined) {
+    return formatGlucoseForecastCondition(
+      locale,
+      rule.forecastMinutes,
+      condition,
+      rule.lowerBoundMgDl,
+      rule.upperBoundMgDl,
+    );
+  }
   return COPY[locale].conditions[condition](
     rule.lowerBoundMgDl,
     rule.upperBoundMgDl,
@@ -401,7 +407,7 @@ const RuleCard = ({
   const copy = COPY[locale];
   const rtl = locale === 'he';
   const trend = rule.trend === 'any' ? copy.anyTrend : copy.trendLabels[rule.trend];
-  const repeat = rule.predictedLowMinutes === undefined
+  const repeat = rule.forecastMinutes === undefined
     ? `${trend} · ${copy.repeat}`
     : copy.repeat;
   return (
@@ -513,7 +519,7 @@ export const AlertRulesView = ({
   deliveryModeLoadError = false,
   retryDeliveryMode,
   setDeliveryMode,
-  supportsPredictedLow = false,
+  supportsGlucoseForecast = false,
   alarm,
   backgroundMonitoring,
 }: AlertRulesViewProps) => {
@@ -801,7 +807,7 @@ export const AlertRulesView = ({
                 onCancel={() => setEditor({kind: 'closed'})}
                 onSubmit={save}
                 saving={saving}
-                supportsPredictedLow={supportsPredictedLow}
+                supportsGlucoseForecast={supportsGlucoseForecast}
               />
             )}
             {actionError ? (

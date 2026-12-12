@@ -189,18 +189,19 @@ test('forecast rules remain on the device while measured rules still synchronize
   await repository.synchronize();
   const forecastInput = {
     ...ruleInput('Forecast'),
-    upperBoundMgDl: 1000,
-    predictedLowMinutes: 5,
+    lowerBoundMgDl: 1,
+    upperBoundMgDl: 190,
+    forecastMinutes: 5,
   } as const;
   const forecast = await repository.add(forecastInput);
-  await repository.update(forecast.id, {...forecastInput, predictedLowMinutes: 10});
+  await repository.update(forecast.id, {...forecastInput, forecastMinutes: 15});
   await repository.setEnabled(forecast.id, false);
   await repository.refresh();
   expect(repository.getSnapshot()).toEqual({
     status: 'ready',
     rules: expect.arrayContaining([
       measured,
-      expect.objectContaining({id: forecast.id, predictedLowMinutes: 10, enabled: false}),
+      expect.objectContaining({id: forecast.id, forecastMinutes: 15, enabled: false}),
     ]),
   });
 

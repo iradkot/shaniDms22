@@ -30,19 +30,23 @@ JavaScript soon after the app leaves the screen.
    open, as before. Native rules are cleared when their Workspace stops being
    active, on sign-out and on account deletion.
 
-## Predicted low glucose
+## Glucose forecast alerts
 
-In development builds, choose Predicted low glucose when creating an alert
-rule. Each device-local rule checks for a published Loop forecast strictly below
-70 mg/dL within its selected 5- or 10-minute horizon. It uses its own active
-hours, snooze, and cooldown. The same native evaluator checks status already
-read by background sync and status received by the open app. A forecast can
-update between CGM readings, and the Update Center records the rule name and the
-predicted glucose.
+In Android development builds, choose a 5-, 10-, or 15-minute forecast under
+When should I alert? Then set a limit or range using the usual condition choices.
+The device-local rule checks future points in the selected window from the
+published Loop forecast. It uses its own active hours, snooze, and cooldown.
+The same native evaluator checks status read by background sync and status
+received by the open app. A forecast can update between CGM readings, and the
+Update Center records the rule name and predicted glucose.
 
-An enabled preference from the earlier single-setting design becomes a separate
-all-day alert. On a development upgrade, background jobs can keep using the
-previous configuration until the app first opens and saves the migrated rule.
+Existing predicted-low rules keep their limits, lead times, and notification
+history. Earlier Android builds can still read below-70 rules with a 5- or
+10-minute horizon. Other forecast rules are kept on the device for the next
+update. An enabled preference from the earlier single-setting design becomes a
+separate all-day below-70 alert. On a development upgrade, background jobs can
+keep using the previous configuration until the app first opens and saves the
+migrated rules.
 
 ## Alarm mode
 

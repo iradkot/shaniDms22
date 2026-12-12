@@ -5,11 +5,11 @@ const root = resolve(__dirname, '..', '..');
 const flowDirectory = resolve(root, 'e2e/maestro');
 
 it('runs every Product flow explicitly before excluding that tag from the legacy suite', () => {
-  const workflow = readFileSync(
-    resolve(root, '.github/workflows/e2e-android-maestro.yml'),
+  const runner = readFileSync(
+    resolve(root, 'e2e/run-android-maestro.sh'),
     'utf8',
   );
-  const legacyIndex = workflow.indexOf('--exclude-tags=product');
+  const legacyIndex = runner.indexOf('--exclude-tags=product');
   expect(legacyIndex).toBeGreaterThan(-1);
   const productFlows = readdirSync(flowDirectory).filter(filename => {
     if (!filename.endsWith('.yaml')) {
@@ -22,7 +22,7 @@ it('runs every Product flow explicitly before excluding that tag from the legacy
   });
   expect(productFlows).toContain('day-graph-calendar.yaml');
   for (const filename of productFlows) {
-    const commandIndex = workflow.indexOf(
+    const commandIndex = runner.indexOf(
       `maestro test e2e/maestro/${filename}`,
     );
     expect({

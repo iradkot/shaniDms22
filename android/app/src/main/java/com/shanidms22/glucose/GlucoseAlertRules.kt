@@ -36,7 +36,17 @@ internal data class NativeAlertRule(
   val trend: String,
   /** Latest trigger the app already recorded for this rule, if any. */
   val lastTriggeredAtMs: Long?,
-)
+) {
+  // One-sided rules use the domain limits 1 and 1000 as inactive sentinels.
+  val condition: NativeAlertCondition
+    get() = when {
+      upperBoundMgDl == 1000 && lowerBoundMgDl > 1 -> NativeAlertCondition.BELOW
+      lowerBoundMgDl == 1 && upperBoundMgDl < 1000 -> NativeAlertCondition.ABOVE
+      else -> NativeAlertCondition.OUTSIDE_RANGE
+    }
+}
+
+internal enum class NativeAlertCondition { BELOW, ABOVE, OUTSIDE_RANGE }
 
 internal data class NativeForecastAlertRule(
   val rule: NativeAlertRule,
@@ -121,13 +131,10 @@ internal fun evaluateNativeAlertRule(
   if (!isMinuteInWindow(localMinuteOfDay, rule.activeFromMinute, rule.activeToMinute)) {
     return NativeAlertDecision.INACTIVE_WINDOW
   }
-  // One-sided rules use the domain limits 1 and 1000 as inactive sentinels.
-  val below = rule.upperBoundMgDl == 1000 && rule.lowerBoundMgDl > 1
-  val above = rule.lowerBoundMgDl == 1 && rule.upperBoundMgDl < 1000
-  val crossed = when {
-    below -> glucose < rule.lowerBoundMgDl
-    above -> glucose > rule.upperBoundMgDl
-    else -> glucose < rule.lowerBoundMgDl || glucose > rule.upperBoundMgDl
+  val crossed = when (rule.condition) {
+    NativeAlertCondition.BELOW -> glucose < rule.lowerBoundMgDl
+    NativeAlertCondition.ABOVE -> glucose > rule.upperBoundMgDl
+    NativeAlertCondition.OUTSIDE_RANGE -> glucose < rule.lowerBoundMgDl || glucose > rule.upperBoundMgDl
   }
   if (!crossed) return NativeAlertDecision.INSIDE_RANGE
   if (rule.trend != "any" && observationTrend != rule.trend) return NativeAlertDecision.TREND_MISMATCH
@@ -209,14 +216,14 @@ internal fun planNativeAlerts(
   val freshForecast = forecast?.takeIf {
     it.id == "loop" && it.alertSourceTimestampMs?.let { time -> widgetTimestampIsFresh(time, nowMs) } == true
   }
-  val forecastTriggers = if (freshForecast == null) emptyList() else configuration.forecastRules.mapNotNull {
-    val rule = it.rule
+  val forecastTriggers = if (freshForecast == null) emptyList() else configuration.forecastRules.mapNotNull { forecastRule ->
+    val rule = forecastRule.rule
     val stateKey = forecastAlertStateKey(configuration, rule.id)
+    val maxAheadMs = forecastRule.minutes * 60_000L
     val point = freshForecast.points.firstOrNull { point ->
-      point.ts > nowMs && point.ts - nowMs <= it.minutes * 60_000L &&
-        point.rawSgv >= 10.0 && point.rawSgv < rule.lowerBoundMgDl
+      point.ts - nowMs in 1L..maxAheadMs && point.rawSgv >= MIN_LOOP_FORECAST_GLUCOSE_MG_DL &&
+        shouldFire(rule, point.rawSgv, null, stateKey)
     } ?: return@mapNotNull null
-    if (!shouldFire(rule, point.rawSgv, null, stateKey)) return@mapNotNull null
     NativeForecastTrigger(rule, point)
   }
   if (newSample == null && forecastTriggers.isEmpty()) return null
@@ -237,7 +244,9 @@ internal fun planNativeAlerts(
 private val SCOPE_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 private val SOURCE_IDENTITY_PATTERN = Regex("^[a-f0-9]{40}$")
 private val FORECAST_RULE_ID_PATTERN = Regex("^forecast_rule_[A-Za-z0-9_-]+$")
-private const val PREDICTED_LOW_THRESHOLD_MG_DL = 70
+private const val FORECAST_MINUTES_KEY = "forecastMinutes"
+private const val LEGACY_FORECAST_MINUTES_KEY = "predictedLowMinutes"
+private const val LEGACY_LOW_THRESHOLD_MG_DL = 70
 private const val LEGACY_FORECAST_RULE_ID = "forecast_rule_legacy"
 
 private fun JSONObject.strictInt(key: String): Int? {
@@ -270,21 +279,38 @@ internal fun parseNativeAlertRule(json: JSONObject?): NativeAlertRule? {
   return NativeAlertRule(id, name, enabled, lower, upper, from, to, trend, json.strictLong("lastTriggeredAtMs"))
 }
 
-private fun JSONObject.forecastHorizonMinutes(): Int? =
-  strictInt("predictedLowMinutes")?.takeIf { it == 5 || it == 10 }
+private fun JSONObject.legacyForecastHorizonMinutes(): Int? =
+  strictInt(LEGACY_FORECAST_MINUTES_KEY)?.takeIf { it == 5 || it == 10 }
+
+private fun parseForecastAlertRule(json: JSONObject): NativeForecastAlertRule? {
+  val rule = parseNativeAlertRule(json)?.takeIf { FORECAST_RULE_ID_PATTERN.matches(it.id) && it.trend == "any" }
+    ?: return null
+  val minutes = if (json.has(FORECAST_MINUTES_KEY)) {
+    if (json.has(LEGACY_FORECAST_MINUTES_KEY)) return null
+    // This range contains every valid Loop forecast value.
+    if (rule.lowerBoundMgDl <= MIN_LOOP_FORECAST_GLUCOSE_MG_DL && rule.upperBoundMgDl == 1000) return null
+    json.strictInt(FORECAST_MINUTES_KEY)?.takeIf { it == 5 || it == 10 || it == 15 }
+  } else {
+    // Older configurations could only forecast a low below 70 mg/dL.
+    json.legacyForecastHorizonMinutes()?.takeIf {
+      rule.lowerBoundMgDl == LEGACY_LOW_THRESHOLD_MG_DL && rule.upperBoundMgDl == 1000
+    }
+  } ?: return null
+  return NativeForecastAlertRule(rule, minutes)
+}
 
 private fun parseForecastAlertRules(json: JSONObject, locale: String): List<NativeForecastAlertRule> {
   if (!BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) return emptyList()
   if (!json.has("forecastRules")) {
     // After an APK upgrade this configuration may still be the only copy available
     // to Android background jobs. Match the all-day rule the app will migrate.
-    val minutes = json.forecastHorizonMinutes() ?: return emptyList()
+    val minutes = json.legacyForecastHorizonMinutes() ?: return emptyList()
     val name = if (locale == "he") "תחזית סוכר נמוך" else "Predicted low glucose"
     val rule = NativeAlertRule(
       id = LEGACY_FORECAST_RULE_ID,
       name = name,
       enabled = true,
-      lowerBoundMgDl = PREDICTED_LOW_THRESHOLD_MG_DL,
+      lowerBoundMgDl = LEGACY_LOW_THRESHOLD_MG_DL,
       upperBoundMgDl = 1000,
       activeFromMinute = 0,
       activeToMinute = 1439,
@@ -295,13 +321,7 @@ private fun parseForecastAlertRules(json: JSONObject, locale: String): List<Nati
   }
   val forecasts = json.optJSONArray("forecastRules") ?: return emptyList()
   return (0 until minOf(forecasts.length(), 100)).mapNotNull {
-    val candidate = forecasts.optJSONObject(it) ?: return@mapNotNull null
-    val minutes = candidate.forecastHorizonMinutes() ?: return@mapNotNull null
-    val rule = parseNativeAlertRule(candidate)?.takeIf { rule ->
-      FORECAST_RULE_ID_PATTERN.matches(rule.id) && rule.lowerBoundMgDl == PREDICTED_LOW_THRESHOLD_MG_DL &&
-        rule.upperBoundMgDl == 1000 && rule.trend == "any"
-    } ?: return@mapNotNull null
-    NativeForecastAlertRule(rule, minutes)
+    forecasts.optJSONObject(it)?.let(::parseForecastAlertRule)
   }.distinctBy { it.rule.id }
 }
 
@@ -317,7 +337,7 @@ internal fun parseNativeAlertConfiguration(raw: String?): NativeAlertConfigurati
     val array = json.optJSONArray("rules") ?: JSONArray()
     val rules = (0 until minOf(array.length(), 100)).mapNotNull {
       val candidate = array.optJSONObject(it) ?: return@mapNotNull null
-      if (candidate.has("predictedLowMinutes")) return@mapNotNull null
+      if (candidate.has(FORECAST_MINUTES_KEY) || candidate.has(LEGACY_FORECAST_MINUTES_KEY)) return@mapNotNull null
       parseNativeAlertRule(candidate)?.takeUnless { rule -> FORECAST_RULE_ID_PATTERN.matches(rule.id) }
     }.distinctBy { it.id }
     NativeAlertConfiguration(workspace, source, locale, mode, rules, parseForecastAlertRules(json, locale))

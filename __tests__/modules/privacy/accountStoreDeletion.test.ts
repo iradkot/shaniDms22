@@ -111,6 +111,25 @@ test('retains ambiguous hyphenated legacy scopes and rejects conflicting owner s
   expect(storage.values.get(ambiguousKey)).toBe(ambiguous);
 });
 
+test('purges both glucose forecast partitions for the deleted account', async () => {
+  const storage = new MemoryStorage();
+  const deletedOwner = 'deleted-forecast-owner';
+  const retainedOwner = 'retained-forecast-owner';
+  for (const ownerProductUserId of [deletedOwner, retainedOwner]) {
+    for (const version of [1, 2]) {
+      const key = `notifications:forecast-rules:v${version}:${ownerProductUserId}:workspace`;
+      await storage.setItem(key, JSON.stringify({ownerProductUserId, rules: []}));
+    }
+  }
+
+  await purgeLocalAccountData(storage, deletedOwner, async () => {});
+
+  expect(await storage.getAllKeys()).toEqual([
+    `notifications:forecast-rules:v1:${retainedOwner}:workspace`,
+    `notifications:forecast-rules:v2:${retainedOwner}:workspace`,
+  ]);
+});
+
 test('safely imports a provably owned legacy recommendation scope into the new owner-stamped scope', async () => {
   const storage = new MemoryStorage();
   const accountScope = scopeOf('migration-owner', 'workspace');

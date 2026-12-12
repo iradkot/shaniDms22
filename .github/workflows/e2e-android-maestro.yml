@@ -2,12 +2,22 @@ name: E2E (Android - Maestro)
 
 on:
   workflow_dispatch:
+    inputs:
+      forecast_alerts:
+        description: Run the glucose forecast alert smoke in a development build
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      forecast_alerts:
+        type: boolean
+        default: false
 
 jobs:
   maestro-android:
     runs-on: ubuntu-latest
     env:
+      RUN_FORECAST_ALERTS: ${{ inputs.forecast_alerts }}
       SHANI_BACKEND_BASE_URL: ${{ vars.SHANI_BACKEND_BASE_URL }}
       FIRESTORE_RULES_SCHEMA_VERSION: ${{ vars.FIRESTORE_RULES_SCHEMA_VERSION }}
 
@@ -54,9 +64,11 @@ jobs:
         run: yarn install --immutable
 
       - name: Install backend dependencies
+        if: env.RUN_FORECAST_ALERTS != 'true'
         run: npm ci --prefix functions
 
       - name: Verify app, web, backend, rules, and credential policy
+        if: env.RUN_FORECAST_ALERTS != 'true'
         run: yarn verify:all
 
       - name: Verify E2E entry and flow contracts
@@ -73,6 +85,7 @@ jobs:
         working-directory: android
         env:
           E2E: 'true'
+          SHANI_RELEASE_CHANNEL: ${{ env.RUN_FORECAST_ALERTS == 'true' && 'development' || 'pilot' }}
           ORG_GRADLE_PROJECT_reactNativeArchitectures: x86_64
           ORG_GRADLE_PROJECT_TARGET_ABI: x86_64
         shell: bash
@@ -81,32 +94,36 @@ jobs:
           chmod +x ./gradlew
           ./gradlew --no-daemon --stacktrace -PALLOW_DEBUG_RELEASE_SIGNING=true :app:assembleRelease
 
-      - name: Run Product smoke and preserved legacy regressions (emulator)
+      - name: Enable emulator acceleration
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+
+      - name: Run Android UI checks (emulator)
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -accel off -gpu swiftshader_indirect -partition-size 2048
-          script: |
-            set -euo pipefail
-            APK_PATH="android/app/build/outputs/apk/release/app-x86_64-release.apk"
-            test -f "${APK_PATH}"
-            echo "Using APK: ${APK_PATH}"
-            adb install -r "${APK_PATH}"
-            # Release gate: prove the rebuilt ProductExperience/Hub path first.
-            maestro test e2e/maestro/product-hub-smoke.yaml
-            mkdir -p e2e/results/calendar
-            maestro test e2e/maestro/day-graph-calendar.yaml --test-output-dir=e2e/results/calendar --format JUNIT --output e2e/results/calendar/report.xml
-            # Keep every detailed legacy regression while Product modules migrate.
-            maestro test e2e/maestro --exclude-tags=product
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -accel on -gpu swiftshader_indirect -partition-size 2048
+          script: bash e2e/run-android-maestro.sh
 
       - name: Preserve calendar test reports and screenshots
-        if: always()
+        if: always() && env.RUN_FORECAST_ALERTS != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: day-graph-calendar-${{ github.run_number }}
           path: e2e/results/calendar/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Preserve forecast alert test report and screenshots
+        if: always() && env.RUN_FORECAST_ALERTS == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: glucose-forecast-alert-${{ github.run_number }}
+          path: e2e/results/glucose-forecast/
           if-no-files-found: warn
           retention-days: 14

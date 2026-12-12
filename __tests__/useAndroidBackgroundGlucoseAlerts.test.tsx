@@ -11,8 +11,8 @@ import {
 } from 'app/hooks/useAndroidBackgroundGlucoseAlerts';
 import {
   addNotificationRule,
+  getGlucoseForecastNotificationRules,
   getNotificationRules,
-  getPredictedLowNotificationRules,
 } from 'app/services/notifications/localNotificationsStore';
 
 const mockConfigure = jest.fn();
@@ -33,7 +33,7 @@ jest.mock('app/services/androidGlucoseAlerts', () => {
       mockIsActive(...args),
     configureNativeGlucoseAlerts: (...args: unknown[]) =>
       mockConfigure(...args),
-    evaluateNativePredictedLow: (...args: unknown[]) => mockEvaluateForecast(...args),
+    evaluateNativeGlucoseForecastRules: (...args: unknown[]) => mockEvaluateForecast(...args),
     getPendingNativeGlucoseAlertOccurrences: () => mockGetPending(),
     acknowledgeNativeGlucoseAlertOccurrences: (...args: unknown[]) =>
       mockAcknowledge(...args),
@@ -110,12 +110,13 @@ describe('useAndroidBackgroundGlucoseAlerts', () => {
   it('configures and forwards the published forecast to the same Android evaluator', async () => {
     const forecastRule: AlertRule = {
       ...rule,
-      id: 'forecast_rule_five',
-      lowerBoundMgDl: 70,
-      predictedLowMinutes: 5,
+      id: 'forecast_rule_high',
+      lowerBoundMgDl: 1,
+      upperBoundMgDl: 180,
+      forecastMinutes: 15,
     };
     const repository = createInMemoryAlertRulesRepository([forecastRule]);
-    const deviceStatus = {loop: {predicted: {values: [100, 69.8]}}};
+    const deviceStatus = {loop: {predicted: {values: [100, 181]}}};
     const Harness = () => {
       useAndroidBackgroundGlucoseAlerts({
         workspaceScopeId: 'workspace_alpha',
@@ -134,7 +135,7 @@ describe('useAndroidBackgroundGlucoseAlerts', () => {
     });
     expect(JSON.parse(mockConfigure.mock.calls[0][0])).toMatchObject({
       rules: [],
-      forecastRules: [expect.objectContaining({id: forecastRule.id, predictedLowMinutes: 5})],
+      forecastRules: [expect.objectContaining({id: forecastRule.id, forecastMinutes: 15})],
     });
     expect(mockEvaluateForecast).toHaveBeenCalledWith(
       'workspace_alpha',
@@ -270,12 +271,12 @@ describe('useAndroidBackgroundGlucoseAlerts', () => {
         hour_from_in_minutes: 0,
         hour_to_in_minutes: 1439,
         trend: 'Flat',
-        predicted_low_minutes: 5,
+        forecast_minutes: 5,
       },
       scope,
     );
     const savedTen = await addNotificationRule(
-      {...savedFive, name: 'Early low', predicted_low_minutes: 10},
+      {...savedFive, name: 'Early low', forecast_minutes: 10},
       scope,
     );
     const predicted = {
@@ -313,7 +314,7 @@ describe('useAndroidBackgroundGlucoseAlerts', () => {
       idempotencyKey: predicted.id,
       content: {kind: 'message', ...predicted.forecast},
     });
-    const rules = await getPredictedLowNotificationRules(scope);
+    const rules = await getGlucoseForecastNotificationRules(scope);
     expect(rules.find(candidate => candidate.id === savedFive.id)?.times_called).toEqual([]);
     expect(rules.find(candidate => candidate.id === savedTen.id)?.times_called).toEqual([
       predicted.occurredAtMs,

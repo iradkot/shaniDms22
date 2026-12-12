@@ -12,9 +12,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.shanidms22.MainActivity
 import com.shanidms22.R
+import java.math.BigDecimal
+import java.math.RoundingMode
 import kotlin.math.abs
 import kotlin.math.ceil
-import kotlin.math.floor
 
 /** Posts glucose alert notifications. In alarm mode it also starts the ringing sound. */
 internal object GlucoseAlertNotifier {
@@ -82,15 +83,26 @@ internal object GlucoseAlertNotifier {
 
   fun forecastNotification(locale: String, trigger: NativeForecastTrigger, nowMs: Long): ForecastNotification {
     val (rule, point) = trigger
-    val decimals = floor(point.rawSgv * 10) / 10
-    val value = if (decimals % 1 == 0.0) decimals.toInt().toString() else decimals.toString()
+    // Keep the displayed estimate on the same side of the threshold as the raw value.
+    val rounding = if (point.rawSgv > rule.upperBoundMgDl) RoundingMode.CEILING else RoundingMode.FLOOR
+    val value = BigDecimal.valueOf(point.rawSgv).setScale(1, rounding).stripTrailingZeros().toPlainString()
     val minutes = ceil((point.ts - nowMs) / 60_000.0).toInt()
+    val condition = forecastConditionLabel(rule, locale)
     val body = if (locale == "he") {
-      "לפי תחזית Loop, הסוכר צפוי להגיע ל־$value mg/dL בעוד כ־$minutes דקות."
+      "לפי תחזית Loop, הסוכר צפוי להגיע ל־$value mg/dL בעוד כ־$minutes דקות ($condition)."
     } else {
-      "Loop estimates $value mg/dL in about $minutes min."
+      "Loop estimates $value mg/dL in about $minutes min ($condition)."
     }
     return ForecastNotification(rule.id, AlertText(rule.name, body))
+  }
+
+  private fun forecastConditionLabel(rule: NativeAlertRule, locale: String): String = when (rule.condition) {
+    NativeAlertCondition.BELOW -> if (locale == "he") "מתחת ל־${rule.lowerBoundMgDl}" else "below ${rule.lowerBoundMgDl}"
+    NativeAlertCondition.ABOVE -> if (locale == "he") "מעל ${rule.upperBoundMgDl}" else "above ${rule.upperBoundMgDl}"
+    NativeAlertCondition.OUTSIDE_RANGE -> {
+      val range = "${rule.lowerBoundMgDl}–${rule.upperBoundMgDl}"
+      if (locale == "he") "מחוץ לטווח $range" else "outside $range"
+    }
   }
 
   fun deliver(

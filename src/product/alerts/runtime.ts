@@ -21,8 +21,8 @@ export interface AlertRulesModuleRuntime {
   readonly deliveryModeReady?: boolean;
   readonly deliveryModeLoadError?: boolean;
   readonly retryDeliveryMode?: () => void;
-  /** Enables the predicted-low trigger in supported Android builds. */
-  readonly supportsPredictedLow?: boolean;
+  /** Enables forecast alert rules in supported Android builds. */
+  readonly supportsGlucoseForecast?: boolean;
   readonly setDeliveryMode?: (mode: AlertDeliveryMode) => Promise<void>;
   /** Present only where alerts can ring like an alarm clock (Android). */
   readonly alarm?: AlertAlarmRuntime;

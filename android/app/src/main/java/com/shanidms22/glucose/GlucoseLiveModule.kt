@@ -173,7 +173,7 @@ class GlucoseLiveModule(reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
-  fun evaluatePredictedLowRules(workspaceScopeId: String, sourceIdentity: String, statusJson: String) {
+  fun evaluateGlucoseForecastRules(workspaceScopeId: String, sourceIdentity: String, statusJson: String) {
     if (!BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) return
     runCatching {
       val nowMs = System.currentTimeMillis()

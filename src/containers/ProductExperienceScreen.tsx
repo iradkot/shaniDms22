@@ -78,12 +78,13 @@ import {getReleaseSafetyPolicy} from 'app/modules/releaseSafety/policy';
 import {useAndroidBackgroundGlucoseAlerts} from 'app/hooks/useAndroidBackgroundGlucoseAlerts';
 import {
   configureNativeGlucoseAlerts,
-  isNativePredictedLowAlertingAvailable,
+  isNativeGlucoseForecastAlertingAvailable,
 } from 'app/services/androidGlucoseAlerts';
 import {unregisterDeviceToken} from 'app/services/rebaseService';
 import {usePreMealNotifications} from 'app/hooks/usePreMealNotifications';
 import {useProactiveCareUpdateCenter} from 'app/hooks/useProactiveCareUpdateCenter';
 import {interpretAlertRuleDraft} from 'app/modules/alerts';
+import {isE2E} from 'app/utils/e2e';
 
 type RootNavigation = NavigationProp<Record<string, object | undefined>>;
 
@@ -451,7 +452,10 @@ const ProductExperienceScreen = ({
     }),
     [glucoseSettings, loopChangesDataSource],
   );
-  const alertWorkspaceId = activeJournalWorkspace?.scope.workspaceId;
+  // E2E builds exercise the native editor with a local workspace and no account.
+  const alertWorkspaceId =
+    activeJournalWorkspace?.scope.workspaceId ??
+    (isE2E ? 'e2e-alert-rules' : undefined);
   const alertOwnerId = activeJournalWorkspace?.scope.productUserId;
   const updateCenterRepository = useMemo(
     () =>
@@ -461,19 +465,19 @@ const ProductExperienceScreen = ({
             ...(alertOwnerId === undefined ? {} : {ownerProductUserId: alertOwnerId})}),
     [alertOwnerId, alertWorkspaceId],
   );
-  const supportsPredictedLow =
+  const supportsGlucoseForecast =
     getReleaseSafetyPolicy().experimentalGlucoseForecasts &&
-    isNativePredictedLowAlertingAvailable();
+    isNativeGlucoseForecastAlertingAvailable();
   const alertRulesRepository = useMemo(
     () =>
       alertWorkspaceId === undefined
         ? undefined
         : createNativeAlertRulesRepository({
             scopeId: alertWorkspaceId,
-            supportsPredictedLow,
+            supportsGlucoseForecast,
             ...(alertOwnerId === undefined ? {} : {ownerProductUserId: alertOwnerId}),
           }),
-    [alertOwnerId, alertWorkspaceId, supportsPredictedLow],
+    [alertOwnerId, alertWorkspaceId, supportsGlucoseForecast],
   );
   const alertDelivery = useAlertDeliveryMode(alertWorkspaceId, alertOwnerId);
   const alertRuleInterpreter = useMemo(
@@ -568,7 +572,7 @@ const ProductExperienceScreen = ({
               deliveryModeLoadError: alertDelivery.error,
               retryDeliveryMode: alertDelivery.retry,
               setDeliveryMode: alertDelivery.setMode,
-              supportsPredictedLow,
+              supportsGlucoseForecast,
               interpreter: alertRuleInterpreter,
               ...(alertAlarm === undefined ? {} : {alarm: alertAlarm}),
               ...(alertBackgroundMonitoring === undefined
@@ -586,7 +590,7 @@ const ProductExperienceScreen = ({
       alertRuleInterpreter,
       alertAlarm,
       alertBackgroundMonitoring,
-      supportsPredictedLow,
+      supportsGlucoseForecast,
       alertWorkspaceId,
       updateCenterRepository,
     ],

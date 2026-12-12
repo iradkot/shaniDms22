@@ -25,8 +25,8 @@ import {
   buildNativeGlucoseAlertConfiguration,
   configureNativeGlucoseAlerts,
   decodeNativeGlucoseAlertOccurrences,
+  evaluateNativeGlucoseForecastRules,
   getPendingNativeGlucoseAlertOccurrences,
-  evaluateNativePredictedLow,
   isNativeGlucoseAlertingActive,
   isNativeGlucoseAlertingAvailable,
   nativeAlarmControls,
@@ -150,12 +150,16 @@ export function useAndroidBackgroundGlucoseAlerts({
     );
     configuredWorkspaceRef.current = workspaceScopeId;
     if (
-      rules.rules.some(rule => rule.enabled && rule.predictedLowMinutes !== undefined) &&
+      rules.rules.some(rule => rule.enabled && rule.forecastMinutes !== undefined) &&
       refreshKey &&
       typeof refreshKey === 'object' &&
       'deviceStatus' in refreshKey
     ) {
-      evaluateNativePredictedLow(workspaceScopeId, sourceIdentity, refreshKey.deviceStatus);
+      evaluateNativeGlucoseForecastRules(
+        workspaceScopeId,
+        sourceIdentity,
+        refreshKey.deviceStatus,
+      );
     }
   }, [
     available,

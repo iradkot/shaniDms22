@@ -1,5 +1,5 @@
 name: Android APK (Lite)
-run-name: Android APK Lite · ${{ github.event_name == 'workflow_dispatch' && inputs.signing == 'production' && 'production' || 'internal preview' }} · ${{ github.ref_name }}
+run-name: Android APK Lite · ${{ inputs.signing == 'production' && 'production' || inputs.preview_channel == 'development' && 'development' || 'internal preview' }} · ${{ github.ref_name }}
 
 on:
   workflow_dispatch:
@@ -12,6 +12,13 @@ on:
         options:
           - preview
           - production
+      preview_channel:
+        description: 'Internal preview channel (ignored with production signing)'
+        default: pilot
+        type: choice
+        options:
+          - pilot
+          - development
       run_e2e:
         description: 'Run Android Maestro E2E'
         required: false
@@ -26,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       SIGNING_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.signing == 'production' && 'production' || 'preview' }}
-      SHANI_RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.signing == 'production' && 'production' || 'pilot' }}
+      SHANI_RELEASE_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && (inputs.signing == 'production' && 'production' || inputs.preview_channel) || 'pilot' }}
       SHANI_BACKEND_BASE_URL: ${{ vars.SHANI_BACKEND_BASE_URL }}
       FIRESTORE_RULES_SCHEMA_VERSION: ${{ vars.FIRESTORE_RULES_SCHEMA_VERSION }}
 
@@ -89,7 +96,9 @@ jobs:
             exit 1
           fi
           version_name="1.0.${GITHUB_RUN_NUMBER}"
-          if [ "$SIGNING_MODE" = preview ]; then
+          if [ "$SHANI_RELEASE_CHANNEL" = development ]; then
+            version_name="${version_name}-development"
+          elif [ "$SIGNING_MODE" = preview ]; then
             version_name="${version_name}-preview"
           fi
           echo "code=${version_code}" >> "$GITHUB_OUTPUT"
@@ -153,7 +162,7 @@ jobs:
       - name: Upload APK artifact (Lite)
         uses: actions/upload-artifact@v4
         with:
-          name: android-apk-lite-${{ env.SIGNING_MODE == 'preview' && 'preview-debug-signed' || 'production-signed' }}-${{ github.sha }}
+          name: android-apk-lite-${{ env.SIGNING_MODE == 'production' && 'production-signed' || env.SHANI_RELEASE_CHANNEL == 'development' && 'development-debug-signed' || 'preview-debug-signed' }}-${{ github.sha }}
           if-no-files-found: error
           path: |
             android/app/build/outputs/apk/release/*arm64-v8a-release.apk
@@ -163,4 +172,6 @@ jobs:
     needs: build-apk-lite
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_e2e == true }}
     uses: ./.github/workflows/e2e-android-maestro.yml
+    with:
+      forecast_alerts: ${{ inputs.signing == 'preview' && inputs.preview_channel == 'development' }}
     secrets: inherit

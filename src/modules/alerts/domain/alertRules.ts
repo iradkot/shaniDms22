@@ -1,3 +1,5 @@
+import {isGlucoseForecastRuleId} from './forecastRuleIdentity';
+
 export const ALERT_RULE_TRENDS = [
   'any',
   'double-down',
@@ -10,13 +12,32 @@ export const ALERT_RULE_TRENDS = [
 
 export type AlertRuleTrend = (typeof ALERT_RULE_TRENDS)[number];
 
-export const PREDICTED_LOW_THRESHOLD_MG_DL = 70;
-export const PREDICTED_LOW_OPTIONS = [5, 10] as const;
-export type PredictedLowMinutes = (typeof PREDICTED_LOW_OPTIONS)[number];
+export const GLUCOSE_FORECAST_MINUTES = [5, 10, 15] as const;
+export type GlucoseForecastMinutes = (typeof GLUCOSE_FORECAST_MINUTES)[number];
 
-export const isPredictedLowMinutes = (
+export const isGlucoseForecastMinutes = (
   value: unknown,
-): value is PredictedLowMinutes => value === 5 || value === 10;
+): value is GlucoseForecastMinutes =>
+  GLUCOSE_FORECAST_MINUTES.some(minutes => minutes === value);
+
+/** The only forecast rule the earlier Android build understands. */
+export const getLegacyPredictedLowMinutes = ({
+  forecastMinutes,
+  lowerBoundMgDl,
+  upperBoundMgDl,
+  trend,
+}: {
+  readonly forecastMinutes?: unknown;
+  readonly lowerBoundMgDl: number;
+  readonly upperBoundMgDl: number;
+  readonly trend: unknown;
+}): 5 | 10 | undefined =>
+  (forecastMinutes === 5 || forecastMinutes === 10) &&
+  lowerBoundMgDl === 70 &&
+  upperBoundMgDl === 1000 &&
+  trend === 'any'
+    ? forecastMinutes
+    : undefined;
 
 export const ALERT_RULE_CONDITIONS = [
   'below',
@@ -72,8 +93,8 @@ export interface AlertRuleInput {
   /** Local wall-clock minute, inclusive, from 0 through 1439. */
   readonly activeToMinute: number;
   readonly trend: AlertRuleTrend;
-  /** A device-local forecast trigger. Omission means a measured glucose rule. */
-  readonly predictedLowMinutes?: PredictedLowMinutes;
+  /** A device-local forecast window. Omission means a measured glucose rule. */
+  readonly forecastMinutes?: GlucoseForecastMinutes;
 }
 
 export interface AlertRule extends AlertRuleInput {
@@ -119,7 +140,7 @@ export const evaluateAlertRule = (
   evaluatedAtMs: number,
   options: {readonly cooldownMs?: number} = {},
 ): AlertRuleEvaluation => {
-  if (rule.predictedLowMinutes !== undefined) {
+  if (rule.forecastMinutes !== undefined || isGlucoseForecastRuleId(rule.id)) {
     return {trigger: false, reason: 'forecast-required'};
   }
   if (!rule.enabled) {
@@ -179,7 +200,8 @@ export type AlertRuleValidationCode =
   | 'time-not-integer'
   | 'time-out-of-bounds'
   | 'time-window-empty'
-  | 'invalid-predicted-low-rule';
+  | 'invalid-glucose-forecast-rule'
+  | 'unreachable-glucose-forecast-bounds';
 
 export interface AlertRuleValidationIssue {
   readonly code: AlertRuleValidationCode;
@@ -189,7 +211,7 @@ export interface AlertRuleValidationIssue {
     | 'upperBoundMgDl'
     | 'activeFromMinute'
     | 'activeToMinute'
-    | 'predictedLowMinutes';
+    | 'forecastMinutes';
 }
 
 export type AlertRuleValidationResult =
@@ -229,11 +251,10 @@ export const validateAlertRuleInput = (
     }
   }
 
-  if (
+  const boundsInRange =
     isIntegerInRange(input.lowerBoundMgDl, 1, 1000) &&
-    isIntegerInRange(input.upperBoundMgDl, 1, 1000) &&
-    input.lowerBoundMgDl >= input.upperBoundMgDl
-  ) {
+    isIntegerInRange(input.upperBoundMgDl, 1, 1000);
+  if (boundsInRange && input.lowerBoundMgDl >= input.upperBoundMgDl) {
     issues.push({code: 'glucose-range-order', field: 'upperBoundMgDl'});
   }
 
@@ -256,13 +277,23 @@ export const validateAlertRuleInput = (
   }
 
   if (
-    input.predictedLowMinutes !== undefined &&
-    (!isPredictedLowMinutes(input.predictedLowMinutes) ||
-      input.lowerBoundMgDl !== PREDICTED_LOW_THRESHOLD_MG_DL ||
-      inferAlertRuleCondition(input) !== 'below' ||
+    input.forecastMinutes !== undefined &&
+    (!isGlucoseForecastMinutes(input.forecastMinutes) ||
       input.trend !== 'any')
   ) {
-    issues.push({code: 'invalid-predicted-low-rule', field: 'predictedLowMinutes'});
+    issues.push({code: 'invalid-glucose-forecast-rule', field: 'forecastMinutes'});
+  }
+  // The Loop parser accepts predictions from 10 through 1000 mg/dL.
+  if (
+    input.forecastMinutes !== undefined &&
+    boundsInRange &&
+    input.lowerBoundMgDl <= 10 &&
+    input.upperBoundMgDl >= 1000
+  ) {
+    issues.push({
+      code: 'unreachable-glucose-forecast-bounds',
+      field: 'lowerBoundMgDl',
+    });
   }
 
   if (issues.length > 0) {
