@@ -6,7 +6,7 @@ on:
 
 jobs:
   verify:
-    if: github.event.created && github.repository == 'iradkot/shaniDms22'
+    if: github.event.before == 'db775e4765aff2b2d055f52643497873a758479b' && github.repository == 'iradkot/shaniDms22'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -178,6 +178,39 @@ jobs:
             echo "::error::ASC token FAILED (HTTP ${STATUS}). See Apple response body above for exact reason."
             exit 1
           fi
+
+      - name: Cache the locked podspecs from the official CocoaPods Specs repository
+        working-directory: ios
+        run: |
+          bundle exec ruby <<'RUBY'
+          require 'cocoapods'
+          require 'digest'
+          require 'open3'
+          lock = Pod::Lockfile.from_file(Pathname.new('Podfile.lock'))
+          root = Pod::Config.instance.repos_dir.join('trunk')
+          root.mkpath
+          index = 'https://raw.githubusercontent.com/CocoaPods/Specs/af9844056036df213f8f6acdb1f7a265f250fbfc'
+          download = lambda do |path, hash, expected|
+            data, status = Open3.capture2('curl', '--fail', '--silent', '--show-error', '--retry', '3',
+                                           '--max-time', '60', '--proto', '=https', "#{index}/#{path}")
+            abort "Missing or changed CocoaPods metadata: #{path}" unless status.success? && hash.hexdigest(data) == expected
+            target = root.join(path)
+            target.dirname.mkpath
+            target.binwrite(data)
+          end
+          download.call('CocoaPods-version.yml', Digest::SHA256, 'fd6f0d369653bdceec04e540369f4026b00cc3193ccc7caaf76b1cf5e40625b1')
+          pods = lock.pods_by_spec_repo.fetch('trunk')
+          index_rows = Hash.new { |h, k| h[k] = [] }
+          pods.each do |name|
+            version = lock.version(name).to_s
+            shard = Digest::MD5.hexdigest(name).chars.take(3)
+            download.call("Specs/#{shard.join('/')}/#{name}/#{version}/#{name}.podspec.json", Digest::SHA1, lock.checksum(name))
+            index_rows[shard.join('_')] << "#{name}/#{version}"
+          end
+          index_rows.each { |shard, rows| root.join("all_pods_versions_#{shard}.txt").write(rows.join("\n") + "\n") }
+          root.join('.url').write('https://cdn.cocoapods.org/')
+          puts "Verified #{pods.length} podspecs against Podfile.lock"
+          RUBY
 
       - name: Install locked CocoaPods dependencies
         working-directory: ios
