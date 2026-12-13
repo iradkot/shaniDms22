@@ -60,7 +60,7 @@ internal object GlucoseGraphWidgetRenderer {
     }
     tint("IOB", Color.rgb(158, 218, 255))
     tint("COB", Color.rgb(245, 205, 145))
-    val inset = px(width * .043f)
+    val inset = px(maxOf(12f, width * .043f))
     val maxLoad = width * .58f
     val length = Paint().apply { textSize = font }.measureText(load.toString())
     val loadFont = font * minOf(1f, maxLoad / length)
