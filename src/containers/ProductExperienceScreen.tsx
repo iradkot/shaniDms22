@@ -36,6 +36,7 @@ import {coreDestinationRegistry} from 'app/product/destinations';
 import type {DestinationRuntimeContext} from 'app/product/destinations';
 import {selectCurrentSnapshotTarget} from 'app/product/hub';
 import {useNativeJournalWorkspace} from 'app/platform/native/journal';
+import {useIosWidgetSnapshot} from 'app/platform/native/widgets/useIosWidgetSnapshot';
 import {nativeMealImagesRuntime} from 'app/platform/native/mealMedia';
 import {
   createNativeAlertRulesRepository,
@@ -58,7 +59,7 @@ import {
   type NativePreMealIntent,
   type NativeProductNavigationIntentPayload,
 } from 'app/platform/native/product';
-import {useAndroidWidgetNavigation} from 'app/platform/native/product/useAndroidWidgetNavigation';
+import {useWidgetNavigation} from 'app/platform/native/product/useWidgetNavigation';
 import {
   getPersonalizationLayout,
   type ProductPersonalizationChange,
@@ -148,7 +149,7 @@ const ProductExperienceScreen = ({
     },
     [firebaseUserId, navigation],
   );
-  useAndroidWidgetNavigation(
+  useWidgetNavigation(
     isE2E ? 'e2e-product-user' : firebaseUserId,
     openWidget,
   );
@@ -263,6 +264,17 @@ const ProductExperienceScreen = ({
   );
   const activeJournalWorkspace =
     journal.status === 'ready' ? journal.workspace : undefined;
+  useIosWidgetSnapshot({
+    owner: firebaseUserId,
+    baseUrl: activeProfile?.baseUrl,
+    ready: !isE2E && nightscoutLoaded && glucoseSettingsLoaded,
+    locale: language,
+    state: latestNightscoutSnapshotState,
+    thresholds: glucoseThresholds,
+    daily: dailyOverviewDataSource,
+    trends: trendsDataSource,
+    journal: activeJournalWorkspace,
+  });
   const therapyContextDataSource = useMemo(
     () =>
       activeProfile

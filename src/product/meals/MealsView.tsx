@@ -1,4 +1,4 @@
-import React, {useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 import type {
   CarbPurpose,
@@ -30,6 +30,7 @@ import {MealDetail, presentMealFormFailure} from './MealDetail';
 import {MealEditor} from './MealEditor';
 import {buildMealCapture, emptyMealDraft} from './formModel';
 import type {MealDraft} from './formModel';
+import {mealShortcutDraft, type MealShortcut} from './mealShortcut';
 import type {MealCardViewModel, MealsLocale} from './selectors';
 import {selectMealCards} from './selectors';
 import {MealImagePreview} from './MealImageField';
@@ -48,6 +49,8 @@ const COPY = {
       'The meal was saved locally, but at least one Loop link was not added. ' +
       message,
     createTitle: 'New meal',
+    journalOnly:
+      'Check the amount and time. Saving adds this meal to your app journal. It does not send carbs to Nightscout or Loop.',
   },
   he: {
     title: 'ארוחות',
@@ -61,6 +64,8 @@ const COPY = {
     savedWithLinkFailure: (message: string) =>
       'הארוחה נשמרה מקומית, אבל לפחות קישור אחד ל־Loop לא נוסף. ' + message,
     createTitle: 'ארוחה חדשה',
+    journalOnly:
+      'כדאי לבדוק את הכמות והשעה. הארוחה תישמר ביומן האפליקציה בלבד. הפחמימות לא יישלחו ל־Nightscout או ל־Loop.',
   },
 } as const;
 
@@ -71,6 +76,7 @@ export interface MealsViewProps {
   readonly formatTime?: (timestamp: number) => string;
   /** Transient journal-entry navigation focus; never persisted by this Module. */
   readonly focusedMealId?: MealEntryId;
+  readonly mealShortcut?: MealShortcut;
   readonly onOpenMeal?: (mealId: MealEntryId) => void;
   readonly imagesRuntime?: MealImagesRuntime;
   readonly outcomeDataSource?: DayGraphDataSource;
@@ -133,6 +139,7 @@ export const MealsView = ({
   now = Date.now,
   formatTime,
   focusedMealId,
+  mealShortcut,
   onOpenMeal,
   imagesRuntime,
   outcomeDataSource,
@@ -191,12 +198,24 @@ export const MealsView = ({
   >([]);
   const [saving, setSaving] = useState(false);
 
-  const openCreate = (): void => {
-    setDraft(emptyMealDraft(now()));
-    setPendingLinks([]);
-    setNotice(undefined);
-    setCreating(true);
-  };
+  const openCreate = useCallback(
+    (shortcut?: MealShortcut): void => {
+      setDraft(
+        shortcut ? mealShortcutDraft(shortcut, locale, now()) : emptyMealDraft(now()),
+      );
+      setPendingLinks([]);
+      setNotice(undefined);
+      setCreating(true);
+    },
+    [locale, now, setCreating, setNotice],
+  );
+
+  useEffect(() => {
+    // A second tap must never replace a draft the user is already editing.
+    if (mealShortcut && !creating && !saving) {
+      openCreate(mealShortcut);
+    }
+  }, [creating, mealShortcut, openCreate, saving]);
 
   const selectPendingLink = (
     candidate: MealExternalCandidate,
@@ -333,13 +352,16 @@ export const MealsView = ({
       locale={locale}
       copy={copy}
       notice={notice}
-      onAdd={openCreate}>
+      onAdd={() => openCreate()}>
       {creating ? (
         <View style={styles.editorCard}>
           <Text
             accessibilityRole="header"
             style={[journalStyles.editorTitle, rtl && journalStyles.rtlText]}>
             {copy.createTitle}
+          </Text>
+          <Text style={[journalStyles.fact, rtl && journalStyles.rtlText]}>
+            {copy.journalOnly}
           </Text>
           <MealEditor
             additionalFields={

@@ -24,6 +24,10 @@ import type {
 } from '../../src/modules/journal';
 import {ActivitiesView} from '../../src/product/activities';
 import {MealsView} from '../../src/product/meals';
+import {withTheme} from '../mocks/withTheme';
+import {ProductExperience} from '../../src/product/app';
+import {CORE_DESTINATION_IDS, coreDestinationRegistry} from '../../src/product/destinations';
+import {decodeNativeProductNavigationIntent} from '../../src/platform/native/product/productNavigationIntent';
 import type {MealImagesRuntime} from '../../src/modules/mealMedia';
 import {formatJournalDateTime} from '../../src/product/journal/formValues';
 
@@ -148,6 +152,60 @@ const change = (
 };
 
 describe('Journal management views', () => {
+  it('waits for the journal and offers one editable widget draft without automatic saves', async () => {
+    const workspace = await openWorkspace();
+    const view = (id: string, shortcut: string, ready = true) => {
+      const navigationIntent = decodeNativeProductNavigationIntent(
+        {id, destinationId: CORE_DESTINATION_IDS.meals, mealShortcut: shortcut},
+        coreDestinationRegistry,
+        {platform: 'ios'},
+      );
+      if (!navigationIntent) {
+        throw new Error('Invalid meal shortcut fixture.');
+      }
+      return withTheme(
+        <ProductExperience
+          locale="he"
+          runtime={{platform: 'ios'}}
+          personalizationLayout="phone"
+          navigationIntent={navigationIntent}
+          {...(ready ? {journalWorkspace: workspace} : {})}
+        />,
+      );
+    };
+    let tree!: renderer.ReactTestRenderer;
+    act(() => {
+      tree = renderer.create(view('first', 'meal-juice', false));
+    });
+    const grams = () => tree.root.findByProps({testID: 'meal-create-carbohydrates'}).props.value;
+    act(() => tree.update(view('first', 'meal-juice')));
+    expect(grams()).toBe('10');
+    expect(tree.root.findByProps({testID: 'meal-create-name'}).props.value).toBe('מיץ');
+    act(() => change(tree, 'meal-create-carbohydrates', '12'));
+    act(() => tree.update(view('second', 'meal-large')));
+    expect(grams()).toBe('12');
+    act(() => press(tree, 'meal-create-cancel').props.onPress());
+    expect(tree.root.findAllByProps({testID: 'meal-create-form'})).toHaveLength(0);
+    for (const [id, amount] of [
+      ['meal-custom', ''],
+      ['meal-small', '20'],
+      ['meal-medium', '40'],
+      ['meal-large', '60'],
+    ] as const) {
+      act(() => tree.update(view(id, id)));
+      expect(grams()).toBe(amount);
+      act(() => press(tree, 'meal-create-cancel').props.onPress());
+    }
+    expect(workspace.meals.getListSnapshot().items).toHaveLength(0);
+    act(() => tree.update(view('last', 'meal-medium')));
+    act(() => change(tree, 'meal-create-carbohydrates', '42'));
+    await act(async () => press(tree, 'meal-create-save').props.onPress());
+    const meals = workspace.meals.getListSnapshot().items;
+    expect(meals).toHaveLength(1);
+    expect(meals[0]?.mealCarbohydrates?.grams).toBe(42);
+    act(() => tree.unmount());
+  });
+
   it('explicitly selects distinct Loop records while creating a meal and links them after capture', async () => {
     const workspace = await openWorkspace();
     let tree: renderer.ReactTestRenderer;

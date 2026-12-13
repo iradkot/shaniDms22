@@ -14,7 +14,8 @@ contain binary content must be Base64 encoded before they are saved as Secrets.
 | --- | --- |
 | `APPLE_CERTIFICATE_P12` | Base64 encoded distribution certificate exported as a `.p12` file. Generate the value with `base64 < certificate.p12 | pbcopy`. |
 | `APPLE_CERTIFICATE_PASSWORD` | Password used when exporting the distribution certificate above. |
-| `APPLE_PROVISIONING_PROFILE` | Base64 encoded App Store provisioning profile (`.mobileprovision`) that matches `com.shanidms22` and is named `com.shanidms22 AppStore`. Encode with `base64 < profile.mobileprovision | pbcopy`. |
+| `APPLE_PROVISIONING_PROFILE` | Base64 encoded App Store profile for `com.shanidms22` with production Push Notifications and the widget App Group. |
+| `APPLE_WIDGET_PROVISIONING_PROFILE` | Base64 encoded App Store profile for `com.shanidms22.widgets` with the same App Group. |
 | `CI_KEYCHAIN_PASSWORD` | Password used to secure the temporary signing keychain that Fastlane creates on the GitHub runner. |
 | `APP_STORE_CONNECT_KEY_ID` | The Key ID of an App Store Connect API key that has access to the app (App Manager role or higher). |
 | `APP_STORE_CONNECT_ISSUER_ID` | Issuer ID for the App Store Connect API key. |
@@ -39,6 +40,17 @@ The two non-secret runtime values below remain repository Variables. Keep the sc
 > **Tip:** you can create the App Store Connect API key in **App Store Connect → Users and Access → Keys**.
 Make sure the key has the **App Manager** role so it can upload builds to TestFlight.
 
+## Widget signing
+
+In Apple Developer, register the explicit extension ID `com.shanidms22.widgets` and the
+App Group `group.com.shanidms22.widgets`. Enable the group for both the app and extension
+IDs, preserving Push Notifications on the app. Generate an App Store distribution profile
+for each ID using the same team and distribution certificate. Replace both profile Secrets
+after changing capabilities. Encode each with `base64 < profile.mobileprovision | pbcopy`.
+
+Fastlane checks each profile's team, bundle ID and App Group before building. It uses the
+profile names from the downloaded files for both archive and export.
+
 ## Optional Local Credentials
 
 Local Fastlane runs continue to rely on your interactive Apple ID authentication. The new
@@ -59,7 +71,7 @@ Fastlane will pick them up automatically.
    - Install Ruby gems (CocoaPods and Fastlane).
    - Decode and install the signing assets into a temporary keychain.
    - Build the `shaniDms22` scheme with the `Release` configuration.
-   - Verify that the signed IPA requests production APNs.
+   - Verify production APNs on the app and the App Group on both signed bundles.
    - Preserve the IPA and Xcode archive as a GitHub Actions artifact, even when upload fails later.
    - Upload the generated build to TestFlight via the App Store Connect API key.
 

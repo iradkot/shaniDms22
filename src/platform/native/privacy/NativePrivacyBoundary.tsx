@@ -1,3 +1,4 @@
+import {clearIOSWidgetSource} from '../widgets/iosWidgetSource';
 import React, {useEffect, useRef, useState} from 'react';
 import {ActivityIndicator, View, Text} from 'react-native';
 import {getApp} from '@react-native-firebase/app';
@@ -39,6 +40,11 @@ export const NativePrivacyBoundary = ({
   const [nativeRecoveryFailed, setNativeRecoveryFailed] = useState(false);
   const sequence = useRef(0);
   useEffect(() => {
+    if (!isE2E && (!uid || deleting || recoveryOwner || (!loading && !consent))) {
+      clearIOSWidgetSource();
+    }
+  }, [uid, deleting, recoveryOwner, loading, consent]);
+  useEffect(() => {
     if (isE2E) {
       return;
     }
@@ -70,6 +76,7 @@ export const NativePrivacyBoundary = ({
         return;
       }
       observedUid.current = nextUid;
+      clearIOSWidgetSource();
       clearPrivacySession();
       sequence.current += 1;
       setConsent(null);

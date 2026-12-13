@@ -1,3 +1,4 @@
+import {deleteIOSWidgetSource} from '../widgets/iosWidgetSource';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {getApp} from '@react-native-firebase/app';
 import {getAuth, signOut} from '@react-native-firebase/auth';
@@ -32,6 +33,7 @@ const stopNativeAccountData = async (uid: string): Promise<void> => {
       sources = decoded;
     }
   } catch { /* Native owner metadata still permits teardown if a legacy manifest is corrupt. */ }
+  await deleteIOSWidgetSource();
   await deleteAndroidGlucoseAccountData(uid, sources);
 };
 const startDeletion = async (

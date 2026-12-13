@@ -1,0 +1,180 @@
+import AppIntents
+import SwiftUI
+import UIKit
+import WidgetKit
+
+// Simulator-only host. These fixtures are never linked into the app or extension.
+@main
+@MainActor
+struct WidgetChecks: App {
+    var body: some Scene {
+        WindowGroup {
+            Color.clear.task {
+                guard let run = ProcessInfo.processInfo.environment["RUN_ID"] else { return }
+                let output = URL.documentsDirectory.appending(path: run)
+                let status = output.appending(path: "status")
+                do {
+                    try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                    try await Self.verifyRanges()
+                    try Self.verify()
+                    try Self.render(to: output)
+                    try "Widget checks passed\n".write(to: status, atomically: true, encoding: .utf8)
+                } catch {
+                    try? "Widget checks failed: \(error)\n".write(to: status, atomically: true, encoding: .utf8)
+                }
+            }
+        }
+    }
+
+    private enum Failure: Error { case check(String) }
+
+    private static func check(_ passed: Bool, _ reason: String) throws {
+        if !passed { throw Failure.check(reason) }
+    }
+
+    private static let now = Calendar.current.date(
+        bySettingHour: 20, minute: 42, second: 0, of: Date()
+    )!
+    private static let nowMs = now.timeIntervalSince1970 * 1000
+    private static let reading = nowMs - 60_000
+
+    // Exercise the JSON boundary used by the React Native publisher.
+    private static func fixture(_ locale: String) throws -> WidgetSnapshot {
+        let mgdl = [102, 107, 111, 115, 121, 126, 132, 136, 134, 131, 123, 117,
+                    108, 103, 99, 95, 87, 83, 79, 76, 71, 68, 63, 65, 68,
+                    71, 76, 85, 92, 97, 104, 116, 122, 129, 135, 143, 149]
+        let history: [[String: Double]] = mgdl.enumerated().map { i, value in
+            ["ts": reading - Double(mgdl.count - i - 1) * 300_000, "sgv": Double(value)]
+        }
+        let day = Calendar.current.startOfDay(for: now).timeIntervalSince1970 * 1000
+        let data: [String: Any] = [
+            "version": 1, "generatedAtMs": nowMs, "locale": locale, "low": 70, "high": 140,
+            "history": history, "trend": "→", "iob": ["ts": reading, "value": 0.8],
+            "cob": ["ts": reading, "value": 0],
+            "loop": ["sourceMs": reading, "glucoseMs": reading, "points": [
+                ["ts": reading + 300_000, "sgv": 150], ["ts": reading + 600_000, "sgv": 152]
+            ]] as [String: Any],
+            "daily": ["startMs": day, "asOfMs": nowMs, "lowPercent": 13, "inRangePercent": 79,
+                      "highPercent": 8, "coveragePercent": 98, "bolus": 10.6, "basal": 10.9,
+                      "basalEstimated": true, "basalPartial": false] as [String: Any],
+            "meals": [["ts": nowMs - 22 * 60_000, "carbs": 10],
+                      ["ts": nowMs - 72 * 60_000, "carbs": 40],
+                      ["ts": nowMs - 181 * 60_000, "carbs": 29.5]]
+        ]
+        guard let result = WidgetSnapshot.decode(try JSONSerialization.data(withJSONObject: data)) else {
+            throw Failure.check("snapshot decoding")
+        }
+        return result
+    }
+
+    private static func verifyRanges() async throws {
+        let defaults = UserDefaults.standard
+        let key = SelectHoursIntent.key
+        defaults.removeObject(forKey: key)
+        defer { defaults.removeObject(forKey: key) }
+        try check(SelectHoursIntent.selected == 3, "initial graph window")
+        for hours in [1, 2, 3, 2, 2] {
+            _ = try await SelectHoursIntent(hours: hours).perform()
+            try check(SelectHoursIntent.selected == hours, "switch graph window")
+        }
+        _ = try await SelectHoursIntent(hours: 4).perform()
+        try check(SelectHoursIntent.selected == 2, "ignore invalid graph windows")
+    }
+
+    private static func verify() throws {
+        let original = WidgetRecord(session: "first", payload: Data())
+        let newer = WidgetRecord(session: "first", payload: Data())
+        try check(original.canReplace(original, activeSession: "first"), "active refresh")
+        try check(!original.canReplace(nil, activeSession: nil) &&
+                  !original.canReplace(original, activeSession: "second") &&
+                  !original.canReplace(newer, activeSession: "first"),
+                  "logout, account switches and newer snapshots invalidate pending refreshes")
+
+        var sample = try fixture("en")
+        func entry(after seconds: Double) -> WidgetEntry {
+            WidgetEntry(date: now.addingTimeInterval(seconds), snapshot: sample, hours: 3)
+        }
+        var short = sample
+        short.history = Array(sample.history.dropLast().suffix(4))
+        short.trend = "↓"
+        short.loop = nil
+        short.retainHistory(from: sample)
+        try check(short.history.count == sample.history.count && short.trend == sample.trend &&
+                  short.loop?.glucoseMs == reading, "foreground resume keeps newer extension history")
+        let fresh = entry(after: 0)
+        let disconnected = WidgetEntry(date: now, snapshot: nil, hours: 1)
+        try check(fresh.url("day-graph").absoluteString == "shanidms22://widget/day-graph" &&
+                  disconnected.url("day-graph").absoluteString == "shanidms22://widget/settings",
+                  "linked graph and disconnected settings")
+        try check(fresh.latest?.sgv == 149 && fresh.cob == 0 && fresh.iob == 0.8, "current observations")
+        try check(fresh.forecast.map { $0.sgv } == [150, 152], "published Loop pair")
+        let dates = fresh.timelineDates()
+        try check(dates.first == now && dates.contains(now.addingTimeInterval(240)) &&
+                  dates.contains(now.addingTimeInterval(840)) && dates == Set(dates).sorted(),
+                  "publish ordered expiry entries before the next network reload")
+        try check(entry(after: 240).forecast.isEmpty, "expired first prediction hides both")
+        let expired = entry(after: 15 * 60)
+        try check(expired.isStale && expired.iob == nil && expired.cob == nil, "stale metabolic data")
+        try check(fresh.daily != nil && entry(after: 4 * 3600).daily == nil, "daily summary at midnight")
+        var invalid = sample
+        invalid.history.reverse()
+        let outOfOrder = try JSONEncoder().encode(invalid)
+        try check(WidgetSnapshot.decode(outOfOrder) == nil, "unordered CGM history")
+        sample.historyStale = true
+        try check(entry(after: 0).forecast.isEmpty, "failed refresh invalidates forecast")
+
+        try check(WidgetRefresh.baseURL("https://example.org/ns") != nil, "Nightscout path prefix")
+        for origin in ["http://example.org", "https://user@example.org", "https://example.org/?x=1"] {
+            try check(WidgetRefresh.baseURL(origin) == nil, "unsafe Nightscout URL")
+        }
+        let latest: [String: Any] = ["date": nowMs, "sgv": 147, "direction": "Flat"]
+        let status: [String: Any] = ["ts": nowMs, "loop": [
+            "timestamp": nowMs, "iob": ["timestamp": nowMs, "iob": 0],
+            "predicted": ["startDate": nowMs, "values": [147, 148, 149]] as [String: Any]
+        ] as [String: Any]]
+        let merged = WidgetRefresh.merge(sample, entries: [latest], statuses: [status], nowMs: nowMs)
+        try check(merged?.history.last?.sgv == 147 && merged?.history.count == sample.history.count + 1,
+                  "short refresh retains the full three-hour window")
+        try check(merged?.loop?.points.map { $0.sgv } == [148, 149] && merged?.iob?.value == 0,
+                  "read-only refresh parses Loop and zero IOB")
+        let conflict: [String: Any] = ["date": nowMs, "sgv": 185]
+        try check(WidgetRefresh.merge(sample, entries: [latest, conflict], statuses: [], nowMs: nowMs) == nil,
+                  "conflicting measurements cannot replace previous data")
+    }
+
+    private static func render(to output: URL) throws {
+        func save(_ name: String, _ kind: WidgetKind, _ snapshot: WidgetSnapshot?,
+                  hours: Int = 3, width: CGFloat = 338, height: CGFloat = 158,
+                  date: Date? = nil) throws {
+            let entry = WidgetEntry(date: date ?? now, snapshot: snapshot, hours: hours)
+            let view = ZStack {
+                WidgetStyle.background
+                WidgetSurface(entry: entry, kind: kind)
+            }
+            .frame(width: width, height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .environment(\.colorScheme, .dark)
+            .environment(\.displayScale, 3)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 3
+            guard let image = renderer.uiImage, image.size == CGSize(width: width, height: height),
+                  let data = image.pngData(), data.count > 4000 else { throw Failure.check(name) }
+            try data.write(to: output.appending(path: "\(name).png"))
+        }
+        for locale in ["en", "he"] {
+            let sample = try fixture(locale)
+            for hours in 1...3 {
+                try save("graph-\(locale)-\(hours)h", .graph, sample, hours: hours)
+            }
+            try save("summary-\(locale)", .summary, sample)
+            try save("summary-large-\(locale)", .summary, sample, height: 354)
+            try save("summary-small-\(locale)", .summary, sample, width: 158)
+            try save("meals-\(locale)", .meals, sample)
+            try save("narrow-graph-\(locale)", .graph, sample, width: 292, height: 141)
+            try save("narrow-summary-\(locale)", .summary, sample, width: 292, height: 141)
+            try save("narrow-meals-\(locale)", .meals, sample, width: 292, height: 141)
+        }
+        try save("disconnected", .summary, nil)
+        try save("stale-graph", .graph, fixture("en"), date: now.addingTimeInterval(960))
+    }
+}

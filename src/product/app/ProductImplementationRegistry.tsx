@@ -38,6 +38,7 @@ import {
   resolveDestinationTarget,
 } from '../destinations';
 import {MealsView} from '../meals';
+import type {MealShortcut} from '../meals/mealShortcut';
 import type {MealImagesRuntime} from '../../modules/mealMedia';
 import {createDestinationRequest} from '../shell';
 import type {DestinationFocus, DestinationRequest} from '../shell';
@@ -56,6 +57,7 @@ export interface ProductImplementationHost {
   readonly runtime: DestinationRuntimeContext;
   readonly registry?: DestinationRegistry;
   readonly journalWorkspace?: JournalWorkspace;
+  readonly mealShortcut?: MealShortcut;
   readonly mealImagesRuntime?: MealImagesRuntime;
   readonly destination: AvailableDestinationTarget;
   readonly request: DestinationRequest;
@@ -405,6 +407,9 @@ const coreProductImplementationRegistrations = [
       return (
         <MealsView
           locale={host.locale}
+          {...(host.mealShortcut === undefined
+            ? {}
+            : {mealShortcut: host.mealShortcut})}
           {...(focusedId?.ok ? {focusedMealId: focusedId.value} : {})}
           {...(host.mealImagesRuntime === undefined
             ? {}

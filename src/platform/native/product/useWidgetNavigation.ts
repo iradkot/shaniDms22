@@ -7,6 +7,7 @@ import {
 } from 'react-native';
 import {startOfLocalDay} from '../../../modules/shared/localDay';
 import {CORE_DESTINATION_IDS} from '../../../product/destinations';
+import {isMealShortcut} from '../../../product/meals/mealShortcut';
 import {
   createNativeProductNavigationIntent,
   type NativeProductNavigationIntentPayload,
@@ -17,7 +18,7 @@ interface WidgetBridge {
 }
 
 // Accept only the launcher's fixed destinations. Never accept a route, date,
-// workspace, or health data from the Android launch intent.
+// workspace, or health data from the OS.
 const widgetIntent = (destination: unknown) => {
   switch (destination) {
     case 'day-graph':
@@ -33,20 +34,30 @@ const widgetIntent = (destination: unknown) => {
     case 'settings':
       return createNativeProductNavigationIntent(CORE_DESTINATION_IDS.settings);
     default:
-      return undefined;
+      return Platform.OS === 'ios' && isMealShortcut(destination)
+        ? {
+            ...createNativeProductNavigationIntent(CORE_DESTINATION_IDS.meals),
+            mealShortcut: destination,
+          }
+        : undefined;
   }
 };
 
 /** Wait for the authenticated product host, after the startup navigation reset. */
-export function useAndroidWidgetNavigation(
+export function useWidgetNavigation(
   userId: string | undefined,
   open: (intent: NativeProductNavigationIntentPayload) => void,
 ) {
   useEffect(() => {
-    if (Platform.OS !== 'android' || !userId) {
+    if (!userId) {
       return;
     }
-    const bridge: WidgetBridge | undefined = NativeModules.GlucoseLiveModule;
+    const bridge: WidgetBridge | undefined =
+      Platform.OS === 'ios'
+        ? NativeModules.ShaniWidgets
+        : Platform.OS === 'android'
+        ? NativeModules.GlucoseLiveModule
+        : undefined;
     if (!bridge?.consumeWidgetDestination) {
       return;
     }

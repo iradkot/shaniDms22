@@ -1,3 +1,4 @@
+import {clearIOSWidgetSource, configureIOSWidgetSource} from '../platform/native/widgets/iosWidgetSource';
 import {normalizeNightscoutAccessToken} from 'app/services/nightscoutTokenPermissions';
 import React, {
   createContext,
@@ -43,9 +44,11 @@ const configureNightscoutInstance = (config: NightscoutAxiosConfig) => {
   if (!config.accessToken && !config.apiSecretSha1) {
     // A missing secure credential must not fall back to a publicly readable source.
     clearNightscoutInstance();
+    clearIOSWidgetSource();
     return;
   }
   configureNightscoutTransport(config);
+  configureIOSWidgetSource(config);
 };
 
 export type NightscoutConfigContextValue = {
@@ -159,6 +162,8 @@ export const NightscoutConfigProvider = ({
     ownerUserIdRef.current = ownerUserId;
   }, [ownerUserId]);
 
+  useEffect(() => clearIOSWidgetSource, []);
+
   useEffect(() => {
     const unsubscribe = authSession.subscribe(userId => {
       const nextOwnerUserId = userId?.trim() || null;
@@ -175,6 +180,7 @@ export const NightscoutConfigProvider = ({
       setIsLoaded(false);
       setPendingLegacyProfileCount(0);
       clearNightscoutInstance();
+      clearIOSWidgetSource();
       configureAndroidWidgetBackgroundSync({enabled: false});
       setOwnerUserId(nextOwnerUserId);
     });
@@ -225,6 +231,7 @@ export const NightscoutConfigProvider = ({
             });
           }
         } else {
+          clearIOSWidgetSource();
           configureAndroidWidgetBackgroundSync({enabled: false});
         }
 
@@ -552,6 +559,7 @@ export const NightscoutConfigProvider = ({
           }
         } else {
           clearNightscoutInstance();
+          clearIOSWidgetSource();
           configureAndroidWidgetBackgroundSync({enabled: false});
         }
 

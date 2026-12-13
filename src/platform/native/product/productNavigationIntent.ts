@@ -4,9 +4,11 @@ import type {
   DestinationRuntimeContext,
 } from '../../../product/destinations';
 import {
+  CORE_DESTINATION_IDS,
   createStoredDestinationTarget,
   resolveDestinationTarget,
 } from '../../../product/destinations';
+import {isMealShortcut} from '../../../product/meals/mealShortcut';
 import {
   createDestinationRequest,
   DestinationRequestValidationError,
@@ -21,6 +23,7 @@ type UnknownRecord = Readonly<Record<string, unknown>>;
 export interface NativeProductNavigationIntentPayload {
   readonly id: string;
   readonly destinationId: string;
+  readonly mealShortcut?: ProductNavigationIntent['mealShortcut'];
   readonly options?: {
     readonly workspaceId?: string;
     readonly focus?: DestinationFocus;
@@ -56,9 +59,14 @@ export const decodeNativeProductNavigationIntent = (
 ): ProductNavigationIntent | undefined => {
   if (
     !isRecord(value) ||
-    !hasOnlyKeys(value, ['id', 'destinationId', 'options']) ||
+    !hasOnlyKeys(value, ['id', 'destinationId', 'options', 'mealShortcut']) ||
     !validId(value.id) ||
-    !validId(value.destinationId)
+    !validId(value.destinationId) ||
+    (value.mealShortcut !== undefined &&
+      (runtime.platform !== 'ios' ||
+        value.destinationId !== CORE_DESTINATION_IDS.meals ||
+        value.options !== undefined ||
+        !isMealShortcut(value.mealShortcut)))
   ) {
     return undefined;
   }
@@ -75,6 +83,9 @@ export const decodeNativeProductNavigationIntent = (
     return {
       id: value.id.trim(),
       request: createDestinationRequest(resolved, value.options ?? {}),
+      ...(value.mealShortcut === undefined
+        ? {}
+        : {mealShortcut: value.mealShortcut}),
     };
   } catch (error) {
     if (error instanceof DestinationRequestValidationError) {
