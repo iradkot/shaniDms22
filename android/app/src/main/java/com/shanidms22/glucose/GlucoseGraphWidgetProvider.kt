@@ -40,8 +40,10 @@ class GlucoseGraphWidgetProvider : BaseGlucoseWidgetProvider() {
     val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
     val provider = ComponentName(context, GlucoseGraphWidgetProvider::class.java)
     if (id !in AppWidgetManager.getInstance(context).getAppWidgetIds(provider)) return
+    val previous = hours(context, id)
     prefs(context).edit().putInt(id.toString(), hours).apply()
-    GlucoseWidgetUpdater.refreshGraph(context, id)
+    GlucoseWidgetUpdater.refreshGraph(context, id, previous)
+    GlucoseWidgetSync.fillGraphHistoryIfNeeded(context, hours)
   }
 
   override fun onDeleted(context: Context, appWidgetIds: IntArray) {

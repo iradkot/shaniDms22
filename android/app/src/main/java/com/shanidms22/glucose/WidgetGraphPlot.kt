@@ -23,11 +23,15 @@ private val violet = Color.rgb(193, 178, 255)
 private val muted = Color.rgb(183, 199, 215)
 private val ink = Color.rgb(19, 34, 51)
 
+/** A cropped history layer lets Android zoom around the CGM dot without scaling any text. */
+internal data class GraphLayers(val labels: Bitmap, val history: GraphHistoryLayer? = null)
+internal data class GraphHistoryLayer(val bitmap: Bitmap, val left: Float, val top: Float, val right: Float, val bottom: Float)
+
 /** Launcher reports dp. Draw at device resolution with one shared scale and bound the binder payload. */
 internal fun drawWidgetGraph(
   context: Context, data: WidgetGraphData, window: WidgetGraphWindow?, hours: Int,
   widthDp: Int, heightDp: Int, clock: SimpleDateFormat,
-): Bitmap {
+): GraphLayers {
   val w = widthDp.toFloat()
   val h = heightDp * .75f
   val scale = minOf(context.resources.displayMetrics.density, 1080f / w, 720f / h)
@@ -51,7 +55,7 @@ internal fun drawWidgetGraph(
   rule(w * .035f, h - .6f, w * .96f, h - .6f, 0x30C0DBF2)
   if (window == null) {
     label(context.getString(R.string.summary_waiting), w / 2, h * .57f, Paint.Align.CENTER)
-    return bitmap
+    return GraphLayers(bitmap)
   }
 
   val current = window.current
@@ -119,6 +123,17 @@ internal fun drawWidgetGraph(
     canvas.drawCircle(cx, cy, r, paint)
   }
 
+  // Keep the same two layers on subsequent syncs so the final animation frame
+  // matches the static plot exactly. Crop the trace to the measured interval.
+  val traceLeft = left - radius * 1.3f
+  val upper = top - size * .45f
+  val lower = bottom + maxOf(4f, size * .45f)
+  val layer = Bitmap.createBitmap(((latestX - traceLeft) * scale).roundToInt().coerceAtLeast(1),
+    ((lower - upper) * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+  val history = Canvas(layer).apply {
+    scale(scale, scale)
+    translate(-traceLeft, -upper)
+  }
   if (!data.pointsOnly) {
     val path = Path()
     var firstX = left
@@ -144,19 +159,22 @@ internal fun drawWidgetGraph(
       path.lineTo(px, py)
       val next = window.observations.getOrNull(i + 1)
       if (next == null || !window.connects(point, next)) {
-        canvas.drawPath(path, line)
+        history.drawPath(path, line)
         path.lineTo(px, bottom + 4f)
         path.lineTo(firstX, bottom + 4f)
         path.close()
-        canvas.drawPath(path, area)
+        history.drawPath(path, area)
         path.rewind()
       }
     }
   }
 
-  window.observations.dropLast(1).forEach { point ->
-    circle(x(point.ts), y(point.sgv), radius * 1.12f, ink)
-    circle(x(point.ts), y(point.sgv), radius * .87f, color(point.sgv))
+  window.observations.zipWithNext { point, next ->
+    val pointRadius = minOf(radius, (x(next.ts) - x(point.ts)) * .36f).coerceAtLeast(.6f)
+    paint.color = ink
+    history.drawCircle(x(point.ts), y(point.sgv), pointRadius * 1.12f, paint)
+    paint.color = color(point.sgv)
+    history.drawCircle(x(point.ts), y(point.sgv), pointRadius * .87f, paint)
   }
   if (forecasts.isNotEmpty()) {
     val dash = minOf(size * .34f, step * .21f)
@@ -204,5 +222,5 @@ internal fun drawWidgetGraph(
   paint.color = ink
   paint.textAlign = Paint.Align.CENTER
   canvas.drawText(value, rect.centerX(), rect.centerY() - (paint.ascent() + paint.descent()) / 2, paint)
-  return bitmap
+  return GraphLayers(bitmap, GraphHistoryLayer(layer, traceLeft, upper, w - latestX, h - lower))
 }

@@ -173,7 +173,6 @@ internal class WidgetSummaryOverview(
       else -> context.getString(R.string.summary_overview_partial, coverageText)
     })
     color(R.id.summary_basal_status, if (today?.totalInsulin == null) amber else muted)
-    text(R.id.summary_chevron, chevron)
     views.setContentDescription(R.id.summary_insulin_panel, "$description $prior")
   }
 
@@ -190,7 +189,7 @@ internal class WidgetSummaryOverview(
       R.id.summary_forecast_second, R.id.summary_forecast_chevron)) size(id, metric * .059f)
     for (id in intArrayOf(R.id.summary_bolus, R.id.summary_basal)) size(id, metric * .043f)
     for (id in intArrayOf(R.id.summary_first_time, R.id.summary_second_time)) {
-      size(id, minOf(caption, dimension * .031f / scale))
+      size(id, minOf(caption, dimension * (if (rtl && width < 280) .028f else .031f) / scale))
     }
     for (id in intArrayOf(R.id.summary_freshness, R.id.summary_forecast_title,
       R.id.summary_glucose_status, R.id.summary_coverage, R.id.summary_window,

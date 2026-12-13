@@ -20,7 +20,6 @@ import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
-import com.shanidms22.MainActivity
 import com.shanidms22.R
 import java.math.BigDecimal
 import java.text.NumberFormat
@@ -124,8 +123,10 @@ internal object GlucoseSummaryWidgetRenderer {
         .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
       views.setOnClickPendingIntent(id, PendingIntent.getBroadcast(context, widgetId, intent, flags))
     }
-    val launch = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    views.setOnClickPendingIntent(R.id.glucose_widget_root, PendingIntent.getActivity(context, widgetId, launch, flags))
+    val graph = WidgetDestination.DAY_GRAPH.pending(context, widgetId)
+    val daily = WidgetDestination.DAILY_OVERVIEW.pending(context, widgetId)
+    views.setOnClickPendingIntent(R.id.glucose_widget_root, if (page == SummaryPage.GLUCOSE) graph else daily)
+    if (compact) views.setOnClickPendingIntent(R.id.summary_glucose, graph)
     val fontScale = context.resources.configuration.fontScale.coerceAtLeast(1f)
     if (page != SummaryPage.OVERVIEW) {
       navigate(R.id.summary_close, SummaryPage.OVERVIEW)
@@ -216,9 +217,12 @@ internal object GlucoseSummaryWidgetRenderer {
       if (page == SummaryPage.OVERVIEW) {
         overview.insulin(week, baseline, ::unit, basalCoverage, estimatedBasal, headline, insulinDescription)
         overview.sizeOverview()
-        navigate(R.id.summary_glucose_panel, SummaryPage.GLUCOSE)
-        navigate(R.id.summary_range_panel, SummaryPage.RANGE)
-        navigate(R.id.summary_insulin_panel, SummaryPage.INSULIN)
+        views.setOnClickPendingIntent(R.id.summary_glucose_panel, graph)
+        views.setOnClickPendingIntent(R.id.summary_range_panel, daily)
+        views.setOnClickPendingIntent(R.id.summary_insulin_panel, daily)
+        navigate(R.id.summary_glucose_more, SummaryPage.GLUCOSE)
+        navigate(R.id.summary_range_more, SummaryPage.RANGE)
+        navigate(R.id.summary_chevron, SummaryPage.INSULIN)
       }
       return views
     }

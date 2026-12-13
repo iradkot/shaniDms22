@@ -4,8 +4,20 @@ The home-screen summary widget shows the current local day, from midnight to the
 last summary update. The separate glucose graph widget keeps its selected graph
 window.
 
-At 230 dp wide and 200 dp high or larger, tap any of the three sections for
-details. Close the detail view to return to the overview.
+Tap the glucose graph or the current glucose section to open today's Day Graph.
+Time in range and insulin open Daily Overview. At 230 dp wide and 200 dp high
+or larger, the ⋯ button next to each section opens its details inside the widget.
+Close the detail view to return to the overview. The meal widget opens Meals,
+or Settings when disconnected. Meal shortcuts, undo, entry details and comparison
+buttons keep their own actions.
+
+Switching the graph between 1h, 2h and 3h zooms the measured trace while
+keeping the text readable. The launcher runs the animation locally. Refreshes
+and repeated selections do not animate. The cache combines foreground samples
+and background readings by timestamp, retaining the last three hours even
+across midnight. A short response no longer replaces a longer history. When
+the selected range starts before cached data, a bounded request looks for the
+older samples. Missing measurements remain gaps.
 
 - **Glucose.** The large number is the latest CGM reading. Two smaller numbers
   show [published Loop forecasts](GLUCOSE_FORECAST.md#android-behavior) at

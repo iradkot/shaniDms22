@@ -27,7 +27,10 @@ import {testLlmConnection} from 'app/services/llm/shaniLlmProxy';
 import {createLlmProvider} from 'app/services/llm/llmClient';
 import {isConfiguredAiCredential} from 'app/services/llm/credentialReadiness';
 import {useProactiveCareSettings} from 'app/contexts/ProactiveCareSettingsContext';
-import {NIGHTSCOUT_SETUP_SCREEN} from 'app/constants/SCREEN_NAMES';
+import {
+  NIGHTSCOUT_SETUP_SCREEN,
+  PRODUCT_EXPERIENCE_SCREEN,
+} from 'app/constants/SCREEN_NAMES';
 import {ProductExperience} from 'app/product/app';
 import {coreDestinationRegistry} from 'app/product/destinations';
 import type {DestinationRuntimeContext} from 'app/product/destinations';
@@ -53,7 +56,9 @@ import {
   createNativeTrendsDataSource,
   useLatestNightscoutSnapshotState,
   type NativePreMealIntent,
+  type NativeProductNavigationIntentPayload,
 } from 'app/platform/native/product';
+import {useAndroidWidgetNavigation} from 'app/platform/native/product/useAndroidWidgetNavigation';
 import {
   getPersonalizationLayout,
   type ProductPersonalizationChange,
@@ -129,6 +134,24 @@ const ProductExperienceScreen = ({
   const {width, height} = useWindowDimensions();
   const firebaseUser = getAuth(getApp()).currentUser;
   const firebaseUserId = firebaseUser?.uid;
+  const openWidget = useCallback(
+    (productIntent: NativeProductNavigationIntentPayload) => {
+      if (!isE2E && getAuth(getApp()).currentUser?.uid !== firebaseUserId) {
+        return;
+      }
+      setSettingsDetail(undefined);
+      navigation.navigate(
+        PRODUCT_EXPERIENCE_SCREEN,
+        {productIntent},
+        {pop: true},
+      );
+    },
+    [firebaseUserId, navigation],
+  );
+  useAndroidWidgetNavigation(
+    isE2E ? 'e2e-product-user' : firebaseUserId,
+    openWidget,
+  );
   const aiCredentialConfigured =
     Boolean(firebaseUserId) && isConfiguredAiCredential(aiSettings.apiKey);
   const accountDisplayLabel =

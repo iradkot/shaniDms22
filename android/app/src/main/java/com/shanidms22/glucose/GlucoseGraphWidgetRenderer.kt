@@ -1,12 +1,12 @@
 package com.shanidms22.glucose
 
-import android.app.PendingIntent
+import android.animation.ValueAnimator
 import android.appwidget.AppWidgetManager
 import android.content.Context
-import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.SpannableString
@@ -16,7 +16,6 @@ import android.text.style.RelativeSizeSpan
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
-import com.shanidms22.MainActivity
 import com.shanidms22.R
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -24,7 +23,9 @@ import kotlin.math.roundToInt
 
 /** Only the time plot and the label pinned to its last dot need a bitmap. */
 internal object GlucoseGraphWidgetRenderer {
-  fun build(context: Context, widgetId: Int, options: Bundle?, data: WidgetGraphData, hours: Int): RemoteViews {
+  fun build(
+    context: Context, widgetId: Int, options: Bundle?, data: WidgetGraphData, hours: Int, previousHours: Int? = null,
+  ): RemoteViews {
     val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     fun dimension(min: String, max: String, useMax: Boolean, fallback: Int): Int {
       fun read(key: String) = options?.getInt(key)?.takeIf { it > 0 }
@@ -45,13 +46,24 @@ internal object GlucoseGraphWidgetRenderer {
       GlucoseSummaryWidgetRenderer.trendDescription(context, if (window.fresh) data.trend else ""),
       GlucoseSummaryWidgetRenderer.freshness(context, data.timestamp, now),
     )
-    val bitmap = drawWidgetGraph(context, data, window, hours, width, height, clock)
-    views.setImageViewBitmap(R.id.glucose_graph_sparkline, bitmap)
+    // Only a user-initiated range change gets a one-shot animation. Regular syncs and
+    // rebinds remove the transient layer, including when switching accounts.
+    views.removeAllViews(R.id.graph_transition)
+    val zoom = if (previousHours != null && previousHours != hours && window != null &&
+      window.observations.size > 1 && (Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled())) {
+      zoomLayout(previousHours, hours)
+    } else null
+    val plot = drawWidgetGraph(context, data, window, hours, width, height, clock)
+    plot.history?.let { history ->
+      val trace = RemoteViews(context.packageName, zoom ?: R.layout.graph_history_trace)
+      trace.setImageViewBitmap(R.id.graph_next_plot, history.bitmap)
+      if (zoom != null) trace.setDisplayedChild(R.id.graph_flipper, 0)
+      views.setViewPadding(R.id.graph_transition, px(history.left), px(history.top), px(history.right), px(history.bottom))
+      views.addView(R.id.graph_transition, trace)
+    }
+    views.setImageViewBitmap(R.id.glucose_graph_sparkline, plot.labels)
     views.setContentDescription(R.id.glucose_graph_sparkline, description)
-    val launch = Intent(context, MainActivity::class.java)
-    views.setOnClickPendingIntent(R.id.glucose_graph_widget_root, PendingIntent.getActivity(
-      context, widgetId, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    ))
+    views.setOnClickPendingIntent(R.id.glucose_graph_widget_root, WidgetDestination.DAY_GRAPH.pending(context, widgetId))
 
     val load = SpannableString("IOB ${data.iob} U    COB ${data.cob} g")
     fun tint(label: String, color: Int) {
@@ -125,5 +137,17 @@ internal object GlucoseGraphWidgetRenderer {
     prediction(R.id.graph_first, pair?.first, 5)
     prediction(R.id.graph_second, pair?.second, 10)
     return views
+  }
+
+  // ViewFlipper reads its animation from XML. Each scale is target hours / previous hours.
+  // The launcher runs the 235 ms zoom locally from a single measured trace, without per-frame IPC.
+  private fun zoomLayout(from: Int, target: Int) = when (from to target) {
+    1 to 2 -> R.layout.graph_zoom_1_to_2
+    1 to 3 -> R.layout.graph_zoom_1_to_3
+    2 to 1 -> R.layout.graph_zoom_2_to_1
+    2 to 3 -> R.layout.graph_zoom_2_to_3
+    3 to 1 -> R.layout.graph_zoom_3_to_1
+    3 to 2 -> R.layout.graph_zoom_3_to_2
+    else -> null
   }
 }

@@ -64,6 +64,25 @@ object GlucoseWidgetUpdater {
 
   private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+  private val historyDuration = if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) 12 * 3_600_000L else WIDGET_GRAPH_HISTORY_MS
+
+  /** Callers hold the configuration lock. A delayed backfill cannot replace the live sample. */
+  internal fun backfillHistory(context: Context, points: List<WidgetEntryPoint>): Boolean {
+    val p = prefs(context)
+    val timestamp = p.getLong(KEY_TIMESTAMP, 0L)
+    if (timestamp <= 0 || points.isEmpty()) return false
+    val raw = p.getString(KEY_TIMED_HISTORY, null)
+    val history = encodeWidgetHistory(decodeWidgetHistory(raw) + points, timestamp, historyDuration)
+    if (history == raw || history.isEmpty()) return false
+    p.edit().putString(KEY_TIMED_HISTORY, history).apply()
+    return true
+  }
+
+  internal fun missingHistory(context: Context, hours: Int): LongRange? {
+    val p = prefs(context)
+    return missingWidgetHistory(decodeWidgetHistory(p.getString(KEY_TIMED_HISTORY, null)), p.getLong(KEY_TIMESTAMP, 0L), hours)
+  }
+
   private fun clearExperimentalForecasts(context: Context) {
     val p = prefs(context)
     val activeUrl = context.getSharedPreferences(GlucoseSyncWorker.PREFS, Context.MODE_PRIVATE)
@@ -76,14 +95,9 @@ object GlucoseWidgetUpdater {
       .remove(KEY_PROJECTED1).remove(KEY_PROJECTED2).remove(KEY_PROJECTED3)
     if (measuredHistory.isNotEmpty()) {
       // Keep recorded readings on upgrade; only future series and projections are discarded.
-      val stored = p.getString(KEY_TIMED_HISTORY, "").orEmpty().split(',').mapNotNull {
-        val parts = it.split(':')
-        val ts = parts.getOrNull(0)?.toLongOrNull()
-        val sgv = parts.getOrNull(1)?.toIntOrNull()
-        if (ts == null || sgv == null) null else WidgetEntryPoint(ts, sgv, null)
-      }
-      e.putString(KEY_TIMED_HISTORY, (stored + measuredHistory).distinctBy { it.ts }.sortedBy { it.ts }
-        .takeLast(180).joinToString(",") { "${it.ts}:${it.sgv}" })
+      val stored = decodeWidgetHistory(p.getString(KEY_TIMED_HISTORY, null))
+      val end = p.getLong(KEY_TIMESTAMP, System.currentTimeMillis())
+      e.putString(KEY_TIMED_HISTORY, encodeWidgetHistory(stored + measuredHistory, end, historyDuration))
     }
     e.apply()
   }
@@ -151,10 +165,10 @@ object GlucoseWidgetUpdater {
     if (sparklinePoints != null && sparklinePoints.isNotEmpty()) {
       e.putString(KEY_SPARKLINE, sparklinePoints.takeLast(48).joinToString(","))
     }
-    if (historyPoints != null) {
-      e.putString(KEY_TIMED_HISTORY, historyPoints.sortedBy { it.ts }.takeLast(180).joinToString(",") { "${it.ts}:${it.sgv}" })
-    }
-
+    // Both the foreground bridge and the native poll can be first to publish a CGM cycle.
+    val stored = decodeWidgetHistory(p.getString(KEY_TIMED_HISTORY, null))
+    val points = listOf(WidgetEntryPoint(timestamp, value, null)) + historyPoints.orEmpty() + stored
+    e.putString(KEY_TIMED_HISTORY, encodeWidgetHistory(points, timestamp, historyDuration))
     e.apply()
   }
 
@@ -270,14 +284,9 @@ object GlucoseWidgetUpdater {
     }
     val forecast = (freshWidgetForecastSeries(shared, ts, nowMs) + freshWidgetForecastSeries(native, ts, nowMs))
       .groupBy { it.id }.values.mapNotNull { sources -> sources.maxByOrNull { it.sourceTimestampMs } }
-    val storedHistory = p.getString(KEY_TIMED_HISTORY, "").orEmpty().split(',').mapNotNull {
-      val parts = it.split(':')
-      val pointTs = parts.getOrNull(0)?.toLongOrNull()
-      val pointValue = parts.getOrNull(1)?.toIntOrNull()
-      if (pointTs == null || pointValue == null || pointTs > nowMs + 120_000) null else WidgetEntryPoint(pointTs, pointValue, null)
-    }
+    val storedHistory = decodeWidgetHistory(p.getString(KEY_TIMED_HISTORY, null))
     val history = (storedHistory + shared?.history.orEmpty() + native?.history.orEmpty())
-      .distinctBy { it.ts }.sortedBy { it.ts }.takeLast(180)
+      .filter { it.ts <= nowMs }.distinctBy { it.ts }.sortedBy { it.ts }.takeLast(WIDGET_HISTORY_LIMIT)
     val sparklineStyle = (p.getString(KEY_SPARKLINE_STYLE, "line") ?: "line").lowercase()
 
     return WidgetState(value, trend, ts, iob, cob, totalBasal, totalBolus, basalBolusRatio, totalInsulin, tir, projected1, projected2, projected3, low, high, history, forecast, sparklineStyle)
@@ -305,24 +314,24 @@ object GlucoseWidgetUpdater {
     graphWidgetIds.forEach { publishGraph(context, manager, it, state) }
   }
 
-  internal fun refreshGraph(context: Context, widgetId: Int) {
+  internal fun refreshGraph(context: Context, widgetId: Int, previousHours: Int) {
     GlucoseWidgetCredentialStore.withConfigurationLock {
-      publishGraph(context, AppWidgetManager.getInstance(context), widgetId, read(context))
+      publishGraph(context, AppWidgetManager.getInstance(context), widgetId, read(context), previousHours)
     }
   }
 
-  private fun publishGraph(context: Context, manager: AppWidgetManager, widgetId: Int, state: WidgetState) {
+  private fun publishGraph(context: Context, manager: AppWidgetManager, widgetId: Int, state: WidgetState, previousHours: Int? = null) {
     runCatching {
       val options = manager.getAppWidgetOptions(widgetId)
       val views = if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) {
-        buildExperimentalGraphViews(context, state, options)
+        buildExperimentalGraphViews(context, widgetId, state, options)
       } else {
         val (low, high) = getRangeThresholds(context)
         val data = WidgetGraphData(
           state.value, state.trend, state.ts, state.iob, state.cob, low, high, state.history,
           readSummaryForecast(context, state.value, state.ts), pointsOnly = state.sparklineStyle == "points",
         )
-        GlucoseGraphWidgetRenderer.build(context, widgetId, options, data, GlucoseGraphWidgetProvider.hours(context, widgetId))
+        GlucoseGraphWidgetRenderer.build(context, widgetId, options, data, GlucoseGraphWidgetProvider.hours(context, widgetId), previousHours)
       }
       manager.updateAppWidget(widgetId, views)
     }
@@ -350,7 +359,7 @@ object GlucoseWidgetUpdater {
       parseWidgetSummaryForecast(raw, source, value, timestamp, System.currentTimeMillis())
     }
 
-  private fun buildExperimentalGraphViews(context: Context, state: WidgetState, widgetOptions: Bundle?): RemoteViews {
+  private fun buildExperimentalGraphViews(context: Context, widgetId: Int, state: WidgetState, widgetOptions: Bundle?): RemoteViews {
     val views = RemoteViews(context.packageName, R.layout.glucose_graph_widget_experimental)
     val compact = widgetHeightDp(widgetOptions) < 155
     views.setTextViewText(R.id.glucose_graph_value, state.value?.toString() ?: "--")
@@ -383,7 +392,7 @@ object GlucoseWidgetUpdater {
       sparkHeight,
     )
     views.setImageViewBitmap(R.id.glucose_graph_sparkline, sparkBitmap)
-    views.setOnClickPendingIntent(R.id.glucose_graph_widget_root, buildLaunchPendingIntent(context, 1))
+    views.setOnClickPendingIntent(R.id.glucose_graph_widget_root, WidgetDestination.DAY_GRAPH.pending(context, widgetId))
     return views
   }
 
@@ -441,16 +450,6 @@ object GlucoseWidgetUpdater {
       views.setViewVisibility(chronometerId, View.GONE)
       views.setTextViewText(textViewId, "No data")
     }
-  }
-
-  private fun buildLaunchPendingIntent(context: Context, requestCode: Int): PendingIntent {
-    val launchIntent = Intent(context, MainActivity::class.java)
-    return PendingIntent.getActivity(
-      context,
-      requestCode,
-      launchIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
   }
 
   private fun drawSparklineBitmap(

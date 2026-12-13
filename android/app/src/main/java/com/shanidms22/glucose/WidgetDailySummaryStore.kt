@@ -68,6 +68,7 @@ internal object WidgetDailySummaryStore {
   fun fetch(
     context: Context, configuration: WidgetSyncConfiguration.Ready, low: Int, high: Int,
     fetch: (String, String?) -> JSONArray? = ::fetchWidgetJsonArray,
+    onReadings: (List<WidgetEntryPoint>) -> Unit = {},
     onProgress: (WidgetDailySyncResult) -> Unit = {},
   ): WidgetDailySyncResult {
     val now = System.currentTimeMillis()
@@ -94,7 +95,7 @@ internal object WidgetDailySummaryStore {
     }
     var displayed = read(context)
     return fetchWidgetDailySummary(baseUrl, secret, low, high, now, TimeZone.getDefault(), cached.first, cached.second,
-      onProgress = { progress ->
+      onReadings = onReadings, onProgress = { progress ->
         // Partial first-load results are useful. Existing complete results stay visible during refresh.
         if (widgetDailyProgressPreservesData(displayed, progress.summary)) {
           onProgress(progress)
@@ -117,13 +118,18 @@ internal fun fetchWidgetDailySummary(
   zone: TimeZone,
   cachedHistory: WidgetDailyHistoryCache? = null,
   lastHistoryAttemptMs: Long = 0,
+  onReadings: (List<WidgetEntryPoint>) -> Unit = {},
   onProgress: (WidgetDailySyncResult) -> Unit = {},
   fetch: (String, String?) -> JSONArray? = ::fetchWidgetJsonArray,
 ): WidgetDailySyncResult {
   val dayStart = widgetStartOfDayMs(now, zone)
-  // This request is deliberately unrelated to the small glucose graph's configured window.
-  val glucose = fetchCompleteWidgetPages(widgetRangeQuery(baseUrl, "entries.json", "date", (dayStart - 5 * 60_000).toString(), now.toString()), secret, maxPages = 6, fetch = fetch)
-  val range = glucose?.let { calculateWidgetDailyRange(parseValidWidgetEntries(it), dayStart, now, low, high) }
+  // The same complete request can cover all three graph ranges even shortly after midnight.
+  // Today's TIR remains bounded to the local day, including the usual carry-in sample.
+  val start = minOf(dayStart - CGM_SAMPLE_MS, now - WIDGET_GRAPH_HISTORY_MS - WIDGET_FORECAST_FRESH_MS)
+  val query = widgetRangeQuery(baseUrl, "entries.json", "date", start.toString(), now.toString())
+  val glucose = fetchCompleteWidgetPages(query, secret, maxPages = 6, fetch = fetch)?.let(::parseValidWidgetEntries)
+  if (!glucose.isNullOrEmpty()) onReadings(glucose)
+  val range = glucose?.let { calculateWidgetDailyRange(it, dayStart, now, low, high) }
   if (range != null) onProgress(WidgetDailySyncResult(WidgetDailySummary(dayStart, now, low, high, range, null), null, null))
   val todayTreatments = fetchCompleteWidgetPages(widgetRangeQuery(baseUrl, "treatments", "created_at", widgetIsoUtc(dayStart - DAY_MS), widgetIsoUtc(now)), secret, fetch = fetch)
   var today = calculateWidgetInsulinComparison(todayTreatments, now, zone, includeHistory = false)

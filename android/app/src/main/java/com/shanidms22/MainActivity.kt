@@ -8,6 +8,7 @@ import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnable
 import com.facebook.react.defaults.DefaultReactActivityDelegate
 import com.shanidms22.glucose.GlucoseAlarmPlayer
 import com.shanidms22.glucose.GlucoseAlertNotifier
+import com.shanidms22.glucose.WidgetDestination
 
 class MainActivity : ReactActivity() {
 
@@ -25,17 +26,27 @@ class MainActivity : ReactActivity() {
       DefaultReactActivityDelegate(this, mainComponentName, fabricEnabled)
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    val fromWidget = WidgetDestination.capture(intent, restored = savedInstanceState != null)
     super.onCreate(savedInstanceState)
     // A recreated activity (rotation, restore from Recents) still holds its old launch intent.
     val fromHistory = (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
     if (savedInstanceState == null && !fromHistory) stopAlarmIfOpenedFromAlert(intent)
     consumeAlertIntent()
+    if (fromWidget) notifyWidgetDestination()
   }
 
   override fun onNewIntent(intent: Intent) {
+    val fromWidget = WidgetDestination.capture(intent)
     super.onNewIntent(intent)
     stopAlarmIfOpenedFromAlert(intent)
     consumeAlertIntent()
+    if (fromWidget) notifyWidgetDestination()
+  }
+
+  private fun notifyWidgetDestination() {
+    // A mounted navigator needs a wakeup. A cold navigator consumes the launch on mount.
+    val context = reactDelegate?.currentReactContext ?: return
+    if (context.hasActiveReactInstance()) context.emitDeviceEvent("widgetDestinationChanged")
   }
 
   /**

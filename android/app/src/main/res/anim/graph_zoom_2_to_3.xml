@@ -1,0 +1,4 @@
+<scale xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fromXScale="1.500000" android:toXScale="1.0" android:fromYScale="1.0" android:toYScale="1.0"
+    android:pivotX="100%"
+    android:duration="235" android:interpolator="@interpolator/graph_ease_out" />

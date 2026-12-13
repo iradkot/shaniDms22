@@ -45,6 +45,7 @@ private class MealPanel(
       return speed(requireNotNull(selected))
     }
     return layout(R.layout.meal_widget).apply {
+      click(R.id.meal_widget_root, MealCommand.OPEN_APP)
       header()
       events()
       dock()
@@ -70,7 +71,7 @@ private class MealPanel(
     show(R.id.meal_sync, !compact)
     setTextViewText(R.id.meal_sync, sync)
     size(R.id.meal_sync, caption)
-    click(R.id.meal_header, if (undo != null) MealCommand.UNDO else MealCommand.SETTINGS)
+    click(R.id.meal_header, if (undo != null) MealCommand.UNDO else MealCommand.OPEN_APP)
     click(R.id.meal_settings, MealCommand.SETTINGS)
     for ((id, command) in listOf(R.id.meal_graph to MealCommand.GRAPH, R.id.meal_journal to MealCommand.JOURNAL)) {
       val selected = (command == MealCommand.JOURNAL) == journal
