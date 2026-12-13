@@ -1,7 +1,12 @@
 import React from 'react';
 import {StyleSheet, View} from 'react-native';
+import {dailyColors} from './dailyOverviewCardStyles';
 
-export const INSULIN_COLORS = {basal: '#68DFC7', bolus: '#BEA7FF'} as const;
+export const INSULIN_ACCENT = '#6350A6';
+export const INSULIN_COLORS = {
+  basal: dailyColors.teal,
+  bolus: INSULIN_ACCENT,
+} as const;
 export interface InsulinGraphicAmounts {
   readonly basalUnits: number;
   readonly bolusUnits: number;
@@ -61,7 +66,7 @@ const styles = StyleSheet.create({
     borderRadius: 7,
     overflow: 'hidden',
     flexDirection: 'row',
-    backgroundColor: '#34445B',
+    backgroundColor: dailyColors.line,
   },
   fill: {height: '100%'},
   reverse: {flexDirection: 'row-reverse'},

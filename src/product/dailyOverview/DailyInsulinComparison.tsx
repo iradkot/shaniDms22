@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import {
   getDailyInsulinComparisonWindows,
+  selectDailyInsulinHistory,
   selectRecordedInsulinComparison,
   type DailyInsulinComparisonPresentation,
   type DailyInsulinSummary,
@@ -15,6 +16,10 @@ import {
 } from '../../modules/dailyOverview';
 import type {DestinationLocale} from '../destinations';
 import {DAILY_OVERVIEW_COPY} from './copy';
+import {
+  dailyColors,
+  dailyOverviewCardStyles as card,
+} from './dailyOverviewCardStyles';
 import {DailyPeriodLabel} from './DailyPeriodLabel';
 import {InsulinSplitGraphic} from './DailyInsulinGraphics';
 import {
@@ -31,12 +36,14 @@ export {
 
 export const DailyInsulinComparison = ({
   today,
+  todayDisplay,
   period,
   observedPeriod,
   comparison,
   locale,
 }: {
   readonly today: DailyInsulinSummary;
+  readonly todayDisplay: ReturnType<typeof recordedInsulinDisplay>;
   readonly period: DailyOverviewPeriod;
   readonly observedPeriod: DailyOverviewPeriod;
   readonly comparison?: DailyInsulinComparisonPresentation | undefined;
@@ -45,28 +52,22 @@ export const DailyInsulinComparison = ({
   const [mode, setMode] = useState<'yesterday' | 'week'>('yesterday');
   const copy = DAILY_OVERVIEW_COPY[locale];
   const rtl = locale === 'he';
-  const align = rtl && styles.rtl;
-  const row = [styles.row, rtl && styles.reverse];
+  const align = rtl && card.rtlText;
+  const row = [card.row, rtl && card.reverse];
+  const history = selectDailyInsulinHistory(comparison, observedPeriod);
   const windows = getDailyInsulinComparisonWindows({
     period,
-    asOfMs: comparison?.cutoffTimestampMs ?? observedPeriod.endMs,
+    asOfMs: observedPeriod.endMs,
   });
   const previousDay = windows.previousDays[0]!;
   const previousDayLabel = windows.isPartialDay
     ? copy.yesterday
     : copy.previousDay;
   const baseline =
-    comparison?.status === 'available'
-      ? mode === 'yesterday'
-        ? comparison.yesterday
-        : comparison.weekAverage
-      : undefined;
-  const selected = baseline
-    ? selectRecordedInsulinComparison(today, baseline)
-    : undefined;
+    mode === 'yesterday' ? history?.yesterday : history?.weekAverage;
+  const selected = selectRecordedInsulinComparison(today, baseline);
   const delta = selected?.deltaUnits;
   const deltaText = delta === undefined ? '—' : formatInsulinChange(delta);
-  const todayDisplay = recordedInsulinDisplay(today);
   const baselineDisplay = baseline
     ? recordedInsulinDisplay(baseline)
     : undefined;
@@ -78,13 +79,10 @@ export const DailyInsulinComparison = ({
     if (selected.metric === 'bolus') {
       return {basalUnits: 0, bolusUnits: display.bolus};
     }
-    const basalUnits =
-      selected.metric === 'estimatedTotal' && display.total === undefined
-        ? display.estimatedBasal
-        : display.basal;
-    return basalUnits === undefined
-      ? undefined
-      : {basalUnits, bolusUnits: display.bolus};
+    if (selected.metric === 'recordedSubtotal' && display.basal !== undefined) {
+      return {basalUnits: display.basal, bolusUnits: display.bolus};
+    }
+    return display.split;
   };
   return (
     <View style={styles.panel} testID="daily-overview-insulin-comparison">
@@ -116,11 +114,11 @@ export const DailyInsulinComparison = ({
           </Pressable>
         ))}
       </View>
-      {comparison?.status === 'loading' ? (
+      {history?.status === 'loading' ? (
         <View
           style={[row, styles.messageRow]}
           testID="daily-overview-comparison-loading">
-          <ActivityIndicator color="#BEA7FF" size="small" />
+          <ActivityIndicator color={dailyColors.teal} size="small" />
           <Text
             style={[styles.message, align]}
             accessibilityLiveRegion="polite">
@@ -231,18 +229,22 @@ export const DailyInsulinComparison = ({
 };
 
 const styles = StyleSheet.create({
-  row: {flexDirection: 'row', alignItems: 'center', gap: 8},
-  reverse: {flexDirection: 'row-reverse'},
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
   flex: {flex: 1},
   panel: {
-    marginTop: 18,
-    padding: 12,
-    borderRadius: 18,
-    backgroundColor: '#1B2A3E',
+    marginTop: 4,
   },
-  heading: {color: '#D7E3F3', fontSize: 13, fontWeight: '700', marginBottom: 9},
-  tabs: {gap: 4, padding: 4, backgroundColor: '#111D2D', borderRadius: 13},
+  heading: {
+    color: dailyColors.ink,
+    fontSize: 15,
+    fontWeight: '700',
+    marginBottom: 9,
+  },
+  tabs: {
+    gap: 4,
+    padding: 4,
+    backgroundColor: dailyColors.background,
+    borderRadius: 13,
+  },
   tab: {
     flex: 1,
     minHeight: 44,
@@ -252,33 +254,48 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 10,
   },
-  selectedTab: {backgroundColor: '#34445B'},
+  selectedTab: {backgroundColor: dailyColors.teal},
   tabText: {
     fontSize: 12,
-    color: '#A6B7CC',
+    color: dailyColors.muted,
     fontWeight: '600',
     textAlign: 'center',
   },
-  selectedTabText: {color: '#F3F7FF'},
+  selectedTabText: {color: dailyColors.surface},
   pressed: {opacity: 0.7},
-  metric: {fontSize: 14, fontWeight: '700', color: '#F3F7FF', marginTop: 14},
+  metric: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: dailyColors.ink,
+    marginTop: 14,
+  },
   deltaRow: {marginTop: 8},
   delta: {
     fontSize: 25,
     fontWeight: '800',
-    color: '#F3F7FF',
+    color: dailyColors.ink,
     writingDirection: 'ltr',
     fontVariant: ['tabular-nums'],
   },
-  message: {fontSize: 12, color: '#B7C6D9', lineHeight: 18},
+  message: {
+    flexShrink: 1,
+    fontSize: 13,
+    color: dailyColors.muted,
+    lineHeight: 18,
+  },
   messageRow: {marginTop: 14},
-  comparisonRow: {gap: 8, marginTop: 5},
+  comparisonRow: {gap: 8, marginTop: 15},
   barValue: {
     fontSize: 14,
-    color: '#F3F7FF',
+    color: dailyColors.ink,
     writingDirection: 'ltr',
     fontVariant: ['tabular-nums'],
     fontWeight: '700',
   },
-  caption: {fontSize: 11, color: '#A6B7CC', lineHeight: 17, marginTop: 12},
+  caption: {
+    fontSize: 12,
+    color: dailyColors.muted,
+    lineHeight: 17,
+    marginTop: 4,
+  },
 });

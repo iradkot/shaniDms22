@@ -15,7 +15,7 @@ import {DEFAULT_NIGHT_WINDOW} from 'app/constants/GLUCOSE_WINDOWS';
 import {setAndroidWidgetThresholds} from 'app/services/androidGlucoseLiveSurface';
 import {nativeNightscoutVaultAuthSession} from 'app/services/backend/nativeNightscoutVaultSync';
 import type {NightscoutVaultAuthSession} from 'app/services/backend/nightscoutVaultSynchronizer';
-import {DEFAULT_GLUCOSE_RANGE_THRESHOLDS, isValidGlucoseRangeThresholds} from 'app/modules/settings';
+import {DEFAULT_GLUCOSE_RANGE_THRESHOLDS, glucoseRangeThresholds, isValidGlucoseRangeThresholds} from 'app/modules/settings';
 import type {TrendsRangeThresholds} from 'app/modules/trends';
 
 export type GlucoseSettings = {
@@ -109,12 +109,9 @@ function sanitize(partial: Partial<GlucoseSettings>): GlucoseSettings {
     23,
   );
 
-  const validRanges = isValidGlucoseRangeThresholds({
-    veryLowMaxMgDl: severeHypo,
-    targetMinMgDl: hypo,
-    targetMaxMgDl: hyper,
-    highMaxMgDl: severeHyper,
-  });
+  const validRanges = isValidGlucoseRangeThresholds(
+    glucoseRangeThresholds({severeHypo, hypo, hyper, severeHyper}),
+  );
   const areMealHoursOrdered = breakfastStartHour < lunchStartHour && lunchStartHour < dinnerStartHour;
   return {
     severeHypo: validRanges ? severeHypo : DEFAULT_SETTINGS.severeHypo,

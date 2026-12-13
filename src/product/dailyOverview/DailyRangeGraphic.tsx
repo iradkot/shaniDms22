@@ -1,85 +1,57 @@
 import React from 'react';
-import {View} from 'react-native';
-import Svg, {Circle} from 'react-native-svg';
-import type {TrendsRangeDistribution} from '../../modules/trends';
+import {StyleSheet, View} from 'react-native';
+import {
+  compactGlucoseRanges,
+  type TrendsRangeDistribution,
+} from '../../modules/trends';
 import type {StoredDailyOverviewPreferences} from '../personalization/types';
-import {dailyOverviewCardStyles as styles} from './dailyOverviewCardStyles';
+import {GlucoseRangeRing} from '../ui/GlucoseRangeRing';
+import {glucoseBands} from '../ui/glucoseRangeBands';
 
-export const RANGE_COLORS = [
-  '#FF6C81',
-  '#FFA4AF',
-  '#68DFC7',
-  '#F4C276',
-  '#E19650',
-] as const;
-export const RANGE_KEYS = [
-  'veryLowPercent',
-  'lowPercent',
-  'targetPercent',
-  'highPercent',
-  'veryHighPercent',
-] as const;
-export const RANGE_LABELS = [
-  'veryLow',
-  'low',
-  'target',
-  'high',
-  'veryHigh',
-] as const;
+const colors = {
+  veryLow: '#FF6C81',
+  low: '#FFA4AF',
+  target: '#68DFC7',
+  high: '#F4C276',
+  veryHigh: '#E19650',
+} as const;
+const summaryColors = {
+  low: '#FF8398',
+  target: '#52DFC5',
+  high: '#FFCA6C',
+} as const;
+const summaryLabels = ['low', 'target', 'high'] as const;
+
+export const dailyRangeBands = (ranges: TrendsRangeDistribution) => {
+  const compact = compactGlucoseRanges(ranges);
+  return summaryLabels.map(label => ({
+    label,
+    color: summaryColors[label],
+    percent: compact[`${label}Percent`],
+  }));
+};
+
+export const detailedRangeBands = (ranges: TrendsRangeDistribution) =>
+  glucoseBands(ranges, colors);
+
 export const RangeGraphic = ({
   ranges,
   variant,
   miniature = false,
-  dark = false,
   size = 152,
 }: {
   readonly ranges: TrendsRangeDistribution;
   readonly variant: StoredDailyOverviewPreferences['rangeStyle'];
   readonly miniature?: boolean;
-  readonly dark?: boolean;
   readonly size?: number;
 }) => {
-  const total = RANGE_KEYS.reduce((sum, key) => sum + ranges[key], 0);
   if (variant === 'ring') {
-    const radius = 60;
-    const circumference = 2 * Math.PI * radius;
-    let offset = 0;
     return (
-      <Svg
-        width={miniature ? 38 : size}
-        height={miniature ? 38 : size}
-        viewBox="0 0 152 152"
-        accessibilityElementsHidden
-        importantForAccessibility="no-hide-descendants">
-        <Circle
-          cx={76}
-          cy={76}
-          r={radius}
-          stroke={dark ? '#34445B' : '#E6EEEB'}
-          strokeWidth={14}
-          fill="none"
-        />
-        {RANGE_KEYS.map((key, index) => {
-          const length = total > 0 ? (ranges[key] / total) * circumference : 0;
-          const start = offset;
-          offset += length;
-          return length > 0 ? (
-            <Circle
-              key={key}
-              cx={76}
-              cy={76}
-              r={radius}
-              fill="none"
-              stroke={RANGE_COLORS[index]!}
-              strokeWidth={14}
-              strokeDasharray={`${length} ${circumference}`}
-              strokeDashoffset={-start}
-              rotation={-90}
-              origin="76, 76"
-            />
-          ) : null;
-        })}
-      </Svg>
+      <GlucoseRangeRing
+        bands={dailyRangeBands(ranges)}
+        size={miniature ? 38 : size}
+        separated
+      />
     );
   }
   if (variant === 'bar') {
@@ -88,17 +60,11 @@ export const RangeGraphic = ({
         style={[styles.rangeBar, miniature && styles.miniBar]}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants">
-        {RANGE_KEYS.map((key, index) =>
-          ranges[key] > 0 ? (
+        {dailyRangeBands(ranges).map(band =>
+          band.percent > 0 ? (
             <View
-              key={key}
-              style={[
-                styles.rangeSegment,
-                {
-                  flex: ranges[key],
-                  backgroundColor: RANGE_COLORS[index],
-                },
-              ]}
+              key={band.label}
+              style={{flex: band.percent, backgroundColor: band.color}}
             />
           ) : null,
         )}
@@ -110,12 +76,27 @@ export const RangeGraphic = ({
       style={styles.miniList}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants">
-      {RANGE_COLORS.slice(1, 4).map(color => (
-        <View key={color} style={styles.miniListRow}>
-          <View style={[styles.dot, {backgroundColor: color}]} />
+      {summaryLabels.map(label => (
+        <View key={label} style={styles.miniListRow}>
+          <View style={[styles.dot, {backgroundColor: summaryColors[label]}]} />
           <View style={styles.miniLine} />
         </View>
       ))}
     </View>
   );
 };
+
+const styles = StyleSheet.create({
+  rangeBar: {
+    flexDirection: 'row',
+    height: 15,
+    borderRadius: 8,
+    overflow: 'hidden',
+    backgroundColor: '#E6EEEB',
+  },
+  miniBar: {width: 48, height: 12},
+  miniList: {width: 38, gap: 4},
+  miniListRow: {flexDirection: 'row', alignItems: 'center', gap: 5},
+  miniLine: {height: 3, backgroundColor: '#A7B7C2', flex: 1, borderRadius: 2},
+  dot: {width: 8, height: 8, borderRadius: 4},
+});

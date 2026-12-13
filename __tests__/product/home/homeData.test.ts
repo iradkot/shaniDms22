@@ -4,7 +4,12 @@ import {
   getHomeCompletedWeekPeriod,
   loadHomeWeeklyInsulinData,
 } from 'app/product/home/homeData';
-import {getLocalDayPeriod, moveLocalDay} from 'app/modules/dailyOverview';
+import {
+  buildDailyOverview,
+  getLocalDayPeriod,
+  moveLocalDay,
+} from 'app/modules/dailyOverview';
+import {DEFAULT_DAILY_CGM_INTERVAL_MS} from 'app/modules/trends';
 import type {
   DailyInsulinSourceSummary,
   DailyOverviewSourceSnapshot,
@@ -58,20 +63,80 @@ describe('home dashboard data', () => {
       bolusUnits: 2.25,
       totalUnits: 3.05,
     });
-    expect(data.elapsedCoverage).toEqual({
+    expect(data.overview).toMatchObject({
       validSampleCount: 3,
       expectedSampleCount: 12,
       coveragePercent: 25,
       coverageQuality: 'low',
     });
-    expect(data.overview.coveragePercent).toBeLessThan(
-      data.elapsedCoverage.coveragePercent,
-    );
     expect(data.glucose.glucoseSamples).toHaveLength(3);
     expect(data.glucose.glucoseSegments.map(segment => segment.length)).toEqual(
       [2, 1],
     );
     expect(data.observedPeriod.endMs).toBe(today.startMs + HOUR);
+  });
+
+  it('matches Daily Overview at a cutoff between samples, including stale metadata and excluded readings', () => {
+    const asOfMs = today.startMs + 7 * MINUTE;
+    const source: DailyOverviewSourceSnapshot = {
+      ...emptySnapshot,
+      glucoseFreshness: {
+        kind: 'stale',
+        fetchedAtMs: today.startMs + 6 * MINUTE,
+      },
+      glucoseSamples: [
+        {timestampMs: today.startMs, valueMgDl: 100},
+        {timestampMs: today.startMs + MINUTE, valueMgDl: 601},
+        {timestampMs: today.startMs + 5 * MINUTE, valueMgDl: 210},
+        {timestampMs: asOfMs, valueMgDl: 60},
+      ],
+    };
+    const data = buildHomeTodayData({
+      period: today,
+      observedEndMs: asOfMs,
+      source,
+      thresholds,
+    });
+    expect(data.overview).toEqual(
+      buildDailyOverview({
+        period: today,
+        asOfMs,
+        source,
+        expectedSampleIntervalMs: DEFAULT_DAILY_CGM_INTERVAL_MS,
+        thresholds,
+      }),
+    );
+    expect(data.overview.ranges?.targetPercent).toBe(71.43);
+    expect(data.glucose.glucoseSamples.map(sample => sample.valueMgDl)).toEqual(
+      [100, 210],
+    );
+    expect(data.glucose.period.dayEndMs).toBe(today.endMs);
+  });
+
+  it('counts observed minutes with carry-in rather than treating frequent readings as full coverage', () => {
+    const data = buildHomeTodayData({
+      period: today,
+      observedEndMs: today.startMs + 10 * MINUTE,
+      thresholds,
+      source: {
+        ...emptySnapshot,
+        glucoseSamples: [
+          {timestampMs: today.startMs - 3 * MINUTE, valueMgDl: 100},
+          {timestampMs: today.startMs + 5 * MINUTE, valueMgDl: 210},
+          {timestampMs: today.startMs + 6 * MINUTE, valueMgDl: 220},
+        ],
+      },
+    });
+    expect(data.overview).toMatchObject({
+      validSampleCount: 2,
+      expectedSampleCount: 2,
+      coveragePercent: 70,
+      meanGlucoseMgDl: 215,
+      ranges: {targetPercent: 28.57},
+    });
+    expect(data.glucose.glucoseSamples.map(sample => sample.valueMgDl)).toEqual(
+      [210, 220],
+    );
   });
 
   it('represents exact midnight without an invalid elapsed period or invented insulin', () => {
@@ -85,7 +150,7 @@ describe('home dashboard data', () => {
       },
     });
     expect(data.overview.insulinSummary).toEqual({quality: 'unavailable'});
-    expect(data.elapsedCoverage).toEqual({
+    expect(data.overview).toMatchObject({
       validSampleCount: 0,
       expectedSampleCount: 0,
       coveragePercent: 0,
@@ -122,6 +187,26 @@ describe('home dashboard data', () => {
       }
     },
   );
+
+  it('retains midnight carry-in for the first and subsequent completed days without skewing the mean', () => {
+    const period = getHomeCompletedWeekPeriod(today.startMs);
+    const secondDay = moveLocalDay(period.startMs, 1);
+    const data = buildHomeWeeklyGlucoseData(
+      period,
+      [period.startMs, secondDay].flatMap(start => [
+        {timestampMs: start - 2 * MINUTE, valueMgDl: 100},
+        {timestampMs: start + 3 * MINUTE, valueMgDl: 210},
+      ]),
+      thresholds,
+    );
+    // The second day's carry-in is also a valid late reading of the first day.
+    expect(data.days[0]?.overview.coveragePercent).toBe(0.69);
+    expect(data.days[1]?.overview).toMatchObject({
+      validSampleCount: 1,
+      meanGlucoseMgDl: 210,
+      ranges: {targetPercent: 37.5},
+    });
+  });
 
   it('keeps missing weekly glucose days empty and excludes today', () => {
     const period = getHomeCompletedWeekPeriod(today.startMs);

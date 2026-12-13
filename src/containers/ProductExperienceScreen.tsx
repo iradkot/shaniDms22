@@ -20,6 +20,7 @@ import {GoogleSignin as GoogleIdentity} from '@react-native-google-signin/google
 import type {NavigationProp} from '@react-navigation/native';
 import {useAppLanguage} from 'app/contexts/AppLanguageContext';
 import {useNightscoutConfig} from 'app/contexts/NightscoutConfigContext';
+import {glucoseRangeThresholds} from 'app/modules/settings';
 import {useGlucoseSettings} from 'app/contexts/GlucoseSettingsContext';
 import {useAiSettings} from 'app/contexts/AiSettingsContext';
 import {testLlmConnection} from 'app/services/llm/shaniLlmProxy';
@@ -218,17 +219,16 @@ const ProductExperienceScreen = ({
       }),
     [activeSourceRevision, trendsDataSource],
   );
+  const glucoseThresholds = useMemo(
+    () => glucoseRangeThresholds(glucoseSettings),
+    [glucoseSettings],
+  );
   const dailyOverviewRuntime = useMemo(
     () => ({
       dataSource: dailyOverviewDataSource,
-      thresholds: {
-        veryLowMaxMgDl: glucoseSettings.severeHypo,
-        targetMinMgDl: glucoseSettings.hypo,
-        targetMaxMgDl: glucoseSettings.hyper,
-        highMaxMgDl: glucoseSettings.severeHyper,
-      },
+      thresholds: glucoseThresholds,
     }),
-    [dailyOverviewDataSource, glucoseSettings],
+    [dailyOverviewDataSource, glucoseThresholds],
   );
   const activeJournalWorkspace =
     journal.status === 'ready' ? journal.workspace : undefined;
@@ -240,29 +240,20 @@ const ProductExperienceScreen = ({
             ...(activeJournalWorkspace === undefined
               ? {}
               : {journal: activeJournalWorkspace}),
-            thresholds: {
-              targetMinMgDl: glucoseSettings.hypo,
-              targetMaxMgDl: glucoseSettings.hyper,
-            },
+            thresholds: glucoseThresholds,
           })
         : undefined,
     [
       activeProfile,
       activeJournalWorkspace,
-      glucoseSettings.hyper,
-      glucoseSettings.hypo,
+      glucoseThresholds,
       trendsDataSource,
     ],
   );
   const trendsRuntime = useMemo(
     () => ({
       dataSource: trendsDataSource,
-      thresholds: {
-        veryLowMaxMgDl: glucoseSettings.severeHypo,
-        targetMinMgDl: glucoseSettings.hypo,
-        targetMaxMgDl: glucoseSettings.hyper,
-        highMaxMgDl: glucoseSettings.severeHyper,
-      },
+      thresholds: glucoseThresholds,
       ...(therapyContextDataSource === undefined
         ? {}
         : {
@@ -271,7 +262,7 @@ const ProductExperienceScreen = ({
             },
           }),
     }),
-    [glucoseSettings, therapyContextDataSource, trendsDataSource],
+    [glucoseThresholds, therapyContextDataSource, trendsDataSource],
   );
   const opaqueNightscoutSourceId =
     activeJournalWorkspace?.scope.nightscoutSourceId ??
@@ -388,14 +379,9 @@ const ProductExperienceScreen = ({
   const previousDaySummaryRuntime = useMemo(
     () => ({
       dataSource: previousDaySummaryDataSource,
-      thresholds: {
-        veryLowMaxMgDl: glucoseSettings.severeHypo,
-        targetMinMgDl: glucoseSettings.hypo,
-        targetMaxMgDl: glucoseSettings.hyper,
-        highMaxMgDl: glucoseSettings.severeHyper,
-      },
+      thresholds: glucoseThresholds,
     }),
-    [glucoseSettings, previousDaySummaryDataSource],
+    [glucoseThresholds, previousDaySummaryDataSource],
   );
   const similarEventsRuntime = useMemo(
     () => ({
@@ -415,11 +401,11 @@ const ProductExperienceScreen = ({
         },
       },
       thresholds: {
-        lowBelowMgDl: glucoseSettings.hypo,
-        highAboveMgDl: glucoseSettings.hyper,
+        lowBelowMgDl: glucoseThresholds.targetMinMgDl,
+        highAboveMgDl: glucoseThresholds.targetMaxMgDl,
       },
     }),
-    [glucoseSettings.hyper, glucoseSettings.hypo, trendsDataSource],
+    [glucoseThresholds, trendsDataSource],
   );
   const loopChangesDataSource = useMemo(
     () =>
@@ -434,14 +420,9 @@ const ProductExperienceScreen = ({
   const loopChangesRuntime = useMemo(
     () => ({
       dataSource: loopChangesDataSource,
-      thresholds: {
-        veryLowMaxMgDl: glucoseSettings.severeHypo,
-        targetMinMgDl: glucoseSettings.hypo,
-        targetMaxMgDl: glucoseSettings.hyper,
-        highMaxMgDl: glucoseSettings.severeHyper,
-      },
+      thresholds: glucoseThresholds,
     }),
-    [glucoseSettings, loopChangesDataSource],
+    [glucoseThresholds, loopChangesDataSource],
   );
   // E2E builds exercise the native editor with a local workspace and no account.
   const alertWorkspaceId =
@@ -670,12 +651,7 @@ const ProductExperienceScreen = ({
         ...(glucoseSettingsLoaded
           ? {
               glucoseRanges: {
-                thresholds: {
-                  veryLowMaxMgDl: glucoseSettings.severeHypo,
-                  targetMinMgDl: glucoseSettings.hypo,
-                  targetMaxMgDl: glucoseSettings.hyper,
-                  highMaxMgDl: glucoseSettings.severeHyper,
-                },
+                thresholds: glucoseThresholds,
                 save: saveGlucoseRanges,
               },
             }
@@ -728,7 +704,7 @@ const ProductExperienceScreen = ({
     aiCredentialConfigured,
     aiSettings.enabled,
     firebaseUser,
-    glucoseSettings,
+    glucoseThresholds,
     glucoseSettingsLoaded,
     saveGlucoseRanges,
     journal.status,

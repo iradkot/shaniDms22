@@ -1,5 +1,16 @@
+import {MINIMUM_ADEQUATE_COVERAGE_PERCENT} from '../../modules/trends';
+
 export const DAILY_OVERVIEW_COPY = {
   en: {
+    returnToday: 'Go to today',
+    elapsedCoverage:
+      'Coverage measures time with glucose data, independent of the reading count.',
+    validReadings: 'Valid readings',
+    expectedReadings: 'Expected readings',
+    updated: 'Updated',
+    partialBasal: 'Partial basal records',
+    detailsCompare: 'Details & comparison',
+    close: 'Close',
     title: 'Daily overview',
     subtitle: 'Your day, at a glance.',
     previous: 'Previous',
@@ -12,8 +23,8 @@ export const DAILY_OVERVIEW_COPY = {
     readings: 'readings',
     excluded: 'excluded',
     duplicates: 'duplicates removed',
-    coverageAdequate: 'Coverage is at least 70% for this day.',
-    coverageLow: 'Coverage is below 70% for this day.',
+    coverageAdequate: `Coverage is at least ${MINIMUM_ADEQUATE_COVERAGE_PERCENT}% for this day.`,
+    coverageLow: `Coverage is below ${MINIMUM_ADEQUATE_COVERAGE_PERCENT}% for this day.`,
     noGlucose: 'No valid glucose readings are available for this day.',
     ranges: 'Time in range',
     veryLow: 'Very low',
@@ -95,6 +106,15 @@ export const DAILY_OVERVIEW_COPY = {
     noData: 'No data',
   },
   he: {
+    returnToday: 'חזרה להיום',
+    elapsedCoverage:
+      'הכיסוי נמדד לפי משך הזמן עם נתוני סוכר, גם כשמספר הקריאות שונה מהצפוי.',
+    validReadings: 'קריאות תקינות',
+    expectedReadings: 'קריאות צפויות',
+    updated: 'עודכן',
+    partialBasal: 'תיעוד בזאל חלקי',
+    detailsCompare: 'פירוט והשוואה',
+    close: 'סגירה',
     title: 'מבט יומי',
     subtitle: 'היום שלך, במבט אחד.',
     previous: 'הקודם',
@@ -107,8 +127,8 @@ export const DAILY_OVERVIEW_COPY = {
     readings: 'קריאות',
     excluded: 'הוחרגו',
     duplicates: 'כפילויות הוסרו',
-    coverageAdequate: 'הכיסוי ביום הזה הוא לפחות 70%.',
-    coverageLow: 'הכיסוי ביום הזה נמוך מ־70%.',
+    coverageAdequate: `הכיסוי ביום הזה הוא לפחות ${MINIMUM_ADEQUATE_COVERAGE_PERCENT}%.`,
+    coverageLow: `הכיסוי ביום הזה נמוך מ־${MINIMUM_ADEQUATE_COVERAGE_PERCENT}%.`,
     noGlucose: 'אין קריאות סוכר תקינות זמינות ליום הזה.',
     ranges: 'זמן בטווח',
     veryLow: 'נמוך מאוד',

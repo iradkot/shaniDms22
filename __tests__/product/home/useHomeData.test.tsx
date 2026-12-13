@@ -268,7 +268,7 @@ describe('home data request lifecycle', () => {
     );
     expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenCalledTimes(1);
     expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenCalledWith({
-      startMs: new Date(2026, 8, 1).getTime(),
+      startMs: new Date(2026, 8, 1).getTime() - 5 * MINUTE,
       endMs: midnight,
     });
     expect(state.today.kind).toBe('ready');
@@ -474,7 +474,7 @@ describe('home data request lifecycle', () => {
       },
     });
     expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenLastCalledWith({
-      startMs: new Date(2026, 8, 2).getTime(),
+      startMs: new Date(2026, 8, 2).getTime() - 5 * MINUTE,
       endMs: nextMidnight,
     });
   });

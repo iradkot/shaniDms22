@@ -17,6 +17,7 @@ import {
   buildDailyInsulinComparison,
   getDailyInsulinComparisonWindows,
 } from '../src/modules/dailyOverview';
+import {DEFAULT_DAILY_CGM_INTERVAL_MS} from '../src/modules/trends';
 import './styles.css';
 
 const key = 'shani.daily-overview.development-preview';
@@ -36,6 +37,15 @@ const fixtureInsulin = (
   const scenario = scenarioName();
   if (scenario === 'empty') {
     return {quality: 'unavailable'};
+  }
+  if (scenario === 'estimated-basal') {
+    return {
+      quality: 'partial',
+      basalUnits: 2.1,
+      estimatedBasalUnits: 6.25,
+      basalCoveredMs: durationMs * 0.32,
+      basalCoveragePercent: 32,
+    };
   }
   const bolusUnits =
     historicalIndex === undefined ? 5.1 : 4.8 + historicalIndex * 0.2;
@@ -68,21 +78,25 @@ const source: DailyOverviewDataSource = {
       Math.min(period.endMs, options?.asOfMs ?? now()) - period.startMs,
     );
     return {
+      glucoseFreshness:
+        scenario === 'empty'
+          ? {kind: 'unknown'}
+          : {kind: scenario === 'cached' ? 'stale' : 'fresh', fetchedAtMs: now()},
       glucoseSamples:
         scenario === 'empty'
           ? []
           : Array.from(
-              {length: Math.ceil(durationMs / (5 * 60 * 1000))},
+              {length: Math.ceil(durationMs / DEFAULT_DAILY_CGM_INTERVAL_MS)},
               (_, index) => ({
-                timestampMs: period.startMs + index * 5 * 60 * 1000,
+                timestampMs: period.startMs + index * DEFAULT_DAILY_CGM_INTERVAL_MS,
                 valueMgDl:
                   index < 6
                     ? 48
                     : index < 14
                     ? 64
-                    : index < 264
+                    : index < 114
                     ? 118 + Math.round(Math.sin(index / 18) * 28)
-                    : index < 280
+                    : index < 125
                     ? 195
                     : 265,
               }),

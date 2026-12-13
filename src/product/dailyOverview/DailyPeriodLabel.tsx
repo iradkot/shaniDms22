@@ -1,6 +1,10 @@
 import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import type {DailyOverviewPeriod} from '../../modules/dailyOverview';
+import {
+  dailyColors,
+  dailyOverviewCardStyles as card,
+} from './dailyOverviewCardStyles';
 import type {DestinationLocale} from '../destinations';
 import {
   formatDailyDate,
@@ -28,8 +32,10 @@ export const DailyPeriodLabel = ({
     accessible
     accessibilityLabel={formatDailyPeriodLabel(period, dayLabel, dateRange)}
     testID={testID}
-    style={[styles.badge, locale === 'he' && styles.reverse]}>
-    <Text style={[styles.day, locale === 'he' && styles.rtl]}>{dayLabel}</Text>
+    style={[styles.badge, locale === 'he' && card.reverse]}>
+    <Text style={[styles.day, locale === 'he' && card.rtlText]}>
+      {dayLabel}
+    </Text>
     <Text style={styles.numeric}>
       {dateRange
         ? formatDailyDateRange(dateRange)
@@ -45,19 +51,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: '#24354C',
-    marginTop: 10,
   },
-  reverse: {flexDirection: 'row-reverse'},
-  day: {fontSize: 13, fontWeight: '700', color: '#F3F7FF'},
+  day: {fontSize: 13, fontWeight: '700', color: dailyColors.muted},
   numeric: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#D7E3F3',
+    color: dailyColors.muted,
     writingDirection: 'ltr',
   },
-  rtl: {writingDirection: 'rtl', textAlign: 'right'},
 });

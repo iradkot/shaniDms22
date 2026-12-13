@@ -1,94 +1,87 @@
-import React from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import React, {useState} from 'react';
+import {Pressable, StyleSheet, Text, View} from 'react-native';
 import type {
   DailyInsulinComparisonPresentation,
   DailyOverview,
 } from '../../modules/dailyOverview';
 import type {DestinationLocale} from '../destinations';
 import {DAILY_OVERVIEW_COPY} from './copy';
-import {DailyInsulinComparison} from './DailyInsulinComparison';
-import {DailyPeriodLabel} from './DailyPeriodLabel';
-import {INSULIN_COLORS, InsulinSplitGraphic} from './DailyInsulinGraphics';
+import {DailyDetailsSheet} from './DailyDetailsSheet';
+import {DailyIcon} from './DailyIcon';
+import {DailyInsulinDetails} from './DailyInsulinDetails';
+import {INSULIN_ACCENT, InsulinSplitGraphic} from './DailyInsulinGraphics';
+import {DailyMetrics} from './DailyMetrics';
+import {
+  dailyColors,
+  dailyOverviewCardStyles as card,
+} from './dailyOverviewCardStyles';
 import {
   formatBasalCoverage,
   formatInsulinUnits,
   recordedInsulinDisplay,
 } from './dailyOverviewPresentation';
 
-const InsulinComponent = ({
-  kind,
-  amount,
-  estimatedAmount,
+const dose = (
+  id: string,
+  label: string,
+  amount: number | undefined,
+  missingLabel?: string,
+  percent?: number,
+) => ({
+  id,
+  label,
+  value: amount === undefined ? '—' : formatInsulinUnits(amount),
+  missing: amount === undefined ? missingLabel : undefined,
   percent,
-  complete,
-  coverage,
-  locale,
-}: {
-  readonly kind: 'basal' | 'bolus';
-  readonly amount: number | undefined;
-  readonly estimatedAmount: number | undefined;
-  readonly percent: number | undefined;
-  readonly complete: boolean;
-  readonly coverage: number | undefined;
-  readonly locale: DestinationLocale;
-}) => {
+  testID: `daily-overview-insulin-${id}`,
+});
+
+/** The summary and expanded rows use the same labels, amounts and rounding. */
+const insulinRows = (
+  display: ReturnType<typeof recordedInsulinDisplay>,
+  locale: DestinationLocale,
+) => {
   const copy = DAILY_OVERVIEW_COPY[locale];
-  const align = locale === 'he' && styles.rtl;
-  const showEstimate = kind === 'basal' && estimatedAmount !== undefined;
-  return (
-    <View style={styles.part}>
-      <Text style={[styles.partLabel, {color: INSULIN_COLORS[kind]}, align]}>
-        {showEstimate ? copy.estimatedBasal : copy[kind]}
-      </Text>
-      <Text
-        testID={
-          showEstimate
-            ? 'daily-overview-insulin-estimated-basal'
-            : `daily-overview-insulin-${kind}`
-        }
-        style={styles.amount}>
-        {showEstimate
-          ? formatInsulinUnits(estimatedAmount)
-          : amount === undefined
-          ? '—'
-          : formatInsulinUnits(amount)}
-      </Text>
-      {showEstimate ? (
-        <View style={styles.recordedPart}>
-          <Text style={[styles.note, align]}>{copy.recordedBasal}</Text>
-          <Text
-            testID="daily-overview-insulin-basal"
-            style={styles.recordedAmount}
-            accessibilityLabel={`${copy.recordedBasal}: ${
-              amount === undefined ? '—' : formatInsulinUnits(amount)
-            }`}>
-            {amount === undefined ? '—' : formatInsulinUnits(amount)}
-          </Text>
-        </View>
-      ) : null}
-      {percent !== undefined ? (
-        <Text
-          testID={`daily-overview-insulin-${kind}-percent`}
-          style={[styles.percent, {color: INSULIN_COLORS[kind]}]}>
-          {percent}%
-        </Text>
-      ) : null}
-      {!complete ? (
-        <Text style={[styles.note, align]}>
-          {amount === undefined
-            ? kind === 'basal'
-              ? copy.basalUnknown
-              : copy.componentUnknown
-            : copy.recordedSubtotal}
-        </Text>
-      ) : null}
-      {kind === 'basal' && !complete && coverage !== undefined ? (
-        <Text style={[styles.note, align]}>
-          {formatBasalCoverage(coverage)} {copy.basalCoverage}
-        </Text>
-      ) : null}
-    </View>
+  const {primary, hasTotal, showEstimatedBasal} = display;
+  const main =
+    primary && (hasTotal || primary.id === 'recorded-subtotal')
+      ? dose(primary.id, copy[primary.label], primary.value)
+      : undefined;
+  const basal = dose(
+    'basal',
+    showEstimatedBasal || !display.basalComplete
+      ? copy.recordedBasal
+      : copy.basal,
+    display.basal,
+    copy.basalUnknown,
+    display.basalPercent,
   );
+  const bolus =
+    primary?.id === 'recorded-bolus'
+      ? dose(primary.id, copy[primary.label], primary.value)
+      : dose(
+          'bolus',
+          copy.bolus,
+          display.bolus,
+          copy.componentUnknown,
+          display.bolusPercent,
+        );
+  const rows = [
+    ...(main ? [main] : []),
+    ...(showEstimatedBasal
+      ? [dose('estimated-basal', copy.estimatedBasal, display.estimatedBasal)]
+      : []),
+    basal,
+    bolus,
+  ];
+  // When an estimated total is shown, its two parts must share its basis.
+  const highlight = primary?.id === 'recorded-basal' ? 'basal' : primary?.id;
+  const summary = rows
+    .filter(item => !(hasTotal && showEstimatedBasal && item.id === 'basal'))
+    .map(item =>
+      item.id === highlight ? {...item, color: INSULIN_ACCENT} : item,
+    );
+  return {rows, summary};
 };
 
 export const DailyInsulinCard = ({
@@ -102,192 +95,127 @@ export const DailyInsulinCard = ({
   readonly comparison?: DailyInsulinComparisonPresentation | undefined;
   readonly compact?: boolean;
 }) => {
+  const [expanded, setExpanded] = useState(false);
   const copy = DAILY_OVERVIEW_COPY[locale];
   const rtl = locale === 'he';
-  const align = rtl && styles.rtl;
-  const row = [styles.row, rtl && styles.reverse];
+  const align = rtl && card.rtlText;
+  const row = [card.row, rtl && card.reverse];
   const insulin = recordedInsulinDisplay(overview.insulinSummary);
-  const {primary, hasTotal, showEstimatedBasal, split} = insulin;
-  const primaryLabel = primary && copy[primary.label];
+  const {primary, hasTotal, split} = insulin;
   if (compact) {
     return (
       <View style={row}>
         {split ? (
           <InsulinSplitGraphic insulin={split} miniature rtl={rtl} />
         ) : null}
-        <Text style={styles.compactValue}>
+        <Text style={[card.compactValue, align]}>
           {!hasTotal && primary?.id !== 'estimated-basal'
             ? copy.totalUnavailable
             : primary
-            ? `${primaryLabel} · ${formatInsulinUnits(primary.value)}`
+            ? `${copy[primary.label]} · ${formatInsulinUnits(primary.value)}`
             : copy.noData}
         </Text>
       </View>
     );
   }
+  const {rows, summary} = insulinRows(insulin, locale);
+  const partial = Boolean(primary && !insulin.basalComplete);
   return (
-    <View style={styles.card}>
-      <Text accessibilityRole="header" style={[styles.title, align]}>
-        {copy.insulin}
-      </Text>
-      <DailyPeriodLabel
-        period={overview.observedPeriod ?? overview.period}
-        dayLabel={overview.isPartialDay ? copy.today : copy.comparisonDay}
-        locale={locale}
-        testID="daily-overview-insulin-period"
-      />
-      <View testID="daily-overview-insulin-metrics">
-        {!hasTotal ? (
-          <View style={[row, styles.hero]}>
-            <Text style={[styles.heroLabel, align]}>
-              {copy.totalUnavailable}
-            </Text>
-            <Text
-              style={styles.total}
-              testID="daily-overview-insulin-unavailable-total">
-              —
-            </Text>
-          </View>
-        ) : null}
-        {primary?.id === 'estimated-basal' ? null : primary ? (
-          <View style={[row, hasTotal && styles.hero]}>
-            <Text style={[styles.heroLabel, align]}>{primaryLabel}</Text>
-            <Text
-              style={[
-                hasTotal ? styles.total : styles.note,
-                primary.id === 'recorded-bolus' && styles.bolus,
-              ]}
-              testID={`daily-overview-insulin-${primary.id}`}>
-              {formatInsulinUnits(primary.value)}
-            </Text>
-          </View>
-        ) : (
-          <Text style={[styles.note, styles.unavailable, align]}>
-            {insulin.basal === undefined
-              ? copy.insulinUnavailable
-              : copy.recordedSubtotal}
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint={copy.detailsCompare}
+        accessibilityState={{expanded}}
+        testID="daily-overview-insulin-details"
+        style={({pressed}) => [
+          card.card,
+          styles.body,
+          pressed && styles.pressed,
+        ]}
+        onPress={() => setExpanded(true)}>
+        <View style={row}>
+          <DailyIcon name="insulin" locale={locale} color={INSULIN_ACCENT} />
+          <Text
+            accessibilityRole="header"
+            style={[card.title, styles.title, align]}>
+            {copy.insulin}
           </Text>
-        )}
-        {split ? (
-          <View
-            accessible
-            accessibilityLabel={
-              primary?.value === 0
-                ? copy.noRatio
-                : `${primaryLabel}: ${copy.basal} ${formatInsulinUnits(
-                    split.basalUnits,
-                  )}, ${copy.bolus} ${formatInsulinUnits(split.bolusUnits)}`
-            }>
-            <InsulinSplitGraphic insulin={split} rtl={rtl} />
-          </View>
-        ) : null}
-        <View style={[row, styles.parts]}>
-          <InsulinComponent
-            kind="basal"
-            amount={insulin.basal}
-            estimatedAmount={
-              showEstimatedBasal ? insulin.estimatedBasal : undefined
-            }
-            percent={insulin.basalPercent}
-            complete={insulin.basalComplete}
-            coverage={insulin.basalCoveragePercent}
+          <Text
+            style={[card.small, styles.meta, hasTotal && styles.link, align]}>
+            {hasTotal ? copy.detailsCompare : copy.totalUnavailable}
+          </Text>
+          <DailyIcon
+            name="forward"
             locale={locale}
-          />
-          <InsulinComponent
-            kind="bolus"
-            amount={insulin.bolus}
-            estimatedAmount={undefined}
-            percent={insulin.bolusPercent}
-            complete={insulin.bolus !== undefined}
-            coverage={undefined}
-            locale={locale}
+            color={dailyColors.muted}
+            size={16}
           />
         </View>
-        {showEstimatedBasal ? (
-          <View style={styles.estimate}>
-            {insulin.subtotal !== undefined ? (
-              <Text
-                testID="daily-overview-insulin-estimate-recorded-subtotal"
-                style={[styles.note, align]}>
-                {copy.recordedSubtotal}: {formatInsulinUnits(insulin.subtotal)}
+        {primary ? (
+          <View testID="daily-overview-insulin-metrics">
+            <DailyMetrics locale={locale} items={summary} />
+          </View>
+        ) : (
+          <Text style={[card.small, align]}>{copy.insulinUnavailable}</Text>
+        )}
+        {partial ? (
+          <View style={[row, styles.footer]}>
+            <View style={[row, styles.hint]}>
+              <DailyIcon
+                name="info"
+                locale={locale}
+                color={dailyColors.warning}
+                size={15}
+              />
+              <Text style={[card.small, styles.warning, align]}>
+                {insulin.basal === undefined
+                  ? copy.basalUnknown
+                  : copy.partialBasal}
+              </Text>
+              {insulin.basalCoveragePercent !== undefined ? (
+                <Text style={[card.small, styles.warning, card.ltrText]}>
+                  {formatBasalCoverage(insulin.basalCoveragePercent)}
+                </Text>
+              ) : null}
+            </View>
+            {!hasTotal ? (
+              <Text style={[card.small, styles.link, align]}>
+                {copy.detailsCompare}
               </Text>
             ) : null}
-            <Text style={[styles.note, align]}>{copy.estimateNote}</Text>
           </View>
         ) : null}
-        {insulin.total === undefined ? (
-          <Text style={[styles.incomplete, align]}>
-            {!showEstimatedBasal ? copy.subtotalNote : copy.totalIncomplete}
-          </Text>
-        ) : insulin.total === 0 ? (
-          <Text style={[styles.note, align]}>{copy.noRatio}</Text>
-        ) : null}
-        <DailyInsulinComparison
-          today={overview.insulinSummary}
-          period={overview.period}
-          observedPeriod={overview.observedPeriod ?? overview.period}
-          comparison={comparison}
+      </Pressable>
+      <DailyDetailsSheet
+        locale={locale}
+        title={copy.insulin}
+        visible={expanded}
+        onClose={() => setExpanded(false)}>
+        <DailyInsulinDetails
           locale={locale}
+          overview={overview}
+          insulin={insulin}
+          rows={rows}
+          comparison={comparison}
         />
-      </View>
-    </View>
+      </DailyDetailsSheet>
+    </>
   );
 };
 
 const styles = StyleSheet.create({
-  card: {
-    backgroundColor: '#111D2D',
-    borderColor: '#34445B',
-    borderWidth: 1,
-    borderRadius: 22,
-    padding: 18,
+  body: {paddingVertical: 14},
+  pressed: {opacity: 0.82},
+  title: {flex: 1},
+  meta: {flexShrink: 1},
+  link: {fontWeight: '700', color: dailyColors.teal},
+  footer: {
+    borderTopColor: dailyColors.line,
+    borderTopWidth: 1,
+    paddingTop: 9,
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
   },
-  title: {fontSize: 17, fontWeight: '700', color: '#F3F7FF'},
-  row: {flexDirection: 'row', alignItems: 'center', gap: 10},
-  reverse: {flexDirection: 'row-reverse'},
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  hero: {marginVertical: 18, flexWrap: 'wrap'},
-  heroLabel: {flex: 1, fontSize: 14, color: '#D7E3F3'},
-  total: {
-    fontSize: 38,
-    fontWeight: '800',
-    color: '#F3F7FF',
-    writingDirection: 'ltr',
-    fontVariant: ['tabular-nums'],
-  },
-  bolus: {color: INSULIN_COLORS.bolus},
-  parts: {alignItems: 'stretch', marginTop: 12},
-  part: {
-    flex: 1,
-    minWidth: 0,
-    padding: 12,
-    borderRadius: 15,
-    backgroundColor: '#1B2A3E',
-    gap: 7,
-  },
-  partLabel: {fontSize: 13, fontWeight: '700'},
-  amount: {
-    fontSize: 23,
-    fontWeight: '700',
-    color: '#F3F7FF',
-    writingDirection: 'ltr',
-  },
-  percent: {fontSize: 18, fontWeight: '700', writingDirection: 'ltr'},
-  note: {fontSize: 12, lineHeight: 18, color: '#A6B7CC'},
-  recordedPart: {gap: 2},
-  recordedAmount: {
-    fontSize: 12,
-    lineHeight: 18,
-    color: '#A6B7CC',
-    writingDirection: 'ltr',
-  },
-  unavailable: {marginTop: 16},
-  incomplete: {fontSize: 12, lineHeight: 19, color: '#F4C276', marginTop: 12},
-  estimate: {marginTop: 12, gap: 4},
-  compactValue: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#344F62',
-    flexShrink: 1,
-  },
+  hint: {gap: 5, justifyContent: 'flex-start', flexShrink: 1, flexWrap: 'wrap'},
+  warning: {color: dailyColors.warning, flexShrink: 1},
 });

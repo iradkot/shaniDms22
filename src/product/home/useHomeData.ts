@@ -4,7 +4,10 @@ import {
   localDayStart,
   type DailyInsulinComparisonPresentation,
 } from '../../modules/dailyOverview';
-import type {TrendsRangeThresholds} from '../../modules/trends';
+import {
+  DEFAULT_DAILY_CGM_INTERVAL_MS,
+  type TrendsRangeThresholds,
+} from '../../modules/trends';
 import {
   buildHomeTodayData,
   buildHomeWeeklyGlucoseData,
@@ -202,7 +205,11 @@ export const useHomeData = (input: UseHomeDataInput): HomeDataState => {
       if (!trends) {
         throw new Error('The glucose source is unavailable.');
       }
-      const samples = await trends.loadGlucoseSamples(weekPeriod);
+      // Include the same midnight carry-in as a single daily read.
+      const samples = await trends.loadGlucoseSamples({
+        startMs: weekPeriod.startMs - DEFAULT_DAILY_CGM_INTERVAL_MS,
+        endMs: weekPeriod.endMs,
+      });
       return buildHomeWeeklyGlucoseData(weekPeriod, samples, thresholds);
     }, [trends, weekPeriod, thresholds]);
 

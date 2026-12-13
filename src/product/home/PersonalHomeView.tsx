@@ -439,7 +439,6 @@ function HomeSession({
                   locale={locale}
                   nowMs={nowMs}
                   preferences={preferences}
-                  thresholds={thresholds}
                   {...data}
                   chatReady={chatReady}
                   onOpen={onOpenWidget}

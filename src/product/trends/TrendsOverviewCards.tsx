@@ -7,7 +7,8 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import Svg, {Circle} from 'react-native-svg';
+import {GlucoseRangeRing} from '../ui/GlucoseRangeRing';
+import {glucoseBands, glucoseRangeLabels} from '../ui/glucoseRangeBands';
 import type {
   MatchedPeriodComparison,
   TrendsRangeDistribution,
@@ -17,13 +18,13 @@ import type {DestinationLocale} from '../destinations';
 import type {TrendsDaySummary} from './buildDailyTrends';
 import {TRENDS_OVERVIEW_COPY} from './trendsOverviewCopy';
 
-const BANDS = [
-  {key: 'veryLowPercent', label: 'veryLow', color: '#C33E46'},
-  {key: 'lowPercent', label: 'low', color: '#EE9143'},
-  {key: 'targetPercent', label: 'target', color: '#169C79'},
-  {key: 'highPercent', label: 'high', color: '#D7A51F'},
-  {key: 'veryHighPercent', label: 'veryHigh', color: '#9266CB'},
-] as const;
+const colors = {
+  veryLow: '#C33E46',
+  low: '#EE9143',
+  target: '#169C79',
+  high: '#D7A51F',
+  veryHigh: '#9266CB',
+} as const;
 
 export const formatTrendValue = (value: number): string =>
   String(Number(value.toFixed(2)));
@@ -40,14 +41,6 @@ export const trendsDateLabel = (
     timeZone: 'UTC',
   }).format(new Date(timestampMs + offsetMinutes * 60 * 1000));
 
-const rangeThresholdLabels = (thresholds: TrendsRangeThresholds) => [
-  `<${thresholds.veryLowMaxMgDl}`,
-  `${thresholds.veryLowMaxMgDl}–<${thresholds.targetMinMgDl}`,
-  `${thresholds.targetMinMgDl}–${thresholds.targetMaxMgDl}`,
-  `>${thresholds.targetMaxMgDl}–${thresholds.highMaxMgDl}`,
-  `>${thresholds.highMaxMgDl}`,
-];
-
 const RangeLegend = ({
   ranges,
   thresholds,
@@ -59,18 +52,20 @@ const RangeLegend = ({
 }) => {
   const copy = TRENDS_OVERVIEW_COPY[locale];
   const rtl = locale === 'he';
-  const thresholdLabels = rangeThresholdLabels(thresholds);
+  const thresholdLabels = glucoseRangeLabels(thresholds);
   return (
     <View style={styles.legend}>
-      {BANDS.map((band, index) => (
-        <View key={band.key} style={[styles.legendRow, rtl && styles.reverse]}>
+      {glucoseBands(ranges, colors).map(band => (
+        <View
+          key={band.label}
+          style={[styles.legendRow, rtl && styles.reverse]}>
           <View style={[styles.dot, {backgroundColor: band.color}]} />
           <Text style={[styles.legendLabel, rtl && styles.rtlText]}>
             {copy[band.label]}
           </Text>
-          <Text style={styles.threshold}>{thresholdLabels[index]}</Text>
+          <Text style={styles.threshold}>{thresholdLabels[band.label]}</Text>
           <Text style={styles.legendValue}>
-            {formatTrendValue(ranges[band.key])}%
+            {formatTrendValue(band.percent)}%
           </Text>
         </View>
       ))}
@@ -90,9 +85,6 @@ export const TrendsRangeCard = ({
 }) => {
   const copy = TRENDS_OVERVIEW_COPY[locale];
   const rtl = locale === 'he';
-  const circumference = 2 * Math.PI * 59;
-  const total = BANDS.reduce((sum, band) => sum + ranges[band.key], 0);
-  let offset = 0;
   return (
     <View style={styles.card} testID="trends-overview-ranges">
       <View style={[styles.row, rtl && styles.reverse]}>
@@ -105,42 +97,7 @@ export const TrendsRangeCard = ({
       </View>
       <View style={[styles.hero, rtl && styles.reverse]}>
         <View style={styles.ring} testID="trends-overview-range-ring">
-          <Svg
-            width={150}
-            height={150}
-            viewBox="0 0 150 150"
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants">
-            <Circle
-              cx={75}
-              cy={75}
-              r={59}
-              stroke="#E5EFEB"
-              strokeWidth={14}
-              fill="none"
-            />
-            {BANDS.map(band => {
-              const length =
-                total > 0 ? (ranges[band.key] / total) * circumference : 0;
-              const start = offset;
-              offset += length;
-              return length > 0 ? (
-                <Circle
-                  key={band.key}
-                  cx={75}
-                  cy={75}
-                  r={59}
-                  stroke={band.color}
-                  strokeWidth={14}
-                  fill="none"
-                  strokeDasharray={`${length} ${circumference}`}
-                  strokeDashoffset={-start}
-                  rotation={-90}
-                  origin="75, 75"
-                />
-              ) : null;
-            })}
-          </Svg>
+          <GlucoseRangeRing bands={glucoseBands(ranges, colors)} size={150} />
           <View style={styles.ringCenter}>
             <Text style={styles.heroPercent} testID="trends-overview-tir">
               {formatTrendValue(ranges.targetPercent)}%
@@ -153,7 +110,7 @@ export const TrendsRangeCard = ({
             {copy.targetRange}
           </Text>
           <Text style={[styles.targetThreshold, rtl && styles.alignRight]}>
-            {thresholds.targetMinMgDl}–{thresholds.targetMaxMgDl}
+            {glucoseRangeLabels(thresholds).target}
           </Text>
           <Text style={[styles.small, rtl && styles.alignRight]}>mg/dL</Text>
           <Text style={[styles.readingsNote, rtl && styles.rtlText]}>

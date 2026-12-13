@@ -39,6 +39,13 @@ const comparison = (
     totalUnits,
   },
 });
+const openInsulin = (tree: renderer.ReactTestRenderer) => {
+  act(() =>
+    tree.root
+      .findByProps({testID: 'daily-overview-insulin-details'})
+      .props.onPress(),
+  );
+};
 const insulinProps = (tree: renderer.ReactTestRenderer) =>
   tree.root
     .findAllByType(DailyOverviewCard)
@@ -73,6 +80,10 @@ describe('daily comparison loading', () => {
     ).toBeGreaterThan(0);
     expect(insulinProps(tree).insulinComparison.status).toBe('loading');
     expect(
+      tree.root.findAllByProps({testID: 'daily-overview-comparison-loading'}),
+    ).toHaveLength(0);
+    openInsulin(tree);
+    expect(
       tree.root.findAllByProps({testID: 'daily-overview-comparison-loading'})
         .length,
     ).toBeGreaterThan(0);
@@ -87,6 +98,15 @@ describe('daily comparison loading', () => {
       history.resolve(comparison(11));
     });
     expect(insulinProps(tree).insulinComparison.yesterday.totalUnits).toBe(11);
+    expect(
+      tree.root.findAllByProps({testID: 'daily-overview-comparison-loading'}),
+    ).toHaveLength(0);
+    expect(
+      tree.root.findByProps({testID: 'daily-overview-insulin-delta'}).props
+        .children,
+    ).toBe('+1 U');
+    expect(loadDailyOverview).toHaveBeenCalledTimes(1);
+    expect(loadDailyInsulinComparison).toHaveBeenCalledTimes(1);
     act(() => tree.unmount());
   });
 
@@ -111,6 +131,7 @@ describe('daily comparison loading', () => {
     });
     expect(insulinProps(tree).overview.insulinSummary.totalUnits).toBe(12);
     expect(insulinProps(tree).insulinComparison.status).toBe('unavailable');
+    openInsulin(tree);
     expect(
       tree.root.findAllByProps({
         testID: 'daily-overview-comparison-unavailable',

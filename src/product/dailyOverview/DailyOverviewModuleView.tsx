@@ -19,7 +19,10 @@ import {
   moveLocalDay,
   getDailyInsulinComparisonWindows,
 } from '../../modules/dailyOverview';
-import type {TrendsRangeThresholds} from '../../modules/trends';
+import {
+  DEFAULT_DAILY_CGM_INTERVAL_MS,
+  type TrendsRangeThresholds,
+} from '../../modules/trends';
 import type {DestinationLocale} from '../destinations';
 import type {DestinationFocus} from '../shell';
 import {ProductPage} from '../ui';
@@ -32,11 +35,19 @@ import {DAILY_OVERVIEW_COPY} from './copy';
 import {
   DailyOverviewCard,
   dailyCardLabel,
-  RangeGraphic,
+  dailyCardLayout,
 } from './DailyOverviewCards';
+import {RangeGraphic} from './DailyRangeGraphic';
 import {DailyOverviewReorderList} from './DailyOverviewReorderList';
 
-const DEFAULT_SAMPLE_INTERVAL_MS = 5 * 60 * 1000;
+import {DailyIcon} from './DailyIcon';
+import {dailyColors} from './dailyOverviewCardStyles';
+import {
+  dailyAsOfTime,
+  formatDailyClock,
+  formatDailyDate,
+} from './dailyOverviewPresentation';
+
 const systemNow = (): number => Date.now();
 type LoadState =
   | {readonly kind: 'loading'}
@@ -89,7 +100,7 @@ const DailyOverviewSession = ({
   locale,
   dataSource,
   thresholds,
-  expectedSampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS,
+  expectedSampleIntervalMs = DEFAULT_DAILY_CGM_INTERVAL_MS,
   now = systemNow,
   layoutPreferences,
   selectedDayStartMs,
@@ -157,9 +168,9 @@ const DailyOverviewSession = ({
         : undefined,
     );
     // Start the selected day first, before historical requests share its connection.
-    const overviewRequest = dataSource.loadDailyInsulinComparison
-      ? dataSource.loadDailyOverview(selectedPeriod, {asOfMs})
-      : dataSource.loadDailyOverview(selectedPeriod);
+    const overviewRequest = dataSource.loadDailyOverview(selectedPeriod, {
+      asOfMs,
+    });
     // Historical requests must never hold up the selected day's summary.
     if (dataSource.loadDailyInsulinComparison) {
       dataSource
@@ -248,21 +259,42 @@ const DailyOverviewSession = ({
   );
   const direction = rtl && styles.rowReverse;
   const textDirection = rtl && styles.rtlText;
+  const overview = state.kind === 'ready' ? state.overview : undefined;
+  const freshness = overview?.glucoseFreshness;
+  const asOfTime = overview && dailyAsOfTime(overview);
   const heading = (
     <View style={[styles.pageHeader, direction]}>
-      <View style={styles.headingText}>
+      <View style={[styles.headingText, direction]}>
         <Text
           accessibilityRole="header"
           style={[styles.pageTitle, textDirection]}>
           {copy.title}
         </Text>
-        <Text style={[styles.subtitle, textDirection]}>{copy.subtitle}</Text>
+        {freshness?.kind === 'fresh' ? (
+          <View
+            style={[styles.updated, direction]}
+            testID="daily-overview-updated">
+            <Text style={[styles.subtitle, textDirection]}>{copy.updated}</Text>
+            <Text style={[styles.subtitle, styles.numeric]}>
+              {localDayStart(freshness.fetchedAtMs) === todayStartMs
+                ? formatDailyClock(freshness.fetchedAtMs)
+                : `${formatDailyDate(freshness.fetchedAtMs)} ${formatDailyClock(
+                    freshness.fetchedAtMs,
+                  )}`}
+            </Text>
+          </View>
+        ) : asOfTime ? (
+          <Text style={[styles.subtitle, textDirection]}>
+            {copy.asOf} {asOfTime}
+          </Text>
+        ) : null}
       </View>
       {!draft ? (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{disabled: !canEdit}}
           disabled={!canEdit}
+          accessibilityLabel={copy.customize}
           testID="daily-overview-customize"
           onPress={() => {
             setDraft(saved);
@@ -273,8 +305,7 @@ const DailyOverviewSession = ({
             !canEdit && styles.disabled,
             pressed && styles.pressed,
           ]}>
-          <Text style={styles.customizeIcon}>✧</Text>
-          <Text style={styles.customizeText}>{copy.customize}</Text>
+          <DailyIcon name="settings" color={dailyColors.ink} locale={locale} />
         </Pressable>
       ) : null}
     </View>
@@ -285,7 +316,8 @@ const DailyOverviewSession = ({
       title={copy.title}
       subtitle={copy.subtitle}
       testID="daily-overview-view"
-      header={heading}>
+      header={heading}
+      style={styles.page}>
       <View style={styles.pageBody}>
         <View
           style={[styles.dayControls, direction]}
@@ -296,20 +328,36 @@ const DailyOverviewSession = ({
             onPress={() => moveSelection(-1)}
             style={({pressed}) => [styles.dayButton, pressed && styles.pressed]}
             testID="daily-overview-previous">
-            <Text style={styles.dayButtonText}>{copy.previous}</Text>
+            <DailyIcon
+              name="back"
+              color={dailyColors.ink}
+              locale={locale}
+              size={22}
+            />
           </Pressable>
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={`${formattedDay}, ${
+              isToday ? copy.today : copy.returnToday
+            }`}
             accessibilityState={{selected: isToday}}
             onPress={() => setSelectedDayStartMs(todayStartMs)}
             style={({pressed}) => [
               styles.todayButton,
-              isToday && styles.todaySelected,
+              direction,
               pressed && styles.pressed,
             ]}
             testID="daily-overview-today">
-            <Text style={[styles.dayButtonText, isToday && styles.white]}>
-              {copy.today}
+            <Text
+              numberOfLines={1}
+              testID="daily-overview-today-label"
+              style={[styles.dayButtonText, isToday && styles.todaySelected]}>
+              {isToday ? copy.today : copy.returnToday}
+            </Text>
+            <Text
+              style={[styles.dayTitle, textDirection]}
+              testID="daily-overview-selected-day">
+              {formattedDay}
             </Text>
           </Pressable>
           <Pressable
@@ -324,15 +372,14 @@ const DailyOverviewSession = ({
               pressed && styles.pressed,
             ]}
             testID="daily-overview-next">
-            <Text style={styles.dayButtonText}>{copy.next}</Text>
+            <DailyIcon
+              name="forward"
+              color={dailyColors.ink}
+              locale={locale}
+              size={22}
+            />
           </Pressable>
         </View>
-        <Text
-          accessibilityRole="header"
-          style={[styles.dayTitle, textDirection]}
-          testID="daily-overview-selected-day">
-          {formattedDay}
-        </Text>
         {draft ? (
           <View style={styles.editor} testID="daily-overview-editor">
             <Text
@@ -452,7 +499,6 @@ const DailyOverviewSession = ({
                   id="ranges"
                   overview={state.overview}
                   locale={locale}
-                  thresholds={thresholds}
                   rangeStyle={draft.rangeStyle}
                   insulinComparison={insulinComparison}
                 />
@@ -473,7 +519,6 @@ const DailyOverviewSession = ({
                         id={id}
                         overview={state.overview}
                         locale={locale}
-                        thresholds={thresholds}
                         rangeStyle={draft.rangeStyle}
                         insulinComparison={insulinComparison}
                         compact
@@ -560,13 +605,12 @@ const DailyOverviewSession = ({
                 <Text style={styles.liveText}>{copy.live}</Text>
               </View>
             ) : null}
-            {preferences.cardOrder.map(id => (
+            {dailyCardLayout(preferences.cardOrder).map(id => (
               <View key={id} testID={`daily-overview-card-${id}`}>
                 <DailyOverviewCard
                   id={id}
                   overview={state.overview}
                   locale={locale}
-                  thresholds={thresholds}
                   rangeStyle={preferences.rangeStyle}
                   insulinComparison={insulinComparison}
                 />
@@ -584,64 +628,83 @@ const styles = StyleSheet.create({
   rowReverse: {flexDirection: 'row-reverse'},
   pressed: {opacity: 0.72},
   disabled: {opacity: 0.45},
-  white: {color: '#FFFFFF'},
+  page: {backgroundColor: dailyColors.background},
   pageHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     width: '100%',
     maxWidth: 620,
     alignSelf: 'center',
   },
   pageBody: {width: '100%', maxWidth: 620, alignSelf: 'center'},
-  headingText: {flex: 1},
-  pageTitle: {fontSize: 28, fontWeight: '800', color: '#233D49'},
-  subtitle: {fontSize: 13, color: '#647785', marginTop: 4},
+  headingText: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    columnGap: 10,
+  },
+  pageTitle: {
+    fontSize: 26,
+    fontWeight: '800',
+    letterSpacing: -0.6,
+    color: dailyColors.ink,
+  },
+  updated: {flexDirection: 'row', alignItems: 'center', gap: 4},
+  subtitle: {fontSize: 12, color: dailyColors.muted},
+  numeric: {writingDirection: 'ltr', fontVariant: ['tabular-nums']},
   customizeButton: {
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#D9E7F1',
-    padding: 10,
-    backgroundColor: '#EAF2F9',
-    minHeight: 48,
-    gap: 2,
+    borderRadius: 22,
+    width: 44,
+    height: 44,
+    backgroundColor: dailyColors.surface,
   },
-  customizeIcon: {fontSize: 19, color: '#256D9D'},
-  customizeText: {fontSize: 11, color: '#256D9D', fontWeight: '700'},
   dayControls: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#EAF0F4',
-    borderRadius: 16,
-    padding: 5,
-    marginTop: 22,
+    backgroundColor: dailyColors.surface,
+    borderRadius: 15,
+    marginVertical: 10,
+    minHeight: 46,
   },
   dayButton: {
-    minWidth: 72,
+    width: 44,
     minHeight: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  dayButtonText: {fontSize: 13, fontWeight: '700', color: '#456176'},
+  dayButtonText: {
+    flexShrink: 0,
+    fontSize: 12,
+    fontWeight: '700',
+    color: dailyColors.teal,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
   todayButton: {
-    minWidth: 92,
+    flex: 1,
+    flexDirection: 'row',
     minHeight: 44,
-    justifyContent: 'center',
     alignItems: 'center',
-    borderRadius: 12,
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 5,
   },
-  todaySelected: {backgroundColor: '#286F9E'},
+  todaySelected: {backgroundColor: dailyColors.subtle},
   dayTitle: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: '600',
-    color: '#526C7C',
+    flexShrink: 1,
+    color: dailyColors.ink,
     textAlign: 'center',
-    marginVertical: 18,
   },
-  cards: {gap: 14},
+  cards: {gap: 10},
   stateCard: {
     padding: 24,
     gap: 16,

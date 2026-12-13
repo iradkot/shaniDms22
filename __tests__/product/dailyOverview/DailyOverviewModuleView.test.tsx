@@ -61,8 +61,21 @@ const availableSnapshot = (
   insulinSummary: {quality: 'available', basalUnits: 7, bolusUnits: 3},
 });
 
+const displayedCards = (tree: renderer.ReactTestRenderer): string[] =>
+  Array.from(
+    new Set(
+      tree.root
+        .findAll(node =>
+          String(node.props.testID).startsWith('daily-overview-card-'),
+        )
+        .map(node =>
+          String(node.props.testID).replace('daily-overview-card-', ''),
+        ),
+    ),
+  );
+
 describe('DailyOverviewModuleView', () => {
-  it('defaults to time in range followed by insulin without replacing saved layouts', async () => {
+  it('groups glucose metrics directly below the time-in-range card by default', async () => {
     let tree!: renderer.ReactTestRenderer;
     await act(async () => {
       tree = renderer.create(
@@ -76,20 +89,57 @@ describe('DailyOverviewModuleView', () => {
         />,
       );
     });
-    const ids = Array.from(
-      new Set(
-        tree.root
-          .findAll(node =>
-            /^daily-overview-card-(ranges|mean|glucose|insulin|coverage)$/.test(
-              String(node.props.testID),
-            ),
-          )
-          .map(node =>
-            String(node.props.testID).replace('daily-overview-card-', ''),
-          ),
-      ),
+    expect(displayedCards(tree)).toEqual([
+      'ranges',
+      'glucoseWithMean',
+      'insulin',
+      'coverage',
+    ]);
+    const sugar = tree.root.findByProps({
+      testID: 'daily-overview-glucose-metrics',
+    });
+    for (const key of ['mean', 'minimum', 'maximum', 'cv']) {
+      expect(sugar.findByProps({testID: 'daily-overview-' + key})).toBeTruthy();
+    }
+    expect(textByTestId(tree, 'daily-overview-mean')).toBe('130');
+    expect(textByTestId(tree, 'daily-overview-minimum')).toBe('120');
+    expect(textByTestId(tree, 'daily-overview-maximum')).toBe('140');
+    expect(textByTestId(tree, 'daily-overview-cv')).toMatch(/%$/);
+    expect(textValues(tree)).toContain('mg/dL');
+    act(() => tree.unmount());
+  });
+
+  it('distinguishes the fetch time from the cutoff even without insulin history', async () => {
+    const asOfMs = localNoon(2026, 0, 15);
+    const load = jest.fn(
+      async (
+        period: DailyOverviewPeriod,
+      ): Promise<DailyOverviewSourceSnapshot> => ({
+        ...availableSnapshot(period, 120),
+        glucoseFreshness: {kind: 'fresh', fetchedAtMs: asOfMs - 2 * 60000},
+      }),
     );
-    expect(ids).toEqual(['ranges', 'insulin', 'mean', 'glucose', 'coverage']);
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(
+        <DailyOverviewModuleView
+          dataSource={dataSource(load)}
+          locale="en"
+          now={() => asOfMs}
+          thresholds={thresholds}
+        />,
+      );
+    });
+    expect(load).toHaveBeenCalledWith(expect.any(Object), {asOfMs});
+    expect(textValues(tree)).toEqual(
+      expect.arrayContaining(['Updated', '11:58']),
+    );
+    act(() => {
+      tree.root
+        .findByProps({testID: 'daily-overview-coverage-details'})
+        .props.onPress();
+    });
+    expect(textValues(tree).join(' ')).toContain('As of 12:00');
     act(() => tree.unmount());
   });
 
@@ -113,10 +163,13 @@ describe('DailyOverviewModuleView', () => {
       );
     });
 
-    expect(load).toHaveBeenCalledWith({
-      startMs: focusedDay,
-      endMs: new Date(2026, 0, 13).getTime(),
-    });
+    expect(load).toHaveBeenCalledWith(
+      {
+        startMs: focusedDay,
+        endMs: new Date(2026, 0, 13).getTime(),
+      },
+      {asOfMs: localNoon(2026, 0, 15)},
+    );
     act(() => {
       tree!.root
         .findAllByProps({testID: 'daily-overview-range-details'})[0]!
@@ -218,13 +271,13 @@ describe('DailyOverviewModuleView', () => {
       pending[1]!.resolve(availableSnapshot(pending[1]!.period, 120));
       await Promise.resolve();
     });
-    expect(textByTestId(tree!, 'daily-overview-mean')).toBe('130 mg/dL');
+    expect(textByTestId(tree!, 'daily-overview-mean')).toBe('130');
 
     await act(async () => {
       pending[0]!.resolve(availableSnapshot(pending[0]!.period, 200));
       await Promise.resolve();
     });
-    expect(textByTestId(tree!, 'daily-overview-mean')).toBe('130 mg/dL');
+    expect(textByTestId(tree!, 'daily-overview-mean')).toBe('130');
 
     act(() =>
       tree!.root.findByProps({testID: 'daily-overview-next'}).props.onPress(),
@@ -307,19 +360,10 @@ describe('Daily overview customization', () => {
     });
   };
 
+  // A combined card retains both positions in the persisted reorder list.
   const cardOrder = (tree: renderer.ReactTestRenderer): string[] =>
-    Array.from(
-      new Set(
-        tree.root
-          .findAll(node =>
-            /^daily-overview-card-(ranges|mean|glucose|insulin|coverage)$/.test(
-              String(node.props.testID),
-            ),
-          )
-          .map(node =>
-            String(node.props.testID).replace('daily-overview-card-', ''),
-          ),
-      ),
+    displayedCards(tree).flatMap(id =>
+      id === 'glucoseWithMean' ? ['mean', 'glucose'] : [id],
     );
 
   const expectSelectedStyle = (
@@ -391,7 +435,7 @@ describe('Daily overview customization', () => {
           .findAllByProps({testID: `daily-overview-range-visual-${style}`})
           .length,
       ).toBeGreaterThan(0);
-      expect(textByTestId(tree, 'daily-overview-mean')).toBe('130 mg/dL');
+      expect(textByTestId(tree, 'daily-overview-mean')).toBe('130');
       expect(textByTestId(tree, 'daily-overview-insulin-total')).toBe('10 U');
     }
     expect(load).toHaveBeenCalledTimes(1);
@@ -422,7 +466,7 @@ describe('Daily overview customization', () => {
     expect(
       tree.root.findAllByProps({testID: 'daily-overview-save'}),
     ).toHaveLength(0);
-    expect(textByTestId(tree, 'daily-overview-mean')).toBe('130 mg/dL');
+    expect(textByTestId(tree, 'daily-overview-mean')).toBe('130');
   });
 
   it('cancels changes to both the range style and the actual card order', async () => {
@@ -561,14 +605,18 @@ describe('Daily overview customization', () => {
       startMs: new Date(2026, 0, 14).getTime(),
       endMs: new Date(2026, 0, 15).getTime(),
     };
-    expect(load).toHaveBeenLastCalledWith(expectedPeriod);
+    expect(load).toHaveBeenLastCalledWith(expectedPeriod, {
+      asOfMs: localNoon(2026, 0, 15),
+    });
 
     await updateRuntime({
       scopeKey: 'account-a:tablet',
       layout: 'tablet',
     });
 
-    expect(load).toHaveBeenLastCalledWith(expectedPeriod);
+    expect(load).toHaveBeenLastCalledWith(expectedPeriod, {
+      asOfMs: localNoon(2026, 0, 15),
+    });
     expect(textByTestId(tree, 'daily-overview-selected-day')).toBe(selectedDay);
     expect(
       tree.root.findByProps({testID: 'daily-overview-next'}).props
@@ -665,7 +713,7 @@ describe('Daily overview customization', () => {
     expect(
       tree.root.findAllByProps({testID: 'daily-overview-insulin-total'}),
     ).toHaveLength(0);
-    expect(textByTestId(tree, 'daily-overview-mean')).not.toBe('0 mg/dL');
+    expect(textByTestId(tree, 'daily-overview-mean')).toBe('—');
     press(tree, 'daily-overview-customize');
     press(tree, 'daily-overview-style-list');
     await pressAsync(tree, 'daily-overview-save');
@@ -686,6 +734,6 @@ describe('Daily overview customization', () => {
     press(tree, 'daily-overview-style-bar');
 
     expect(textValues(tree)).toContain('Coverage is below 70% for this day.');
-    expect(textByTestId(tree, 'daily-overview-mean')).toBe('130 mg/dL');
+    expect(textByTestId(tree, 'daily-overview-mean')).toBe('130');
   });
 });

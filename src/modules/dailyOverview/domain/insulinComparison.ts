@@ -227,6 +227,23 @@ export const buildDailyInsulinComparison = (
   };
 };
 
+/** Home and Daily Overview must compare like windows and complete weeks only. */
+export const selectDailyInsulinHistory = (
+  history: DailyInsulinComparisonPresentation | undefined,
+  observedPeriod: DailyOverviewPeriod,
+) => {
+  if (!history || history.cutoffTimestampMs !== observedPeriod.endMs) {
+    return undefined;
+  }
+  const available = history.status === 'available';
+  return {
+    status: history.status,
+    yesterday: available ? history.yesterday : undefined,
+    weekAverage:
+      available && history.weekDays === 7 ? history.weekAverage : undefined,
+  };
+};
+
 export interface RecordedInsulinComparison {
   readonly metric: 'total' | 'estimatedTotal' | 'recordedSubtotal' | 'bolus';
   readonly currentUnits: number;

@@ -53,7 +53,7 @@ export const DEFAULT_DAILY_OVERVIEW_PREFERENCES: StoredDailyOverviewPreferences 
   {
     schemaVersion: 1,
     rangeStyle: 'ring',
-    cardOrder: ['ranges', 'insulin', 'mean', 'glucose', 'coverage'],
+    cardOrder: ['ranges', 'mean', 'glucose', 'insulin', 'coverage'],
   };
 
 export const HOME_WIDGET_IDS = [

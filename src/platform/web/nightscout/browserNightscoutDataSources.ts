@@ -12,6 +12,7 @@ import {
   type PreviousDaySummaryDataSource,
 } from '../../../modules/previousDaySummary';
 import {
+  DEFAULT_DAILY_CGM_INTERVAL_MS,
   type TherapyContextDataSource,
   type TrendsDataSource,
   type TrendsRangeThresholds,
@@ -52,7 +53,6 @@ import {
 } from '../../../modules/glucoseForecast';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MINUTE_MS = 60 * 1000;
 
 const recordId = (
   item: BrowserNightscoutTreatment,
@@ -402,10 +402,10 @@ export const createBrowserNightscoutDataSources = (input: {
         return {glucoseSamples: [], insulinSummary: {quality: 'unavailable'}};
       }
       const [entries, insulinSummary] = await Promise.all([
-        // Carry the final pre-midnight reading into the first five minutes.
+        // Include one cadence before midnight, as in the native daily adapter.
         loadGlucoseSnapshot({
           ...period,
-          startMs: period.startMs - 5 * MINUTE_MS,
+          startMs: period.startMs - DEFAULT_DAILY_CGM_INTERVAL_MS,
           endMs: cutoff,
         }),
         recordedInsulin.loadWindow(
