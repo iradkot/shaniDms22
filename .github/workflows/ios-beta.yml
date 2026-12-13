@@ -1,15 +1,19 @@
 name: iOS Beta Deployment
 
 on:
-  workflow_dispatch:
+  push:
+    branches: ['release/testflight-ff96063447']
 
 jobs:
   verify:
+    if: github.event.created && github.repository == 'iradkot/shaniDms22'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ff9606344768c6751ceb748cb865d09b0b5b20b2
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -57,6 +61,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ff9606344768c6751ceb748cb865d09b0b5b20b2
 
       - name: Validate required GitHub Secrets
         shell: bash
