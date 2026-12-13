@@ -51,6 +51,24 @@
       </receiver>
 
       <receiver
+        android:name=".glucose.MealWidgetProvider"
+        android:label="@string/meal_widget_name"
+        android:exported="false">
+        <intent-filter>
+          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent-filter>
+        <meta-data
+          android:name="android.appwidget.provider"
+          android:resource="@xml/meal_widget_info" />
+      </receiver>
+      <activity
+        android:name=".glucose.MealActionActivity"
+        android:exported="false"
+        android:excludeFromRecents="true"
+        android:taskAffinity=""
+        android:windowSoftInputMode="adjustResize"
+        android:label="@string/meal_activity_name" />
+      <receiver
         android:name=".glucose.GlucoseBootReceiver"
         android:enabled="true"
         android:exported="false">

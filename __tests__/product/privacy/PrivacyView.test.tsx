@@ -1,4 +1,5 @@
 import React from 'react';
+import {Platform} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 import {PrivacyView} from '../../../src/product/privacy/PrivacyView';
 const mount = async (props: React.ComponentProps<typeof PrivacyView>) => {
@@ -65,6 +66,63 @@ test('policy can be read before sign-in without authorizing sharing or deletion'
 
 const buttonLabel = (tree: renderer.ReactTestRenderer, id: string): string =>
   tree.root.findByProps({testID: id}).props.children.props.children.join('');
+
+describe('Meal widget privacy', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  test.each([
+    [
+      'en',
+      'new reports directly to the selected site',
+      'Copies in Nightscout stay there',
+      'Stop cloud sync and AI sharing',
+    ],
+    [
+      'he',
+      'דיווחים חדשים נשלחים ישירות לאתר שבחרת',
+      'העותקים ב־Nightscout נשארים באתר',
+      'ביטול סנכרון הענן והשיתוף עם AI',
+    ],
+  ] as const)(
+    'explains separate Android sync and deletion in %s',
+    async (locale, sync, deletion, revoke) => {
+      jest.replaceProperty(Platform, 'OS', 'android');
+      const tree = await mount({
+        locale,
+        runtime: {
+          consent: {
+            policyVersion: '2026-10-03.1',
+            cloudSync: true,
+            aiProcessing: false,
+            updatedAtMs: 1,
+          },
+          saveConsent: jest.fn(),
+          deleteAccount: jest.fn(),
+        },
+      });
+      const text = tree.root.findByProps({testID: 'privacy-meal-widget'}).props
+        .children;
+      expect(text).toContain(sync);
+      expect(text).toContain(deletion);
+      expect(buttonLabel(tree, 'privacy-revoke')).toBe(revoke);
+    },
+  );
+
+  test('omits Android widget settings on iOS', async () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    const tree = await mount({
+      locale: 'en',
+      runtime: {
+        consent: null,
+        saveConsent: jest.fn(),
+        deleteAccount: jest.fn(),
+      },
+    });
+    expect(
+      tree.root.findAllByProps({testID: 'privacy-meal-widget'}),
+    ).toHaveLength(0);
+  });
+});
 
 test('Hebrew save explains that successful saving returns to the app', async () => {
   const saveConsent = jest.fn(async () => {});

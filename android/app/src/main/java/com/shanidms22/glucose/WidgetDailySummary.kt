@@ -244,4 +244,4 @@ private fun parseInsulinJson(row: JSONObject?, allowEstimate: Boolean): WidgetIn
   return recorded.copy(estimatedBasalUnits = estimatedBasal, estimatedTotalUnits = estimatedTotal)
 }
 
-private const val CGM_SAMPLE_MS = 5 * 60_000L
+internal const val CGM_SAMPLE_MS = 5 * 60_000L

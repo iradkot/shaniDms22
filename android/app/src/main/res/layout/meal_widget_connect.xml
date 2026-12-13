@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" style="@style/MealWidgetRoot"
+    android:id="@+id/meal_connect" android:gravity="center">
+  <TextView style="@style/SummaryDose" android:text="@string/meal_widget_title" android:gravity="center" />
+  <TextView style="@style/SummaryCaption" android:text="@string/meal_widget_connect" android:layout_marginTop="6dp"
+      android:textColor="#94D9FF" android:gravity="center" android:maxLines="3" />
+</LinearLayout>

@@ -14,9 +14,14 @@ import com.facebook.soloader.SoLoader
 import com.reactcommunity.rndatetimepicker.RNDateTimePickerPackage
 import com.shanidms22.e2e.E2EConfigPackage
 import com.shanidms22.glucose.GlucoseLivePackage
+import com.shanidms22.glucose.WidgetAccountSession
+import com.google.firebase.auth.FirebaseAuth
 import com.shanidms22.runtime.ShaniDmsRuntimeConfigPackage
 
-class MainApplication : Application(), ReactApplication {
+class MainApplication : Application(), ReactApplication, WidgetAccountSession {
+
+  override val currentWidgetOwnerId: String?
+    get() = FirebaseAuth.getInstance().currentUser?.uid
 
   override val reactNativeHost: ReactNativeHost =
       object : DefaultReactNativeHost(this) {

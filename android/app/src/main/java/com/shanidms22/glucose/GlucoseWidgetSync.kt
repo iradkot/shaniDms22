@@ -136,6 +136,19 @@ internal object GlucoseWidgetSync {
       }
     }
     onGlucoseProcessed()
+    // Only persist readings near a locally recorded action, after urgent glucose/alerts.
+    runCatching {
+      GlucoseWidgetCredentialStore.withConfigurationLock {
+        if (GlucoseWidgetCredentialStore.readSyncConfiguration(context) == configuration) {
+          val store = MealStore.open(context, configuration)
+          if (store != null) {
+            val now = System.currentTimeMillis()
+            store.capture(GlucoseWidgetUpdater.mealHistory(context), now)
+            MealUploadWorker.recover(context, store)
+          }
+        }
+      }
+    }
     fun publishDaily(result: WidgetDailySyncResult) {
       GlucoseWidgetCredentialStore.withConfigurationLock {
         if (GlucoseWidgetCredentialStore.readSyncConfiguration(context) == configuration &&

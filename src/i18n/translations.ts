@@ -462,6 +462,8 @@ const en = {
       'Enter your Nightscout address, with or without https://, and your token or API_SECRET.',
     readOnly:
       'Shani only reads data from Nightscout.',
+    androidWidgetSync:
+      'Nightscout is read-only by default. In the Recent meals widget settings, you can enable sync for new juice and meal reports to this site.',
     urlLabel: 'Nightscout URL',
     urlPlaceholder: 'your-nightscout-site.com',
     secretLabel: 'Token or API_SECRET',
@@ -1127,6 +1129,8 @@ const he: typeof en = {
       'הזינו את כתובת Nightscout, עם או בלי https://, ואת הטוקן או ה־API_SECRET שלכם.',
     readOnly:
       'Shani רק קוראת נתונים מ־Nightscout.',
+    androidWidgetSync:
+      'כברירת מחדל החיבור ל־Nightscout הוא לקריאה בלבד. בהגדרות הווידג׳ט ״פעולות אחרונות״ אפשר להפעיל סנכרון של דיווחי מיץ וארוחות לאתר הזה.',
     urlLabel: 'כתובת Nightscout',
     urlPlaceholder: 'your-nightscout-site.com',
     secretLabel: 'טוקן או API_SECRET',

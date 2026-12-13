@@ -47,11 +47,9 @@ const COPY = {
     reportedCarbs: (grams: number | null, count: number) =>
       grams === null
         ? `Reported carbohydrates: incomplete (${count} records)`
-        : `Reported to Loop: ${grams} g across ${count} distinct records`,
+        : `${grams} g recorded in Nightscout (${count} records)`,
     noReportedCarbs: 'Reported carbohydrates: no linked records',
     image: 'Meal photo',
-    linksReadOnly:
-      'Links are read-only. ShaniDms never edits Nightscout, and nearby records are never linked automatically.',
     findLinks: 'Find records near this meal',
     confirmMove: (source: string) =>
       `Move this read-only link from “${source}” to this meal?`,
@@ -71,11 +69,9 @@ const COPY = {
     reportedCarbs: (grams: number | null, count: number) =>
       grams === null
         ? `פחמימות שדווחו: מידע חלקי (${count} רשומות)`
-        : `דווח ללופ: ${grams} גר׳ ב־${count} רשומות נפרדות`,
+        : `ב־Nightscout נרשמו ${grams} גר׳ (${count} רשומות)`,
     noReportedCarbs: 'פחמימות שדווחו: אין רשומות מקושרות',
     image: 'תמונת הארוחה',
-    linksReadOnly:
-      'הקישורים הם לקריאה בלבד. ShaniDms לא משנה את Nightscout ולעולם לא מקשר רשומות קרובות אוטומטית.',
     findLinks: 'חיפוש רשומות ליד הארוחה',
     confirmMove: (source: string) =>
       `להעביר את הקישור לקריאה בלבד מ״${source}״ לארוחה הזו?`,

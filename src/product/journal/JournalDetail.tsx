@@ -27,6 +27,7 @@ export const journalDetailCopy = {
     tags: 'Tags',
     noTags: 'No tags',
     linksTitle: 'Nightscout links',
+    linksReadOnly: 'Links are read-only. Only records you select are linked.',
     findingLinks: 'Looking in Nightscout…',
     noCandidates: 'No linkable records were found in this time window.',
     candidateTreatment: (units: number | undefined) =>
@@ -61,6 +62,7 @@ export const journalDetailCopy = {
     tags: 'תגיות',
     noTags: 'אין תגיות',
     linksTitle: 'קישורים ל־Nightscout',
+    linksReadOnly: 'הקישורים לקריאה בלבד. רק רשומות שבחרת יקושרו ליומן.',
     findingLinks: 'מחפש ב־Nightscout…',
     noCandidates: 'לא נמצאו רשומות שאפשר לקשר בחלון הזמן הזה.',
     candidateTreatment: (units: number | undefined) =>

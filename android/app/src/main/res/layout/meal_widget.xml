@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" style="@style/MealWidgetRoot">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.2"
+      android:orientation="horizontal" android:gravity="center_vertical" android:baselineAligned="false">
+    <LinearLayout android:id="@+id/meal_header" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="match_parent" android:orientation="vertical" android:gravity="center_vertical">
+      <TextView android:id="@+id/meal_title" style="@style/SummaryDose" android:text="@string/meal_widget_title" />
+      <TextView android:id="@+id/meal_sync" style="@style/SummaryCaption" />
+    </LinearLayout>
+    <TextView android:id="@+id/meal_graph" style="@style/MealHeaderButton" android:text="@string/meal_widget_graph" />
+    <TextView android:id="@+id/meal_journal" style="@style/MealHeaderButton" android:text="@string/meal_widget_journal" />
+    <ImageView android:id="@+id/meal_settings" android:layout_width="36dp" android:layout_height="match_parent"
+        android:src="@drawable/meal_widget_settings" android:scaleType="center" android:contentDescription="@string/meal_widget_settings" />
+  </LinearLayout>
+  <LinearLayout android:id="@+id/meal_legend" android:layout_width="match_parent" android:layout_height="0dp"
+      android:layout_weight="0.75" android:orientation="horizontal" android:gravity="center_vertical" android:baselineAligned="false">
+    <TextView android:id="@+id/meal_windows" style="@style/SummaryCaption" android:layout_width="0dp"
+        android:layout_weight="1" android:text="@string/meal_widget_windows" />
+    <TextView android:id="@+id/meal_check" style="@style/SummaryCaption" android:textColor="#FFCF83"
+        android:layout_width="wrap_content" />
+  </LinearLayout>
+  <LinearLayout android:id="@+id/meal_pager" android:layout_width="match_parent" android:layout_height="0dp"
+      android:layout_weight="0.70" android:gravity="center_vertical" android:orientation="horizontal"
+      android:baselineAligned="false" android:visibility="gone">
+    <TextView android:id="@+id/meal_newer" style="@style/MealHeaderButton" android:text="@string/meal_widget_newer" />
+    <TextView android:id="@+id/meal_log_check" style="@style/SummaryCaption" android:textColor="#FFCF83"
+        android:layout_width="0dp" android:layout_weight="1" android:gravity="center" />
+    <TextView android:id="@+id/meal_older" style="@style/MealHeaderButton" android:text="@string/meal_widget_older" />
+  </LinearLayout>
+  <ImageView android:id="@+id/meal_plot" android:layout_width="match_parent" android:layout_height="0dp"
+      android:layout_weight="1.24" android:scaleType="fitXY" android:visibility="gone" />
+  <LinearLayout android:id="@+id/meal_rows" android:layout_width="match_parent" android:layout_height="0dp"
+      android:layout_weight="2.68" android:orientation="vertical" android:visibility="gone" />
+  <LinearLayout android:id="@+id/meal_empty" android:layout_width="match_parent" android:layout_height="0dp"
+      android:layout_weight="3.47" android:orientation="vertical" android:gravity="center">
+    <TextView android:id="@+id/meal_empty_title" style="@style/SummaryDose" android:text="@string/meal_widget_empty"
+        android:gravity="center" />
+    <TextView android:id="@+id/meal_empty_prompt" style="@style/SummaryCaption" android:layout_marginTop="5dp"
+        android:gravity="center" android:maxLines="3" android:text="@string/meal_widget_prompt" />
+  </LinearLayout>
+  <LinearLayout android:id="@+id/meal_dock" android:layout_width="match_parent" android:layout_height="0dp"
+      android:layout_weight="1.30" android:layout_marginTop="4dp" android:orientation="horizontal" android:baselineAligned="false">
+    <TextView android:id="@+id/meal_juice" style="@style/MealShortcut" android:text="@string/meal_widget_juice"
+        android:background="@drawable/meal_widget_juice" android:textColor="#342310" />
+    <TextView android:id="@+id/meal_small" style="@style/MealShortcut" android:text="@string/meal_widget_small" />
+    <TextView android:id="@+id/meal_medium" style="@style/MealShortcut" android:text="@string/meal_widget_medium"
+        android:layout_weight="1.18" />
+    <TextView android:id="@+id/meal_large" style="@style/MealShortcut" android:text="@string/meal_widget_large" />
+    <TextView android:id="@+id/meal_custom" style="@style/MealShortcut" android:text="@string/meal_widget_custom"
+        android:background="@drawable/meal_widget_custom" android:textColor="#D5BBFF" />
+  </LinearLayout>
+</LinearLayout>

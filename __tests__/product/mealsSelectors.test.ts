@@ -54,7 +54,11 @@ describe('Meals presentation selectors', () => {
     );
 
     expect(card.mealCarbohydratesLabel).toBe('Meal carbohydrates: 45 g');
-    expect(card.reportedCarbohydratesLabel).toBe('Reported to Loop: 35 g');
+    expect(card.reportedCarbohydratesLabel).toBe('35 g recorded in Nightscout');
+    expect(
+      selectMealCard(card.source, 'he', () => '20:15')
+        .reportedCarbohydratesLabel,
+    ).toBe('ב־Nightscout נרשמו 35 גר׳');
     expect(card.syncLabel).toBe('Waiting to sync');
   });
 

@@ -22,7 +22,7 @@ export type NightscoutProfile = {
   apiSecretSha1: string;
   /** Persistent subject token kept only in the device's secure credential store. */
   accessToken?: string;
-  /** Missing means an API_SECRET connection. Both modes only read Nightscout. */
+  /** Missing means an API_SECRET connection. */
   authType?: 'access-token';
   createdAt: number;
 };

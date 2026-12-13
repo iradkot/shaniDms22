@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/meal_entry" android:layout_width="match_parent" android:layout_height="0dp"
+    android:layout_weight="1" android:orientation="vertical">
+  <TextView style="@style/SummaryDivider" />
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+      android:orientation="horizontal" android:gravity="center_vertical" android:baselineAligned="false">
+    <TextView android:id="@+id/meal_icon" style="@style/SummaryMetric" android:layout_width="wrap_content"
+        android:layout_marginEnd="5dp" android:includeFontPadding="true" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+        android:orientation="vertical">
+      <TextView android:id="@+id/meal_entry_name" style="@style/SummaryDose" />
+      <TextView android:id="@+id/meal_entry_time" style="@style/SummaryCaption" />
+    </LinearLayout>
+    <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical">
+      <TextView android:id="@+id/meal_entry_end" style="@style/SummaryCaption" android:textColor="#ECF6FF"
+          android:gravity="end" />
+      <TextView android:id="@+id/meal_entry_state" style="@style/SummaryCaption" android:gravity="end" />
+    </LinearLayout>
+    <TextView android:id="@+id/meal_entry_arrow" style="@style/SummaryMetric"
+        android:layout_width="wrap_content" android:layout_marginStart="5dp" android:textColor="#A6B7CC"
+        android:importantForAccessibility="no" android:textDirection="ltr" android:text="›" />
+  </LinearLayout>
+</LinearLayout>

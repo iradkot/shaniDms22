@@ -1,5 +1,5 @@
 import React from 'react';
-import {Pressable, Text, TextInput} from 'react-native';
+import {Platform, Pressable, Text, TextInput} from 'react-native';
 import renderer, {act} from 'react-test-renderer';
 
 const mockAddProfile = jest.fn(async () => undefined);
@@ -39,11 +39,29 @@ const press = (tree: renderer.ReactTestRenderer, testID: string) =>
     .find(node => node.type === Pressable)!.props.onPress();
 
 describe('NightscoutSetupScreen', () => {
+  afterEach(() => jest.restoreAllMocks());
+
   beforeEach(() => {
     jest.resetAllMocks();
     mockRouteParams = undefined;
     mockProfiles = [];
     mockTestProfileConnection.mockResolvedValue({entriesCount: 1});
+  });
+
+  it('explains optional per-site food sync on Android before connecting', () => {
+    jest.replaceProperty(Platform, 'OS', 'android');
+    let tree!: renderer.ReactTestRenderer;
+    act(() => {
+      tree = renderer.create(<NightscoutSetupScreen />);
+    });
+    const labels = tree.root
+      .findAllByType(Text)
+      .map(node => node.props.children);
+    expect(labels).toContainEqual(
+      expect.stringMatching(/לקריאה בלבד.*פעולות אחרונות.*לאתר הזה/),
+    );
+    expect(mockAddProfile).not.toHaveBeenCalled();
+    act(() => tree.unmount());
   });
 
   it('validates inputs in the selected language before persisting credentials', async () => {
