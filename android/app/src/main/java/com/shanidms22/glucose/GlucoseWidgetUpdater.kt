@@ -285,7 +285,7 @@ object GlucoseWidgetUpdater {
 
   internal fun mealHistory(context: Context): List<WidgetEntryPoint> = read(context).history
 
-  fun updateWidgets(context: Context) {
+  fun updateWidgets(context: Context): Unit = GlucoseWidgetCredentialStore.withConfigurationLock {
     val state = read(context)
     val manager = AppWidgetManager.getInstance(context)
     val summaryWidgetIds = manager.getAppWidgetIds(ComponentName(context, GlucoseWidgetProvider::class.java))
@@ -302,13 +302,29 @@ object GlucoseWidgetUpdater {
       }
     }
 
-    graphWidgetIds.forEach { widgetId ->
-      try {
-        val views = buildGraphViews(context, state, manager.getAppWidgetOptions(widgetId))
-        manager.updateAppWidget(widgetId, views)
-      } catch (_: Throwable) {
-        // Prevent widget rendering issues from crashing app process.
+    graphWidgetIds.forEach { publishGraph(context, manager, it, state) }
+  }
+
+  internal fun refreshGraph(context: Context, widgetId: Int) {
+    GlucoseWidgetCredentialStore.withConfigurationLock {
+      publishGraph(context, AppWidgetManager.getInstance(context), widgetId, read(context))
+    }
+  }
+
+  private fun publishGraph(context: Context, manager: AppWidgetManager, widgetId: Int, state: WidgetState) {
+    runCatching {
+      val options = manager.getAppWidgetOptions(widgetId)
+      val views = if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) {
+        buildExperimentalGraphViews(context, state, options)
+      } else {
+        val (low, high) = getRangeThresholds(context)
+        val data = WidgetGraphData(
+          state.value, state.trend, state.ts, state.iob, state.cob, low, high, state.history,
+          readSummaryForecast(context, state.value, state.ts), pointsOnly = state.sparklineStyle == "points",
+        )
+        GlucoseGraphWidgetRenderer.build(context, widgetId, options, data, GlucoseGraphWidgetProvider.hours(context, widgetId))
       }
+      manager.updateAppWidget(widgetId, views)
     }
   }
 
@@ -334,15 +350,14 @@ object GlucoseWidgetUpdater {
       parseWidgetSummaryForecast(raw, source, value, timestamp, System.currentTimeMillis())
     }
 
-  private fun buildGraphViews(context: Context, state: WidgetState, widgetOptions: Bundle?): RemoteViews {
-    val views = RemoteViews(context.packageName, R.layout.glucose_graph_widget)
+  private fun buildExperimentalGraphViews(context: Context, state: WidgetState, widgetOptions: Bundle?): RemoteViews {
+    val views = RemoteViews(context.packageName, R.layout.glucose_graph_widget_experimental)
     val compact = widgetHeightDp(widgetOptions) < 155
     views.setTextViewText(R.id.glucose_graph_value, state.value?.toString() ?: "--")
     views.setTextViewText(R.id.glucose_graph_trend, state.trend.ifBlank { "•" })
     views.setTextViewText(R.id.glucose_graph_load, buildLoadText(state))
     val summary = widgetForecastSummary(state.forecast, System.currentTimeMillis())
     views.setTextViewText(R.id.glucose_graph_forecast, if (compact) buildForecastLine(summary) else buildForecastText(summary, compact = false))
-    views.setViewVisibility(R.id.glucose_graph_forecast, if (BuildConfig.SHANI_EXPERIMENTAL_FEATURES_ENABLED) View.VISIBLE else View.GONE)
     val legend = SpannableStringBuilder()
     state.forecast.forEachIndexed { index, series ->
       if (index > 0) legend.append(" · ")

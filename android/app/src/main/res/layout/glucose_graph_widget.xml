@@ -3,108 +3,66 @@
   android:id="@+id/glucose_graph_widget_root"
   android:layout_width="match_parent"
   android:layout_height="match_parent"
-  android:orientation="vertical"
-  android:padding="8dp"
-  android:background="@drawable/glucose_widget_bg">
+  android:background="@drawable/graph_background"
+  android:layoutDirection="ltr"
+  android:orientation="vertical">
+
+  <FrameLayout
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="3">
+    <ImageView
+      android:id="@+id/glucose_graph_sparkline"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:scaleType="fitXY"
+      android:contentDescription="@string/glucose_graph_widget_name" />
+
+    <TextView
+      android:id="@+id/glucose_graph_load"
+      style="@style/GraphCaption"
+      android:textColor="#F4F8FF" />
+    <Chronometer
+      android:id="@+id/glucose_graph_updated_chrono"
+      style="@style/GraphCaption"
+      android:visibility="gone" />
+  </FrameLayout>
 
   <LinearLayout
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:orientation="horizontal"
-    android:gravity="center_vertical"
-    android:paddingStart="10dp"
-    android:paddingTop="6dp"
-    android:paddingEnd="10dp"
-    android:paddingBottom="6dp"
-    android:background="@drawable/glucose_widget_header_bg">
-
-    <TextView
-      android:id="@+id/glucose_graph_value"
-      android:layout_width="wrap_content"
-      android:layout_height="wrap_content"
-      android:text="--"
-      android:textSize="28sp"
-      android:textStyle="bold"
-      android:textColor="#111827" />
-
-    <TextView
-      android:id="@+id/glucose_graph_trend"
-      android:layout_width="wrap_content"
-      android:layout_height="wrap_content"
-      android:layout_marginStart="6dp"
-      android:text="•"
-      android:textSize="22sp"
-      android:textStyle="bold"
-      android:textColor="#111827" />
-
-    <LinearLayout
-      android:layout_width="0dp"
-      android:layout_height="wrap_content"
-      android:layout_marginStart="12dp"
-      android:layout_weight="1"
-      android:orientation="vertical"
-      android:gravity="end">
-
-      <TextView
-        android:id="@+id/glucose_graph_load"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:gravity="end"
-        android:text="IOB --U · COB --g"
-        android:textSize="10sp"
-        android:textStyle="bold"
-        android:textColor="#CC111827" />
-
-      <TextView
-        android:id="@+id/glucose_graph_updated"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:gravity="end"
-        android:text="No data"
-        android:textSize="10sp"
-        android:textStyle="bold"
-        android:textColor="#B3111827" />
-
-      <Chronometer
-        android:id="@+id/glucose_graph_updated_chrono"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:gravity="end"
-        android:visibility="gone"
-        android:textSize="10sp"
-        android:textStyle="bold"
-        android:textColor="#B3111827"
-        android:format="%s ago" />
-    </LinearLayout>
-  </LinearLayout>
-
-  <TextView
-    android:id="@+id/glucose_graph_forecast"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:layout_marginTop="5dp"
-    android:text="Forecast unavailable · fresh data needed"
-    android:textSize="10sp"
-    android:textStyle="bold"
-    android:maxLines="2"
-    android:textColor="#ECF1FA" />
-
-  <ImageView
-    android:id="@+id/glucose_graph_sparkline"
+    android:id="@+id/graph_footer"
     android:layout_width="match_parent"
     android:layout_height="0dp"
     android:layout_weight="1"
-    android:layout_marginTop="3dp"
-    android:contentDescription="Glucose history and dashed forecasts. Shaded areas show estimated ranges."
-    android:scaleType="fitCenter" />
+    android:orientation="horizontal"
+    android:gravity="center_vertical">
 
-  <TextView
-    android:id="@+id/glucose_graph_legend"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:gravity="center"
-    android:textSize="9sp"
-    android:maxLines="1"
-    android:textColor="#CDD5E4" />
+    <LinearLayout
+      android:layout_width="0dp"
+      android:layout_height="match_parent"
+      android:layout_weight="44"
+      android:background="@drawable/graph_track"
+      android:padding="0dp"
+      android:orientation="horizontal">
+      <TextView android:id="@+id/graph_hour_one" style="@style/GraphRange" />
+      <TextView android:id="@+id/graph_hour_two" style="@style/GraphRange" />
+      <TextView android:id="@+id/graph_hour_three" style="@style/GraphRange" />
+    </LinearLayout>
 
+    <LinearLayout
+      android:id="@+id/glucose_graph_forecast"
+      android:layout_width="0dp"
+      android:layout_height="match_parent"
+      android:layout_weight="56"
+      android:gravity="end|center_vertical"
+      android:orientation="horizontal">
+      <TextView
+        android:id="@+id/graph_loop"
+        style="@style/GraphCaption"
+        android:gravity="end"
+        android:textDirection="locale"
+        android:maxLines="2" />
+      <TextView android:id="@+id/graph_first" style="@style/GraphPrediction"/>
+      <TextView android:id="@+id/graph_second" style="@style/GraphPrediction"/>
+    </LinearLayout>
+  </LinearLayout>
 </LinearLayout>

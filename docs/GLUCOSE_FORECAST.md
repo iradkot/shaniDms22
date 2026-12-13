@@ -2,7 +2,7 @@
 
 The live Day Graph shows recent predictions published by the connected Loop instance through Nightscout. Pilot and production releases display only this imported Loop curve, with its actual target times. Forecasts do not change insulin delivery or measured glucose statistics. Source research and upstream payload details are in [glucose-forecast-sources.md](research/glucose-forecast-sources.md).
 
-The four-source experimental engine, personal context, historical accuracy estimates, shaded ranges and forecast curves in the Android graph widget are available only in explicitly selected development builds.
+Only explicitly selected development builds enable the four-source experimental engine, personal context, historical accuracy estimates, shaded prediction ranges and multi-source Android widget curves.
 
 ## Experimental forecast sources
 
@@ -51,11 +51,13 @@ A failed current glucose read rejects the forecast refresh. Failed current devic
 
 ## Android behavior
 
-**Daily summary widget, all channels.** The [full-size summary](android-summary-widget.md) reads only the two near-term points Loop already published in the native Nightscout device-status response. Index zero is the prediction start. The start must be within one minute of the displayed CGM reading. Indices 1 and 2 are the +5 and +10 minute forecasts. Details preserve their actual target times. There is no interpolation, extrapolation or fallback to another model.
+**Published Loop pair.** The [full-size summary](android-summary-widget.md) and the pilot and production graph widget share the same two points from the native Nightscout device-status response. Index zero is the prediction start. The start must be within one minute of the displayed CGM reading. Indices 1 and 2 are the +5 and +10 minute forecasts. Both widgets use their actual target times. There is no interpolation, extrapolation or fallback to another model.
 
 The pair is stored separately for the active source and exact reading. Glucose, upload, Loop calculation and prediction start must all be less than 15 minutes old. On refresh the widget hides both values if the first target has elapsed, either point is missing, or the reading or source changes.
 
-**Forecast curves in the graph widget, development only.** The app publishes a forecast snapshot scoped to the active Nightscout account. Native background sync can refresh Nightscout AR2 and imported Loop predictions. Personal and Combined predictions depend on the app snapshot. They expire when the source data ages or another glucose cycle arrives. The graph widget displays the actual target time and remaining minutes.
+**Graph widget.** Tap 1h, 2h or 3h to change the history window for that widget. Each instance follows the app default until you select a range on the home screen. Colored dots show measured glucose. The chart style setting controls the line between readings. In pilot and production, hollow dots and a dashed line show the published Loop pair when available. Changing the history window leaves the forecast times unchanged.
+
+**Multi-source graph curves, development only.** The app publishes a forecast snapshot scoped to the active Nightscout account. Native background sync can refresh Nightscout AR2 and imported Loop predictions. Personal and Combined predictions depend on the app snapshot. They expire when the source data ages or another glucose cycle arrives.
 
 ## Focused checks
 

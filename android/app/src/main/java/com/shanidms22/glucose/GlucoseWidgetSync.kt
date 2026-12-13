@@ -67,7 +67,8 @@ internal object GlucoseWidgetSync {
     val baseUrl = configuration.baseUrl
     val secret = configuration.apiSecretSha1
     val sparklineHours = prefs.getInt(GlucoseSyncWorker.KEY_SPARKLINE_HOURS, 3).coerceIn(1, 12)
-    val entries = fetchRecentEntries(baseUrl, secret, sparklineHours, guardedFetch)
+    // A launcher tap must have all three windows available without another network request.
+    val entries = fetchRecentEntries(baseUrl, secret, maxOf(3, sparklineHours), guardedFetch)
     val latest = latestWidgetBgFromEntries(entries)
     if (latest == null && GlucoseAlertStore.readConfiguration(context)?.hasEnabledForecastRules != true) return false
     val load = runCatching {

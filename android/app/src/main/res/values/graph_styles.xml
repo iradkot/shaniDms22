@@ -1,0 +1,25 @@
+<resources>
+  <style name="GraphCaption">
+    <item name="android:layout_width">wrap_content</item>
+    <item name="android:layout_height">wrap_content</item>
+    <item name="android:includeFontPadding">false</item>
+    <item name="android:maxLines">1</item>
+    <item name="android:textSize">11sp</item>
+    <item name="android:textColor">#B8C9D8</item>
+    <item name="android:textDirection">ltr</item>
+  </style>
+  <style name="GraphRange" parent="GraphCaption">
+    <item name="android:layout_width">0dp</item>
+    <item name="android:layout_weight">1</item>
+    <item name="android:layout_height">match_parent</item>
+    <item name="android:gravity">center</item>
+    <item name="android:fontFamily">sans-serif-medium</item>
+  </style>
+  <style name="GraphPrediction" parent="GraphCaption">
+    <item name="android:gravity">center</item>
+    <item name="android:maxLines">2</item>
+    <item name="android:textColor">#C6BAFF</item>
+    <item name="android:fontFamily">sans-serif-medium</item>
+    <item name="android:importantForAccessibility">no</item>
+  </style>
+</resources>

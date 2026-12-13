@@ -1,0 +1,8 @@
+<resources>
+  <string name="graph_loop_compact" translatable="false">Loop</string>
+  <string name="graph_hours">%1$dh</string>
+  <string name="graph_hours_selected">%1$dh, selected</string>
+  <string name="graph_elapsed" formatted="false">%s ago</string>
+  <string name="graph_loop_short">Loop\nforecast</string>
+  <string name="graph_offset">+%1$dm</string>
+</resources>

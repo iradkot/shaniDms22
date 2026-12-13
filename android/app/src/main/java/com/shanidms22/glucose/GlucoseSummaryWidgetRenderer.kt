@@ -368,13 +368,13 @@ internal object GlucoseSummaryWidgetRenderer {
     }
   }
 
-  private fun freshness(context: Context, timestamp: Long?, now: Long): String {
+  internal fun freshness(context: Context, timestamp: Long?, now: Long): String {
     if (timestamp == null || timestamp <= 0) return context.getString(R.string.summary_waiting)
     return context.getString(if (widgetTimestampIsFresh(timestamp, now)) R.string.summary_fresh else R.string.summary_stale,
       age(context, timestamp, now))
   }
 
-  private fun trendDescription(context: Context, trend: String): String = context.getString(when (GlucoseDirection.fromSymbol(trend)) {
+  internal fun trendDescription(context: Context, trend: String): String = context.getString(when (GlucoseDirection.fromSymbol(trend)) {
     GlucoseDirection.DOUBLE_UP -> R.string.summary_trend_double_up
     GlucoseDirection.UP -> R.string.summary_trend_up
     GlucoseDirection.SLIGHT_UP -> R.string.summary_trend_slight_up
