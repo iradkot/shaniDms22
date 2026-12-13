@@ -6,6 +6,7 @@ import type {
   DailyOverviewDataSource,
 } from 'app/modules/dailyOverview';
 import {DailyOverviewModuleView} from 'app/product/dailyOverview';
+import {DAY_SETTLE_MS} from 'app/product/dailyOverview/DailyDateNavigator';
 import {DailyOverviewCard} from 'app/product/dailyOverview/DailyOverviewCards';
 
 const thresholds = {
@@ -39,6 +40,13 @@ const comparison = (
     totalUnits,
   },
 });
+const openInsulin = (tree: renderer.ReactTestRenderer) => {
+  act(() =>
+    tree.root
+      .findByProps({testID: 'daily-overview-insulin-details'})
+      .props.onPress(),
+  );
+};
 const insulinProps = (tree: renderer.ReactTestRenderer) =>
   tree.root
     .findAllByType(DailyOverviewCard)
@@ -73,10 +81,17 @@ describe('daily comparison loading', () => {
     ).toBeGreaterThan(0);
     expect(insulinProps(tree).insulinComparison.status).toBe('loading');
     expect(
+      tree.root.findAllByProps({testID: 'daily-overview-comparison-loading'}),
+    ).toHaveLength(0);
+    openInsulin(tree);
+    expect(
       tree.root.findAllByProps({testID: 'daily-overview-comparison-loading'})
         .length,
     ).toBeGreaterThan(0);
-    expect(loadDailyOverview.mock.calls[0]?.[1]).toEqual({asOfMs: clock});
+    expect(loadDailyOverview.mock.calls[0]?.[1]).toEqual({
+      asOfMs: clock,
+      signal: expect.any(AbortSignal),
+    });
     expect(loadDailyInsulinComparison.mock.calls[0]?.[0]).toMatchObject({
       asOfMs: clock,
     });
@@ -87,6 +102,15 @@ describe('daily comparison loading', () => {
       history.resolve(comparison(11));
     });
     expect(insulinProps(tree).insulinComparison.yesterday.totalUnits).toBe(11);
+    expect(
+      tree.root.findAllByProps({testID: 'daily-overview-comparison-loading'}),
+    ).toHaveLength(0);
+    expect(
+      tree.root.findByProps({testID: 'daily-overview-insulin-delta'}).props
+        .children,
+    ).toBe('+1 U');
+    expect(loadDailyOverview).toHaveBeenCalledTimes(1);
+    expect(loadDailyInsulinComparison).toHaveBeenCalledTimes(1);
     act(() => tree.unmount());
   });
 
@@ -111,6 +135,7 @@ describe('daily comparison loading', () => {
     });
     expect(insulinProps(tree).overview.insulinSummary.totalUnits).toBe(12);
     expect(insulinProps(tree).insulinComparison.status).toBe('unavailable');
+    openInsulin(tree);
     expect(
       tree.root.findAllByProps({
         testID: 'daily-overview-comparison-unavailable',
@@ -123,7 +148,10 @@ describe('daily comparison loading', () => {
     act(() => tree.unmount());
   });
 
+  afterEach(() => jest.useRealTimers());
+
   it('ignores a late comparison for the previous selection', async () => {
+    jest.useFakeTimers();
     const first = deferred<DailyInsulinComparisonPresentation>();
     const second = deferred<DailyInsulinComparisonPresentation>();
     const loadDailyInsulinComparison = jest
@@ -145,6 +173,13 @@ describe('daily comparison loading', () => {
       tree.root
         .findAllByProps({testID: 'daily-overview-previous'})[0]!
         .props.onPress();
+    });
+    expect(loadDailyInsulinComparison.mock.calls[0]![0].signal.aborted).toBe(
+      true,
+    );
+    expect(loadDailyInsulinComparison).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      jest.advanceTimersByTime(DAY_SETTLE_MS);
     });
     expect(insulinProps(tree).insulinComparison.status).toBe('loading');
     await act(async () => {

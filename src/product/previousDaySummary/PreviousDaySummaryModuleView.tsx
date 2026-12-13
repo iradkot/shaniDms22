@@ -24,7 +24,10 @@ import {
   movePreviousDayAnchor,
   previousDayLocalStart,
 } from '../../modules/previousDaySummary';
-import type {TrendsRangeThresholds} from '../../modules/trends';
+import {
+  DEFAULT_DAILY_CGM_INTERVAL_MS,
+  type TrendsRangeThresholds,
+} from '../../modules/trends';
 import {DAILY_OVERVIEW_COPY} from '../dailyOverview/copy';
 import {
   formatInsulinUnits,
@@ -40,9 +43,6 @@ import {
   productUiTokens,
 } from '../ui';
 import {formatTime} from '../time/formatEventTime';
-
-const MINUTE_MS = 60 * 1000;
-const DEFAULT_SAMPLE_INTERVAL_MS = 5 * MINUTE_MS;
 
 const COPY = {
   en: {
@@ -643,7 +643,7 @@ export const PreviousDaySummaryModuleView = ({
   dataSource,
   thresholds,
   focus,
-  expectedSampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS,
+  expectedSampleIntervalMs = DEFAULT_DAILY_CGM_INTERVAL_MS,
   now = systemNow,
   onOpenEvent,
 }: PreviousDaySummaryModuleViewProps) => {

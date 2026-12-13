@@ -15,8 +15,10 @@ import type {
 } from '../src/modules/dailyOverview';
 import {
   buildDailyInsulinComparison,
+  createDailySummaryCache,
   getDailyInsulinComparisonWindows,
 } from '../src/modules/dailyOverview';
+import {DEFAULT_DAILY_CGM_INTERVAL_MS} from '../src/modules/trends';
 import './styles.css';
 
 const key = 'shani.daily-overview.development-preview';
@@ -29,6 +31,20 @@ const thresholds = {
 const now = () => new Date(2026, 8, 28, 10, 56).getTime();
 const scenarioName = () =>
   new URLSearchParams(window.location.search).get('scenario') ?? 'recorded';
+
+// The mobile check observes actual source calls, including abandoned requests.
+const recordLoad = (kind: 'overview' | 'history' | 'aborted', day: number) =>
+  window.dispatchEvent(new CustomEvent('preview-day-load', {detail: {kind, day}}));
+
+// Each 12-reading cycle keeps the mean at 100 + day, but changes every arc.
+// The 28th, 27th and 26th have roughly 83%, 67% and 50% time in range.
+const navigationGlucose = (day: number, index: number) => {
+  const pairs = 1 + ((31 - day) % 3);
+  const slot = index % 12;
+  const offset = slot < 2 * pairs ? (slot % 2 === 0 ? -70 : 70) : 0;
+  return 100 + day + offset;
+};
+
 const fixtureInsulin = (
   durationMs: number,
   historicalIndex?: number,
@@ -36,6 +52,15 @@ const fixtureInsulin = (
   const scenario = scenarioName();
   if (scenario === 'empty') {
     return {quality: 'unavailable'};
+  }
+  if (scenario === 'estimated-basal') {
+    return {
+      quality: 'partial',
+      basalUnits: 2.1,
+      estimatedBasalUnits: 6.25,
+      basalCoveredMs: durationMs * 0.32,
+      basalCoveragePercent: 32,
+    };
   }
   const bolusUnits =
     historicalIndex === undefined ? 5.1 : 4.8 + historicalIndex * 0.2;
@@ -60,29 +85,62 @@ const fixtureInsulin = (
     basalCoveragePercent: 100,
   };
 };
+// Only the reload fixture keeps synthetic summaries for the lifetime of this tab.
+const reloadKey = `${key}.slow-days`;
 const source: DailyOverviewDataSource = {
+  ...(scenarioName() === 'slow-days' &&
+  new URLSearchParams(window.location.search).has('restore')
+    ? {
+        summaryCache: createDailySummaryCache({
+          scopeKey: reloadKey,
+          productUserId: 'synthetic-preview',
+          isCurrent: () => true,
+          read: async () => sessionStorage.getItem(reloadKey),
+          write: async data => sessionStorage.setItem(reloadKey, data),
+        }),
+      }
+    : {}),
   async loadDailyOverview(period, options) {
     const scenario = scenarioName();
+    const slowDay =
+      scenario === 'slow-days' ? new Date(period.startMs).getDate() : undefined;
+    if (slowDay !== undefined) {
+      recordLoad('overview', slowDay);
+      // When both dates are requested, the 27th can resolve after the 26th.
+      await new Promise<void>(resolve =>
+        window.setTimeout(resolve, slowDay === 27 ? 2000 : 1000),
+      );
+      // Resolve despite cancellation to exercise a transport that replies late.
+      if (options?.signal?.aborted) {
+        recordLoad('aborted', slowDay);
+      }
+    }
     const durationMs = Math.max(
       0,
       Math.min(period.endMs, options?.asOfMs ?? now()) - period.startMs,
     );
     return {
+      glucoseFreshness:
+        scenario === 'empty'
+          ? {kind: 'unknown'}
+          : {kind: scenario === 'cached' ? 'stale' : 'fresh', fetchedAtMs: now()},
       glucoseSamples:
         scenario === 'empty'
           ? []
           : Array.from(
-              {length: Math.ceil(durationMs / (5 * 60 * 1000))},
+              {length: Math.ceil(durationMs / DEFAULT_DAILY_CGM_INTERVAL_MS)},
               (_, index) => ({
-                timestampMs: period.startMs + index * 5 * 60 * 1000,
+                timestampMs: period.startMs + index * DEFAULT_DAILY_CGM_INTERVAL_MS,
                 valueMgDl:
-                  index < 6
+                  slowDay !== undefined
+                    ? navigationGlucose(slowDay, index)
+                    : index < 6
                     ? 48
                     : index < 14
                     ? 64
-                    : index < 264
+                    : index < 114
                     ? 118 + Math.round(Math.sin(index / 18) * 28)
-                    : index < 280
+                    : index < 125
                     ? 195
                     : 265,
               }),
@@ -92,6 +150,9 @@ const source: DailyOverviewDataSource = {
   },
   async loadDailyInsulinComparison(request) {
     const scenario = scenarioName();
+    if (scenario === 'slow-days') {
+      recordLoad('history', new Date(request.period.startMs).getDate());
+    }
     if (scenario === 'history-loading') {
       return new Promise(() => {});
     }

@@ -305,6 +305,10 @@ const BrowserProduct = (props: {
         ? undefined
         : createBrowserNightscoutDataSources({
             client: resources.nightscoutClient,
+            summaryStorage: {
+              store: resources.keyValueStore,
+              assertCurrent: resources.currentDataScopeKey,
+            },
             sourceId:
               resources.nightscout.sourceId ??
               resources.scope.nightscoutSourceId,
@@ -314,6 +318,8 @@ const BrowserProduct = (props: {
           }),
     [
       locale,
+      resources.currentDataScopeKey,
+      resources.keyValueStore,
       resources.nightscout.sourceId,
       resources.nightscoutClient,
       resources.scope.nightscoutSourceId,

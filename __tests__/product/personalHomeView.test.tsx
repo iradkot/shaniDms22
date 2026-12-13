@@ -122,6 +122,43 @@ describe('Personal Home editor', () => {
     jest.restoreAllMocks();
   });
 
+  it('shows the time-weighted daily target and coverage for the same personal range', async () => {
+    await mount({
+      now: () => new Date(2026, 8, 8, 0, 10).getTime(),
+      thresholds: {...thresholds, targetMaxMgDl: 140},
+      value: {...DEFAULT_HOME_PREFERENCES, hiddenWidgets: []},
+      sources: {
+        dailyOverview: {
+          loadDailyOverview: async ({startMs}) => ({
+            glucoseFreshness: {kind: 'stale', fetchedAtMs: startMs + 2 * 60000},
+            glucoseSamples: [
+              {timestampMs: startMs, valueMgDl: 100},
+              {timestampMs: startMs + 60_000, valueMgDl: 150},
+            ],
+            insulinSummary: {quality: 'unavailable'},
+          }),
+        },
+      },
+    });
+    const text = tree!.root
+      .findByProps({testID: 'home-widget-time-in-range'})
+      .findAllByType(Text)
+      .map(node => node.props.children)
+      .flat(Infinity)
+      .join('');
+    expect(text).toContain('70–140 mg/dL');
+    expect(text).toContain('16.67%');
+    expect(text).toContain('60%');
+    for (const id of ['glucose-graph', 'time-in-range']) {
+      const note = tree!.root
+        .findByProps({testID: `home-widget-${id}`})
+        .findByProps({testID: 'daily-overview-glucose-freshness'});
+      expect(note.props.accessibilityLabel).toContain('סוכר שמור');
+      expect(note.props.accessibilityLabel).toContain('8/9 00:02');
+    }
+    expect(insulinText()).not.toContain('סוכר שמור');
+  });
+
   it('shows recorded daily bolus when basal delivery is incomplete', async () => {
     await mount({
       sources: {
@@ -722,7 +759,6 @@ describe('Home weekly insulin trend', () => {
           locale={locale}
           nowMs={now()}
           preferences={DEFAULT_HOME_PREFERENCES}
-          thresholds={thresholds}
           today={{kind: 'loading'}}
           weeklyGlucose={{kind: 'loading'}}
           weeklyInsulin={{

@@ -7,10 +7,14 @@ import {
 import type {
   TrendsCoverageQuality,
   TrendsPeriod,
-  TrendsRangeDistribution,
+  CompactGlucoseRanges,
   TrendsRangeThresholds,
 } from '../../trends';
-import {buildTrendsDescriptiveSummary, prepareTrendsSampleSet} from '../../trends';
+import {
+  buildTrendsDescriptiveSummary,
+  compactGlucoseRanges,
+  prepareTrendsSampleSet,
+} from '../../trends';
 import type {
   PreviousDaySummaryEvent,
   PreviousDaySummaryInsulinSource,
@@ -40,11 +44,7 @@ export interface PreviousDaySummaryWindow {
   ];
 }
 
-export interface PreviousDayCompactRanges {
-  readonly lowPercent: number;
-  readonly targetPercent: number;
-  readonly highPercent: number;
-}
+export type PreviousDayCompactRanges = CompactGlucoseRanges;
 
 export interface PreviousDayGlucoseMetrics {
   readonly period: TrendsPeriod;
@@ -447,21 +447,6 @@ export const getPreviousDaySummaryWindow = (
   };
 };
 
-const compactRanges = (
-  ranges: TrendsRangeDistribution | undefined,
-): PreviousDayCompactRanges | undefined =>
-  ranges
-    ? {
-        lowPercent: roundTo(
-          ranges.veryLowPercent + ranges.lowPercent,
-        ),
-        targetPercent: ranges.targetPercent,
-        highPercent: roundTo(
-          ranges.highPercent + ranges.veryHighPercent,
-        ),
-      }
-    : undefined;
-
 const buildGlucoseMetrics = (input: {
   readonly period: TrendsPeriod;
   readonly expectedSampleIntervalMs: number;
@@ -483,7 +468,7 @@ const buildGlucoseMetrics = (input: {
     expectedSampleCount: prepared.expectedSampleCount,
     coveragePercent: prepared.coveragePercent,
     coverageQuality: prepared.coverageQuality,
-    ranges: compactRanges(overview.ranges),
+    ranges: overview.ranges ? compactGlucoseRanges(overview.ranges) : undefined,
     meanGlucoseMgDl: overview.meanGlucoseMgDl,
   };
 };

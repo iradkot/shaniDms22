@@ -1,6 +1,6 @@
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
-import type {TrendsPeriod} from '../../modules/trends';
+import {compactGlucoseRanges, type TrendsPeriod} from '../../modules/trends';
 import {
   RANGE_DAYS,
   useMatchedPeriods,
@@ -219,9 +219,8 @@ export const TrendsOverviewModuleView = (
             </View>
           ) : null}
 
-          {(state.comparison.current.ranges?.veryLowPercent ?? 0) +
-            (state.comparison.current.ranges?.lowPercent ?? 0) >
-          0 ? (
+          {current?.ranges &&
+          compactGlucoseRanges(current.ranges).lowPercent > 0 ? (
             <Pressable
               accessibilityRole="button"
               onPress={() => onOpenHypoInvestigation(currentPeriod)}

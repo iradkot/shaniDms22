@@ -1,13 +1,14 @@
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 import Svg, {Circle, Line, Path, Rect, Text as SvgText} from 'react-native-svg';
-import type {TrendsRangeThresholds} from '../../modules/trends';
 import type {DailyInsulinComparisonPresentation} from '../../modules/dailyOverview';
+import {GlucoseFreshnessNote} from '../dailyOverview/GlucoseFreshnessNote';
+import {RangeGraphic} from '../dailyOverview/DailyRangeGraphic';
 import {
-  RangeGraphic,
   formatDailyValue as format,
-} from '../dailyOverview/DailyOverviewCards';
-import {recordedInsulinDisplay} from '../dailyOverview/dailyOverviewPresentation';
+  recordedInsulinDisplay,
+} from '../dailyOverview/dailyOverviewPresentation';
+import {glucoseRangeLabels} from '../ui/glucoseRangeBands';
 import type {HomeWidgetId, StoredHomePreferences} from '../personalization';
 import type {
   HomeLaneState,
@@ -77,17 +78,16 @@ function Lane<T>({
 export function GlucoseMiniChart({
   data,
   hours,
-  thresholds,
   locale,
   nowMs,
 }: {
   data: HomeTodayData;
   hours: StoredHomePreferences['glucoseWindowHours'];
-  thresholds: TrendsRangeThresholds;
   locale: Locale;
   nowMs: number;
 }) {
   const c = HOME_COPY[locale];
+  const {thresholds} = data.overview;
   const end = data.observedPeriod.endMs;
   const start =
     hours === 'full-day'
@@ -352,7 +352,6 @@ export interface HomeWidgetProps {
   locale: Locale;
   nowMs: number;
   preferences: StoredHomePreferences;
-  thresholds: TrendsRangeThresholds;
   today: HomeLaneState<HomeTodayData>;
   weeklyGlucose: HomeLaneState<HomeWeeklyGlucoseData>;
   weeklyInsulin: HomeLaneState<HomeWeeklyInsulinData>;
@@ -366,7 +365,6 @@ export function HomeWidget({
   locale,
   nowMs,
   preferences,
-  thresholds,
   today,
   weeklyGlucose,
   weeklyInsulin,
@@ -460,7 +458,6 @@ export function HomeWidget({
               <GlucoseMiniChart
                 data={data}
                 hours={preferences.glucoseWindowHours}
-                thresholds={thresholds}
                 locale={locale}
                 nowMs={nowMs}
               />
@@ -483,14 +480,13 @@ export function HomeWidget({
                           s.numericLtr,
                           locale === 'he' && s.numericRtl,
                         ]}>
-                        {thresholds.targetMinMgDl}–{thresholds.targetMaxMgDl}{' '}
+                        {glucoseRangeLabels(data.overview.thresholds).target}{' '}
                         mg/dL
                       </Text>
                     </View>
                   </View>
                   <Text style={[s.note, rtl]}>
-                    {c.coverage}: {format(data.elapsedCoverage.coveragePercent)}
-                    %
+                    {c.coverage}: {format(data.overview.coveragePercent)}%
                   </Text>
                 </>
               ) : (
@@ -503,9 +499,18 @@ export function HomeWidget({
                 comparison={preview ? undefined : insulinComparison}
               />
             )}
-            <Text style={[s.note, rtl]}>
-              {c.today} · {c.to} {formatTime(data.observedPeriod.endMs, locale)}
-            </Text>
+            {id !== 'daily-insulin' &&
+            data.overview.glucoseFreshness.kind === 'stale' ? (
+              <GlucoseFreshnessNote
+                freshness={data.overview.glucoseFreshness}
+                locale={locale}
+              />
+            ) : (
+              <Text style={[s.note, rtl]}>
+                {c.today} · {c.to}{' '}
+                {formatTime(data.observedPeriod.endMs, locale)}
+              </Text>
+            )}
           </>
         )}
       </Lane>

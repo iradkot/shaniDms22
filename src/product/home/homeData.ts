@@ -1,4 +1,5 @@
 import {
+  buildDailyInsulinSummary,
   buildDailyOverview,
   getLocalDayPeriod,
   localDayStart,
@@ -8,15 +9,10 @@ import {
   type DailyOverviewDataSource,
   type DailyOverviewSourceSnapshot,
 } from '../../modules/dailyOverview';
+import {buildDayGraph, type DayGraphModel} from '../../modules/dayGraph';
 import {
-  buildDayGraph,
-  DEFAULT_DAY_GRAPH_RANGE_THRESHOLDS,
-  type DayGraphModel,
-} from '../../modules/dayGraph';
-import {
-  buildTrendsOverview,
-  prepareTrendsSampleSet,
-  type TrendsCoverageQuality,
+  DEFAULT_DAILY_CGM_INTERVAL_MS,
+  isDailyGlucoseValue,
   type TrendsDataSource,
   type TrendsGlucoseSample,
   type TrendsPeriod,
@@ -47,13 +43,6 @@ export interface HomeTodayData {
   /** Actual loaded interval. Insulin never includes future scheduled basal. */
   readonly observedPeriod: TrendsPeriod;
   readonly overview: DailyOverview;
-  /** Unlike overview.coveragePercent, the denominator ends at the load time. */
-  readonly elapsedCoverage: {
-    readonly coveragePercent: number;
-    readonly coverageQuality: TrendsCoverageQuality;
-    readonly validSampleCount: number;
-    readonly expectedSampleCount: number;
-  };
   readonly glucose: DayGraphModel;
 }
 
@@ -88,7 +77,6 @@ export interface HomeDataSources {
   readonly trends?: TrendsDataSource;
 }
 
-export const HOME_SAMPLE_INTERVAL_MS = 5 * 60_000;
 export const HOME_TODAY_REFRESH_MS = 5 * 60_000;
 
 export const getHomeCompletedWeekPeriod = (nowMs: number): TrendsPeriod => {
@@ -108,60 +96,35 @@ export const buildHomeTodayData = (input: {
   readonly source: DailyOverviewSourceSnapshot;
   readonly thresholds: TrendsRangeThresholds;
 }): HomeTodayData => {
-  const observedPeriod = {
-    startMs: input.period.startMs,
-    endMs: Math.max(
-      input.period.startMs,
-      Math.min(input.observedEndMs, input.period.endMs),
-    ),
-  };
-  const hasElapsedTime = observedPeriod.endMs > observedPeriod.startMs;
-  // Some native range transports include their end boundary. Product reads do not.
-  const glucoseSamples = input.source.glucoseSamples.filter(
-    sample => sample.timestampMs < observedPeriod.endMs,
-  );
-  const source: DailyOverviewSourceSnapshot = {
-    glucoseSamples,
-    insulinSummary: hasElapsedTime
-      ? input.source.insulinSummary
-      : {quality: 'unavailable'},
-  };
   const overview = buildDailyOverview({
     period: input.period,
-    source,
+    asOfMs: input.observedEndMs,
+    source:
+      input.observedEndMs > input.period.startMs
+        ? input.source
+        : {...input.source, insulinSummary: {quality: 'unavailable'}},
     thresholds: input.thresholds,
-    expectedSampleIntervalMs: HOME_SAMPLE_INTERVAL_MS,
+    expectedSampleIntervalMs: DEFAULT_DAILY_CGM_INTERVAL_MS,
   });
-  const prepared = prepareTrendsSampleSet({
-    period: input.period,
-    samples: glucoseSamples,
-    expectedSampleIntervalMs: HOME_SAMPLE_INTERVAL_MS,
-  });
-  const elapsed = hasElapsedTime
-    ? buildTrendsOverview({
-        period: observedPeriod,
-        samples: glucoseSamples,
-        thresholds: input.thresholds,
-        expectedSampleIntervalMs: HOME_SAMPLE_INTERVAL_MS,
-      })
-    : undefined;
+  const observedPeriod = overview.observedPeriod ?? overview.period;
+  // The chart has a full-day axis. Day Graph clips carry-in and deduplicates by
+  // identity, but must not plot readings at or beyond the selected cutoff.
+  const glucoseSamples = input.source.glucoseSamples.filter(
+    sample =>
+      sample.timestampMs < observedPeriod.endMs &&
+      isDailyGlucoseValue(sample.valueMgDl),
+  );
   return {
     period: input.period,
     observedPeriod,
     overview,
-    elapsedCoverage: {
-      coveragePercent: elapsed?.coveragePercent ?? 0,
-      coverageQuality: elapsed?.coverageQuality ?? 'no-data',
-      validSampleCount: elapsed?.validSampleCount ?? 0,
-      expectedSampleCount: elapsed?.expectedSampleCount ?? 0,
-    },
     glucose: buildDayGraph({
       period: {
         dayStartMs: input.period.startMs,
         dayEndMs: input.period.endMs,
       },
-      expectedSampleIntervalMs: HOME_SAMPLE_INTERVAL_MS,
-      glucoseSamples: prepared.validSamples.map(sample => ({
+      expectedSampleIntervalMs: DEFAULT_DAILY_CGM_INTERVAL_MS,
+      glucoseSamples: glucoseSamples.map(sample => ({
         ...sample,
         identity: {
           sourceId: 'home-glucose',
@@ -188,12 +151,13 @@ export const buildHomeWeeklyGlucoseData = (
     period: day,
     overview: buildDailyOverview({
       period: day,
-      expectedSampleIntervalMs: HOME_SAMPLE_INTERVAL_MS,
+      expectedSampleIntervalMs: DEFAULT_DAILY_CGM_INTERVAL_MS,
       thresholds,
       source: {
         glucoseSamples: samples.filter(
           sample =>
-            sample.timestampMs >= day.startMs && sample.timestampMs < day.endMs,
+            sample.timestampMs >= day.startMs - DEFAULT_DAILY_CGM_INTERVAL_MS &&
+            sample.timestampMs < day.endMs,
         ),
         insulinSummary: {quality: 'unavailable'},
       },
@@ -219,12 +183,9 @@ export const loadHomeWeeklyInsulinData = async (
         if (!isCurrent()) {
           return;
         }
-        const {insulinSummary} = buildDailyOverview({
-          period: day,
-          source: {glucoseSamples: [], insulinSummary: snapshot.insulinSummary},
-          expectedSampleIntervalMs: HOME_SAMPLE_INTERVAL_MS,
-          thresholds: DEFAULT_DAY_GRAPH_RANGE_THRESHOLDS,
-        });
+        const insulinSummary = buildDailyInsulinSummary(
+          snapshot.insulinSummary,
+        );
         days[index] =
           insulinSummary.quality !== 'unavailable' &&
           (insulinSummary.basalUnits !== undefined ||

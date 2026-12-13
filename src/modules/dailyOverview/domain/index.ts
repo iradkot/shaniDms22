@@ -1,3 +1,3 @@
 export * from './overview';
 export * from './insulinComparison';
-export {explicitEstimatedTotal} from './insulinAmounts';
+export {explicitEstimatedTotal, finiteSum, validUnits} from './insulinAmounts';

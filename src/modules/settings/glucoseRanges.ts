@@ -8,6 +8,24 @@ export const DEFAULT_GLUCOSE_RANGE_THRESHOLDS: TrendsRangeThresholds =
     highMaxMgDl: 250,
   });
 
+/** One translation from native user settings to the thresholds used by analytics. */
+export const glucoseRangeThresholds = ({
+  severeHypo,
+  hypo,
+  hyper,
+  severeHyper,
+}: {
+  readonly severeHypo: number;
+  readonly hypo: number;
+  readonly hyper: number;
+  readonly severeHyper: number;
+}): TrendsRangeThresholds => ({
+  veryLowMaxMgDl: severeHypo,
+  targetMinMgDl: hypo,
+  targetMaxMgDl: hyper,
+  highMaxMgDl: severeHyper,
+});
+
 /** Personal ranges are saved as one complete set in sensor units (mg/dL). */
 export const isValidGlucoseRangeThresholds = (
   value: unknown,

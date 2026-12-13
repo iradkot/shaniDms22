@@ -34,6 +34,20 @@ export interface TrendsRangeDistribution {
   readonly veryHighPercent: number;
 }
 
+export type CompactGlucoseRanges = Pick<
+  TrendsRangeDistribution,
+  'lowPercent' | 'targetPercent' | 'highPercent'
+>;
+
+/** Group the two tails of an existing distribution without changing its denominator. */
+export const compactGlucoseRanges = (
+  ranges: TrendsRangeDistribution,
+): CompactGlucoseRanges => ({
+  lowPercent: roundTo(ranges.veryLowPercent + ranges.lowPercent),
+  targetPercent: ranges.targetPercent,
+  highPercent: roundTo(ranges.highPercent + ranges.veryHighPercent),
+});
+
 export type TrendsCoverageQuality = 'no-data' | 'low' | 'adequate';
 export type TrendsDurationQuality = 'short' | 'representative';
 export type TrendsInterpretationQuality =
@@ -138,7 +152,7 @@ export const assertTrendsRangeThresholds = (
   }
 };
 
-const sameThresholds = (
+export const sameThresholds = (
   left: TrendsRangeThresholds,
   right: TrendsRangeThresholds,
 ): boolean =>

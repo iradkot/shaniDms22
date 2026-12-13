@@ -1,5 +1,7 @@
 import {
   explicitEstimatedTotal,
+  finiteSum,
+  validUnits,
   type DailyOverview,
   type DailyOverviewPeriod,
 } from '../../modules/dailyOverview';
@@ -82,11 +84,6 @@ export interface InsulinDisplaySource {
   readonly estimatedTotalUnits?: number;
 }
 
-const recordedUnits = (value: number | undefined): number | undefined =>
-  value !== undefined && Number.isFinite(value) && value >= 0
-    ? value
-    : undefined;
-
 /** One amount and label for the daily cards, weekly bars and legacy row. */
 const selectInsulinAmount = (values: {
   total: number | undefined;
@@ -151,26 +148,24 @@ const selectInsulinAmount = (values: {
 export const recordedInsulinDisplay = (source: InsulinDisplaySource) => {
   const available = source.quality !== 'unavailable';
   const basal =
-    available && !source.basalEstimated
-      ? recordedUnits(source.basalUnits)
+    available && !source.basalEstimated && validUnits(source.basalUnits)
+      ? source.basalUnits
       : undefined;
-  const bolus = available ? recordedUnits(source.bolusUnits) : undefined;
+  const bolus =
+    available && validUnits(source.bolusUnits) ? source.bolusUnits : undefined;
   const basalComplete =
     basal !== undefined &&
     (source.basalCoveragePercent ??
       (source.quality === 'available' ? 100 : 0)) === 100;
-  const recordedSum =
-    basal !== undefined && bolus !== undefined && Number.isFinite(basal + bolus)
-      ? basal + bolus
-      : undefined;
-  const subtotal = recordedSum;
+  const subtotal = finiteSum(basal, bolus);
   const total =
     source.quality === 'available' && basalComplete && bolus !== undefined
-      ? recordedSum
+      ? subtotal
       : undefined;
-  const estimatedBasal = available
-    ? recordedUnits(source.estimatedBasalUnits)
-    : undefined;
+  const estimatedBasal =
+    available && validUnits(source.estimatedBasalUnits)
+      ? source.estimatedBasalUnits
+      : undefined;
   const estimatedTotal = available ? explicitEstimatedTotal(source) : undefined;
   const basalPercent =
     total !== undefined && total > 0 && basal !== undefined

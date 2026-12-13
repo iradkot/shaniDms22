@@ -4,7 +4,9 @@ import type {
   DailyInsulinComparisonPresentation,
   DailyOverview,
 } from '../../modules/dailyOverview';
-import type {TrendsRangeThresholds} from '../../modules/trends';
+import {DailyIcon} from './DailyIcon';
+import {DailyMetrics} from './DailyMetrics';
+import {DailyCoverageCard} from './DailyCoverageCard';
 import type {DestinationLocale} from '../destinations';
 import type {
   DailyOverviewCardId,
@@ -14,10 +16,11 @@ import {DAILY_OVERVIEW_COPY} from './copy';
 import {RangeGraphic} from './DailyRangeGraphic';
 import {DailyRangeCard} from './DailyRangeCard';
 import {DailyInsulinCard} from './DailyInsulinCard';
-import {dailyAsOfTime, dailyValueWithUnit} from './dailyOverviewPresentation';
-import {dailyOverviewCardStyles as styles} from './dailyOverviewCardStyles';
-export {RANGE_COLORS, RangeGraphic} from './DailyRangeGraphic';
-export {formatDailyValue} from './dailyOverviewPresentation';
+import {dailyValueWithUnit} from './dailyOverviewPresentation';
+import {
+  dailyColors,
+  dailyOverviewCardStyles as styles,
+} from './dailyOverviewCardStyles';
 
 export const dailyCardLabel = (
   id: DailyOverviewCardId,
@@ -33,20 +36,32 @@ export const dailyCardLabel = (
   }[id];
 };
 
+type DailyCard = DailyOverviewCardId | 'glucoseWithMean';
+
+// The stored order still has five independently movable items. Only combine
+// adjacent mean → glucose cards, never move a user's saved cards on upgrade.
+export const dailyCardLayout = (
+  ids: readonly DailyOverviewCardId[],
+): DailyCard[] =>
+  ids.flatMap<DailyCard>((id, index) => {
+    if (id === 'mean' && ids[index + 1] === 'glucose') {
+      return ['glucoseWithMean'];
+    }
+    return id === 'glucose' && ids[index - 1] === 'mean' ? [] : [id];
+  });
+
 export const DailyOverviewCard = ({
   id,
   overview,
   locale,
   rangeStyle,
-  thresholds,
   compact = false,
   insulinComparison,
 }: {
-  readonly id: DailyOverviewCardId;
+  readonly id: DailyCard;
   readonly overview: DailyOverview;
   readonly locale: DestinationLocale;
   readonly rangeStyle: StoredDailyOverviewPreferences['rangeStyle'];
-  readonly thresholds: TrendsRangeThresholds;
   readonly compact?: boolean;
   readonly insulinComparison?: DailyInsulinComparisonPresentation | undefined;
 }) => {
@@ -64,8 +79,7 @@ export const DailyOverviewCard = ({
   const rtl = locale === 'he';
   const align = rtl && styles.rtlText;
   const row = [styles.row, rtl && styles.reverse];
-  const asOfTime = dailyAsOfTime(overview);
-  if (compact) {
+  if (compact && id !== 'glucoseWithMean') {
     const summary = {
       ranges: overview.ranges
         ? `${dailyValueWithUnit(overview.ranges.targetPercent)}%`
@@ -74,7 +88,7 @@ export const DailyOverviewCard = ({
       glucose: `${dailyValueWithUnit(
         overview.minimumGlucoseMgDl,
       )} – ${dailyValueWithUnit(overview.maximumGlucoseMgDl)} mg/dL`,
-      coverage: `${overview.coveragePercent}%`,
+      coverage: dailyValueWithUnit(overview.coveragePercent, '%'),
     }[id];
     return (
       <View style={[row, styles.compact]}>
@@ -98,106 +112,65 @@ export const DailyOverviewCard = ({
         overview={overview}
         locale={locale}
         rangeStyle={rangeStyle}
-        thresholds={thresholds}
       />
     );
   }
-  if (id === 'mean') {
-    return (
-      <View style={[styles.card, styles.meanCard]}>
-        <Text
-          accessibilityRole="header"
-          style={[styles.title, styles.blue, align]}>
-          {copy.mean}
-        </Text>
-        <Text
-          style={[styles.meanValue, styles.blue]}
-          testID="daily-overview-mean">
-          {dailyValueWithUnit(overview.meanGlucoseMgDl, ' mg/dL')}
-        </Text>
-        <Text style={[styles.small, align]}>{copy.metrics}</Text>
-      </View>
-    );
+  if (id === 'coverage') {
+    return <DailyCoverageCard overview={overview} locale={locale} />;
   }
-  if (id === 'glucose') {
-    return (
-      <View style={styles.card} testID="daily-overview-glucose-metrics">
-        <Text accessibilityRole="header" style={[styles.title, align]}>
-          {copy.metrics}
-        </Text>
-        <View style={[row, styles.statsRow]}>
-          {(
-            [
-              ['minimum', overview.minimumGlucoseMgDl, 'mg/dL'],
-              ['maximum', overview.maximumGlucoseMgDl, 'mg/dL'],
-              ['cv', overview.coefficientOfVariationPercent, '%'],
-            ] as const
-          ).map(([key, number, unit]) => (
-            <View key={key} style={styles.stat}>
-              <Text style={[styles.small, align]}>{copy[key]}</Text>
-              <Text style={styles.statValue} testID={`daily-overview-${key}`}>
-                {dailyValueWithUnit(number)}
-              </Text>
-              <Text style={styles.small}>{unit}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
-    );
-  }
+  const mean = {
+    label: copy.mean,
+    value: dailyValueWithUnit(overview.meanGlucoseMgDl),
+    color: dailyColors.teal,
+    unit: 'mg/dL',
+    testID: 'daily-overview-mean',
+  };
+  const metrics = [
+    {
+      label: copy.minimum,
+      value: dailyValueWithUnit(overview.minimumGlucoseMgDl),
+      unit: 'mg/dL',
+      testID: 'daily-overview-minimum',
+    },
+    {
+      label: copy.maximum,
+      value: dailyValueWithUnit(overview.maximumGlucoseMgDl),
+      unit: 'mg/dL',
+      testID: 'daily-overview-maximum',
+    },
+    {
+      label: copy.cv,
+      value: dailyValueWithUnit(overview.coefficientOfVariationPercent, '%'),
+      testID: 'daily-overview-cv',
+    },
+  ];
   return (
-    <View style={[styles.card, styles.coverageCard]}>
+    <View
+      style={styles.card}
+      testID={
+        id === 'mean'
+          ? 'daily-overview-mean-card'
+          : 'daily-overview-glucose-metrics'
+      }>
       <View style={row}>
-        <Text accessibilityRole="header" style={[styles.title, align]}>
-          {copy.coverage}
-        </Text>
-        <Text style={styles.coverageValue} testID="daily-overview-coverage">
-          {overview.coveragePercent}%
-        </Text>
+        <View style={row}>
+          <DailyIcon name="activity" color={dailyColors.teal} locale={locale} />
+          <Text accessibilityRole="header" style={[styles.title, align]}>
+            {copy.metrics}
+          </Text>
+        </View>
+        <Text style={[styles.small, styles.ltrText]}>mg/dL</Text>
       </View>
-      {asOfTime ? (
-        <Text style={[styles.small, align]}>
-          {copy.daySoFar} · {copy.asOf} {asOfTime}
-        </Text>
-      ) : null}
-      <View style={styles.coverageTrack}>
-        <View
-          style={[
-            styles.coverageFill,
-            {
-              width: `${overview.coveragePercent}%`,
-            },
-            overview.coverageQuality === 'adequate'
-              ? styles.coverageAdequateFill
-              : styles.coverageLowFill,
-          ]}
-        />
-      </View>
-      <View style={row}>
-        <Text style={styles.small}>
-          {overview.validSampleCount} / {overview.expectedSampleCount}
-        </Text>
-        <Text style={styles.small}>{copy.readings}</Text>
-      </View>
-      <Text
-        style={[
-          styles.coverageMessage,
-          overview.coverageQuality !== 'adequate' && styles.warning,
-          align,
-        ]}>
-        {overview.coverageQuality === 'no-data'
-          ? copy.noGlucose
-          : overview.coverageQuality === 'adequate'
-          ? copy.coverageAdequate
-          : copy.coverageLow}
-      </Text>
-      {overview.excludedSampleCount > 0 || overview.duplicateSampleCount > 0 ? (
-        <Text style={[styles.footnote, align]}>
-          {overview.excludedSampleCount} {copy.excluded}
-          {' · '}
-          {overview.duplicateSampleCount} {copy.duplicates}
-        </Text>
-      ) : null}
+      <DailyMetrics
+        locale={locale}
+        items={
+          id === 'mean'
+            ? [mean]
+            : id === 'glucose'
+            ? metrics
+            : [mean, ...metrics]
+        }
+      />
     </View>
   );
 };

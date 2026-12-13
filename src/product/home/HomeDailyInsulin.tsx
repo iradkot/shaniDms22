@@ -1,6 +1,7 @@
 import React from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import {
+  selectDailyInsulinHistory,
   selectRecordedInsulinComparison,
   type DailyInsulinComparisonPresentation,
 } from '../../modules/dailyOverview';
@@ -35,24 +36,17 @@ export function HomeDailyInsulin({
   if (!primary) {
     return <Text style={s.empty}>{c.unavailable}</Text>;
   }
-  // History is useful only when it ends at the same cutoff as today's values.
-  const history =
-    comparison?.kind === 'ready' &&
-    comparison.data.cutoffTimestampMs === data.observedPeriod.endMs
-      ? comparison.data
-      : undefined;
+  const history = selectDailyInsulinHistory(
+    comparison?.kind === 'ready' ? comparison.data : undefined,
+    data.observedPeriod,
+  );
   const comparisons = (['yesterday', 'weekAverage'] as const).map(kind => ({
     kind,
     label: kind === 'yesterday' ? daily.yesterday : daily.weekAverage,
-    selected:
-      history?.status === 'available'
-        ? selectRecordedInsulinComparison(
-            data.overview.insulinSummary,
-            kind === 'weekAverage' && history.weekDays !== 7
-              ? undefined
-              : history[kind],
-          )
-        : undefined,
+    selected: selectRecordedInsulinComparison(
+      data.overview.insulinSummary,
+      history?.[kind],
+    ),
   }));
   const hasComparisons = comparisons.some(item => item.selected);
   return (

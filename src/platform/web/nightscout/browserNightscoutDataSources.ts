@@ -6,12 +6,19 @@ import type {
   DayGraphDataSource,
   DayGraphTimelineItem,
 } from '../../../modules/dayGraph';
-import type {DailyOverviewDataSource} from '../../../modules/dailyOverview';
+import {
+  createDailySummaryCache,
+  type DailyOverviewDataSource,
+} from '../../../modules/dailyOverview';
+import {createDailySummaryStorage} from '../../../modules/dailyOverview/adapters/dailySummaryStorage';
+import {accountWorkspaceScopeId} from '../../../modules/privacy/localAccountCleanup';
+import type {IndexedDbKeyValueStore} from '../storage';
 import {
   toPreviousDayInsulinSource,
   type PreviousDaySummaryDataSource,
 } from '../../../modules/previousDaySummary';
 import {
+  DEFAULT_DAILY_CGM_INTERVAL_MS,
   type TherapyContextDataSource,
   type TrendsDataSource,
   type TrendsRangeThresholds,
@@ -34,6 +41,7 @@ import {
   createRecordedInsulinDataSource,
   DAILY_INSULIN_DISPLAY_OPTIONS,
 } from '../../../services/insulin/createRecordedInsulinDataSource';
+import {assertDailyReadActive} from '../../../services/insulin/loadDailyInsulinComparison';
 import {buildEstimatedBasalProfileHistoryFromSchedules} from '../../../services/insulin/estimatedBasalProfile';
 import {
   deduplicateInsulinRecords,
@@ -52,7 +60,6 @@ import {
 } from '../../../modules/glucoseForecast';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MINUTE_MS = 60 * 1000;
 
 const recordId = (
   item: BrowserNightscoutTreatment,
@@ -174,6 +181,10 @@ export const createBrowserNightscoutDataSources = (input: {
   readonly sourceId: string;
   readonly locale: DestinationLocale;
   readonly journal: JournalWorkspace;
+  readonly summaryStorage?: {
+    readonly store: Pick<IndexedDbKeyValueStore, 'getItem' | 'setItem'>;
+    readonly assertCurrent: () => void;
+  };
   readonly thresholds?: TrendsRangeThresholds;
   readonly now?: () => number;
 }): BrowserNightscoutDataSources => {
@@ -390,8 +401,27 @@ export const createBrowserNightscoutDataSources = (input: {
       };
     },
   });
+  const {summaryStorage, journal} = input;
   const dailyOverview: DailyOverviewDataSource = {
+    ...(summaryStorage && journal.scope.nightscoutSourceId === input.sourceId
+      ? {
+          summaryCache: createDailySummaryCache(
+            createDailySummaryStorage({
+              storage: summaryStorage.store,
+              productUserId: journal.scope.productUserId,
+              scopeKey: `shani.web.daily-summary.v1:${accountWorkspaceScopeId(
+                journal.scope,
+              )}:${encodeURIComponent(input.sourceId)}`,
+              assertSource: () => {
+                summaryStorage.assertCurrent();
+                input.client.assertCurrentSource();
+              },
+            }),
+          ),
+        }
+      : {}),
     async loadDailyOverview(period, options) {
+      assertDailyReadActive(options?.signal);
       const observedAtMs = (input.now ?? Date.now)();
       const cutoff = Math.min(
         period.endMs,
@@ -402,17 +432,19 @@ export const createBrowserNightscoutDataSources = (input: {
         return {glucoseSamples: [], insulinSummary: {quality: 'unavailable'}};
       }
       const [entries, insulinSummary] = await Promise.all([
-        // Carry the final pre-midnight reading into the first five minutes.
+        // Include one cadence before midnight, as in the native daily adapter.
         loadGlucoseSnapshot({
           ...period,
-          startMs: period.startMs - 5 * MINUTE_MS,
+          startMs: period.startMs - DEFAULT_DAILY_CGM_INTERVAL_MS,
           endMs: cutoff,
         }),
         recordedInsulin.loadWindow(
           {...period, endMs: cutoff},
           DAILY_INSULIN_DISPLAY_OPTIONS,
+          options?.signal,
         ),
       ]);
+      assertDailyReadActive(options?.signal);
       input.client.assertCurrentSource?.();
       return {
         glucoseSamples: entries.samples,
@@ -421,12 +453,10 @@ export const createBrowserNightscoutDataSources = (input: {
       };
     },
     async loadDailyInsulinComparison(request) {
-      return (
-        await recordedInsulin.loadDailyBundle(
-          request,
-          DAILY_INSULIN_DISPLAY_OPTIONS,
-        )
-      ).comparison;
+      return recordedInsulin.loadDailyComparison(
+        request,
+        DAILY_INSULIN_DISPLAY_OPTIONS,
+      );
     },
   };
   const previousDaySummary: PreviousDaySummaryDataSource = {

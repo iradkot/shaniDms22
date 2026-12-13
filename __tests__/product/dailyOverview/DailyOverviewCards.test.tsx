@@ -15,7 +15,9 @@ const thresholds = {
   targetMaxMgDl: 180,
   highMaxMgDl: 250,
 };
+const cutoffTimestampMs = startMs + 12 * 60 * 60 * 1000;
 const base = buildDailyOverview({
+  asOfMs: cutoffTimestampMs,
   period: {startMs, endMs: new Date(2026, 8, 28).getTime()},
   expectedSampleIntervalMs: 5 * 60 * 1000,
   thresholds,
@@ -44,7 +46,7 @@ const comparison: DailyInsulinComparisonPresentation = {
     totalUnits: 29,
   },
   weekDays: 7,
-  cutoffTimestampMs: startMs + 12 * 60 * 60 * 1000,
+  cutoffTimestampMs,
   isPartialDay: true,
 };
 
@@ -73,6 +75,18 @@ const mount = (element: React.ReactElement) => {
   mounted.push(tree);
   return tree;
 };
+const openInsulin = (tree: renderer.ReactTestRenderer) => {
+  act(() =>
+    tree.root
+      .findByProps({testID: 'daily-overview-insulin-details'})
+      .props.onPress(),
+  );
+};
+const mountWithInsulinDetails = (element: React.ReactElement) => {
+  const tree = mount(element);
+  openInsulin(tree);
+  return tree;
+};
 afterEach(() => mounted.splice(0).forEach(tree => act(() => tree.unmount())));
 
 describe('Daily overview visual cards', () => {
@@ -92,7 +106,6 @@ describe('Daily overview visual cards', () => {
         }}
         locale="en"
         rangeStyle="ring"
-        thresholds={thresholds}
       />,
     );
     expect(textAt(tree, 'daily-overview-insulin-estimated-basal')).toBe(
@@ -100,10 +113,29 @@ describe('Daily overview visual cards', () => {
     );
     expect(textAt(tree, 'daily-overview-insulin-basal')).toBe('0.1 U');
     expect(textAt(tree, 'daily-overview-insulin-bolus')).toBe('—');
+    expect(allText(tree)).toContain('6.51%');
+    expect(allText(tree)).toContain('Daily total unavailable');
+    expect(
+      tree.root.findAllByProps({testID: 'daily-overview-insulin-comparison'}),
+    ).toHaveLength(0);
+    openInsulin(tree);
+    expect(textAt(tree, 'daily-overview-insulin-detail-estimated-basal')).toBe(
+      '12.5 U',
+    );
+    expect(textAt(tree, 'daily-overview-insulin-detail-basal')).toBe('0.1 U');
     expect(textAt(tree, 'daily-overview-insulin-unavailable-total')).toBe('—');
     expect(allText(tree)).toContain('6.51%');
     expect(allText(tree)).not.toContain('Estimated total');
     expect(tree.root.findAllByType(InsulinSplitGraphic)).toHaveLength(0);
+    act(() =>
+      tree.root.findByProps({testID: 'daily-overview-close'}).props.onPress(),
+    );
+    expect(
+      tree.root.findAllByProps({testID: 'daily-overview-insulin-period'}),
+    ).toHaveLength(0);
+    expect(textAt(tree, 'daily-overview-insulin-estimated-basal')).toBe(
+      '12.5 U',
+    );
   });
 
   it.each([
@@ -125,7 +157,6 @@ describe('Daily overview visual cards', () => {
           overview={overview}
           locale={locale}
           rangeStyle="ring"
-          thresholds={thresholds}
         />,
       );
       expect(allText(tree)).toContain(label);
@@ -151,7 +182,6 @@ describe('Daily overview visual cards', () => {
         overview={base}
         locale="en"
         rangeStyle="ring"
-        thresholds={thresholds}
       />,
     );
     const status = tree.root.findByProps({
@@ -180,7 +210,6 @@ describe('Daily overview visual cards', () => {
           overview={overview}
           locale="en"
           rangeStyle={rangeStyle}
-          thresholds={thresholds}
         />,
       );
       expect(textAt(tree, 'daily-overview-tir-hero')).toBe('82%');
@@ -206,13 +235,12 @@ describe('Daily overview visual cards', () => {
   );
 
   it('switches comparison baseline without changing the current insulin total', () => {
-    const tree = mount(
+    const tree = mountWithInsulinDetails(
       <DailyOverviewCard
         id="insulin"
         overview={base}
         locale="en"
         rangeStyle="ring"
-        thresholds={thresholds}
         insulinComparison={comparison}
       />,
     );
@@ -253,13 +281,12 @@ describe('Daily overview visual cards', () => {
         estimatedTotalUnits: 28,
       },
     };
-    const tree = mount(
+    const tree = mountWithInsulinDetails(
       <DailyOverviewCard
         id="insulin"
         overview={overview}
         locale="en"
         rangeStyle="ring"
-        thresholds={thresholds}
         insulinComparison={{
           ...comparison,
           yesterday: {
@@ -284,13 +311,12 @@ describe('Daily overview visual cards', () => {
   });
 
   it('keeps actual basal in a mixed actual-versus-estimated comparison chart', () => {
-    const tree = mount(
+    const tree = mountWithInsulinDetails(
       <DailyOverviewCard
         id="insulin"
         overview={base}
         locale="en"
         rangeStyle="ring"
-        thresholds={thresholds}
         insulinComparison={{
           ...comparison,
           yesterday: {
@@ -328,7 +354,6 @@ describe('Daily overview visual cards', () => {
         overview={overview}
         locale="en"
         rangeStyle="ring"
-        thresholds={thresholds}
       />,
     );
     const coverage = mount(
@@ -337,8 +362,17 @@ describe('Daily overview visual cards', () => {
         overview={overview}
         locale="he"
         rangeStyle="ring"
-        thresholds={thresholds}
       />,
+    );
+    act(() =>
+      ranges.root
+        .findByProps({testID: 'daily-overview-range-details'})
+        .props.onPress(),
+    );
+    act(() =>
+      coverage.root
+        .findByProps({testID: 'daily-overview-coverage-details'})
+        .props.onPress(),
     );
     expect(allText(ranges)).toContain('of today so far covered');
     expect(allText(ranges)).toContain('As of 12:00');
@@ -348,13 +382,12 @@ describe('Daily overview visual cards', () => {
   it('does not turn missing history into a zero or show the other baseline under the selected label', () => {
     const {weekAverage, ...onlyYesterday} = comparison;
     expect(weekAverage).toBeDefined();
-    const tree = mount(
+    const tree = mountWithInsulinDetails(
       <DailyOverviewCard
         id="insulin"
         overview={base}
         locale="en"
         rangeStyle="ring"
-        thresholds={thresholds}
         insulinComparison={onlyYesterday}
       />,
     );
@@ -370,6 +403,49 @@ describe('Daily overview visual cards', () => {
     expect(textAt(tree, 'daily-overview-insulin-total')).toBe('26 U');
   });
 
+  it('rejects stale history without changing the current day or its cutoff', () => {
+    const tree = mountWithInsulinDetails(
+      <DailyOverviewCard
+        id="insulin"
+        overview={base}
+        locale="en"
+        rangeStyle="ring"
+        insulinComparison={{
+          ...comparison,
+          cutoffTimestampMs: cutoffTimestampMs - 60_000,
+        }}
+      />,
+    );
+    expect(textAt(tree, 'daily-overview-insulin-total')).toBe('26 U');
+    expect(allText(tree)).toContain('00:00–12:00');
+    expect(allText(tree)).toContain('Insulin history is unavailable');
+    expect(
+      tree.root.findAllByProps({testID: 'daily-overview-insulin-delta'}),
+    ).toHaveLength(0);
+  });
+
+  it('keeps yesterday but does not label an incomplete week as a seven-day comparison', () => {
+    const tree = mountWithInsulinDetails(
+      <DailyOverviewCard
+        id="insulin"
+        overview={base}
+        locale="en"
+        rangeStyle="ring"
+        insulinComparison={{...comparison, weekDays: 6}}
+      />,
+    );
+    expect(textAt(tree, 'daily-overview-insulin-delta')).toBe('+3 U');
+    act(() =>
+      tree.root
+        .findByProps({testID: 'daily-overview-compare-week'})
+        .props.onPress(),
+    );
+    expect(allText(tree)).toContain('Insulin history is unavailable');
+    expect(
+      tree.root.findAllByProps({testID: 'daily-overview-insulin-delta'}),
+    ).toHaveLength(0);
+  });
+
   it('represents zero insulin with an empty split and undefined proportions', () => {
     const overview = {
       ...base,
@@ -380,13 +456,12 @@ describe('Daily overview visual cards', () => {
         totalUnits: 0,
       },
     };
-    const tree = mount(
+    const tree = mountWithInsulinDetails(
       <DailyOverviewCard
         id="insulin"
         overview={overview}
         locale="en"
         rangeStyle="ring"
-        thresholds={thresholds}
       />,
     );
     expect(textAt(tree, 'daily-overview-insulin-total')).toBe('0 U');
@@ -422,13 +497,12 @@ describe('Daily overview visual cards', () => {
         totalUnits: 0.01,
       },
     };
-    const tree = mount(
+    const tree = mountWithInsulinDetails(
       <DailyOverviewCard
         id="insulin"
         overview={overview}
         locale="en"
         rangeStyle="ring"
-        thresholds={thresholds}
         insulinComparison={history}
       />,
     );
@@ -460,13 +534,12 @@ describe('Daily overview visual cards', () => {
         totalUnits: 0.005,
       },
     };
-    const tree = mount(
+    const tree = mountWithInsulinDetails(
       <DailyOverviewCard
         id="insulin"
         overview={overview}
         locale="en"
         rangeStyle="ring"
-        thresholds={thresholds}
         insulinComparison={history}
       />,
     );
@@ -480,7 +553,6 @@ describe('Daily overview visual cards', () => {
         overview={base}
         locale="he"
         rangeStyle="ring"
-        thresholds={thresholds}
         compact
         insulinComparison={comparison}
       />,
@@ -489,13 +561,12 @@ describe('Daily overview visual cards', () => {
       compact.root.findAllByProps({testID: 'daily-overview-compare-week'}),
     ).toHaveLength(0);
     expect(compact.root.findAllByType(InsulinSplitGraphic)).toHaveLength(1);
-    const full = mount(
+    const full = mountWithInsulinDetails(
       <DailyOverviewCard
         id="insulin"
         overview={base}
         locale="he"
         rangeStyle="ring"
-        thresholds={thresholds}
         insulinComparison={comparison}
       />,
     );
@@ -530,13 +601,12 @@ describe('Daily overview visual cards', () => {
       cutoffTimestampMs: cutoff,
       isPartialDay: true,
     };
-    const tree = mount(
+    const tree = mountWithInsulinDetails(
       <DailyOverviewCard
         id="insulin"
         overview={overview}
         locale="he"
         rangeStyle="ring"
-        thresholds={thresholds}
         insulinComparison={history}
       />,
     );
@@ -598,13 +668,12 @@ describe('Daily overview visual cards', () => {
         basalCoveragePercent: 40,
       },
     };
-    const tree = mount(
+    const tree = mountWithInsulinDetails(
       <DailyOverviewCard
         id="insulin"
         overview={partial}
         locale="en"
         rangeStyle="ring"
-        thresholds={thresholds}
       />,
     );
     expect(textAt(tree, 'daily-overview-insulin-basal')).toBe('1.3 U');
@@ -628,13 +697,12 @@ describe('Daily overview visual cards', () => {
         basalEstimated: true,
       },
     };
-    const old = mount(
+    const old = mountWithInsulinDetails(
       <DailyOverviewCard
         id="insulin"
         overview={legacy}
         locale="en"
         rangeStyle="ring"
-        thresholds={thresholds}
       />,
     );
     expect(textAt(old, 'daily-overview-insulin-recorded-bolus')).toBe('8 U');
@@ -668,13 +736,12 @@ describe('Daily overview visual cards', () => {
             : {}),
         },
       };
-      const tree = mount(
+      const tree = mountWithInsulinDetails(
         <DailyOverviewCard
           id="insulin"
           overview={{...base, insulinSummary}}
           locale="he"
           rangeStyle="ring"
-          thresholds={thresholds}
           insulinComparison={history}
         />,
       );
@@ -711,12 +778,16 @@ describe('Daily overview visual cards', () => {
         expect(textAt(tree, 'daily-overview-insulin-estimated-basal')).toBe(
           '3.8 U',
         );
-        expect(textAt(tree, 'daily-overview-insulin-basal')).toBe('1.8 U');
+        expect(textAt(tree, 'daily-overview-insulin-detail-basal')).toBe(
+          '1.8 U',
+        );
         const estimatedAmount = tree.root
-          .findAllByProps({testID: 'daily-overview-insulin-estimated-basal'})
+          .findAllByProps({
+            testID: 'daily-overview-insulin-detail-estimated-basal',
+          })
           .find(node => node.type === Text)!;
         const recordedAmount = tree.root
-          .findAllByProps({testID: 'daily-overview-insulin-basal'})
+          .findAllByProps({testID: 'daily-overview-insulin-detail-basal'})
           .find(node => node.type === Text)!;
         expect(
           StyleSheet.flatten(estimatedAmount.props.style).fontSize,

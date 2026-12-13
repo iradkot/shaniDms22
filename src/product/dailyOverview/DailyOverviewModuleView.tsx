@@ -6,20 +6,12 @@ import {
   Text,
   View,
 } from 'react-native';
-import type {
-  DailyOverview,
-  DailyOverviewDataSource,
-  DailyOverviewPeriod,
-  DailyInsulinComparisonPresentation,
-} from '../../modules/dailyOverview';
+import type {DailyOverviewDataSource} from '../../modules/dailyOverview';
+import {getLocalDayPeriod, localDayStart} from '../../modules/dailyOverview';
 import {
-  buildDailyOverview,
-  getLocalDayPeriod,
-  localDayStart,
-  moveLocalDay,
-  getDailyInsulinComparisonWindows,
-} from '../../modules/dailyOverview';
-import type {TrendsRangeThresholds} from '../../modules/trends';
+  DEFAULT_DAILY_CGM_INTERVAL_MS,
+  type TrendsRangeThresholds,
+} from '../../modules/trends';
 import type {DestinationLocale} from '../destinations';
 import type {DestinationFocus} from '../shell';
 import {ProductPage} from '../ui';
@@ -32,16 +24,29 @@ import {DAILY_OVERVIEW_COPY} from './copy';
 import {
   DailyOverviewCard,
   dailyCardLabel,
-  RangeGraphic,
+  dailyCardLayout,
 } from './DailyOverviewCards';
+import {DailyRangeMotionContext, RangeGraphic} from './DailyRangeGraphic';
 import {DailyOverviewReorderList} from './DailyOverviewReorderList';
 
-const DEFAULT_SAMPLE_INTERVAL_MS = 5 * 60 * 1000;
+import {DailyIcon} from './DailyIcon';
+import {DailyCardPlaceholder} from './DailyCardPlaceholder';
+import {DailyValueMotion} from './DailyValueMotion';
+import {useDailyMotionEnabled} from './DailyDayTransition';
+import {
+  DailyDateNavigator,
+  DailyDateContext,
+  useDailyDateNavigation,
+} from './DailyDateNavigator';
+import {useDailyOverview} from './useDailyOverview';
+import {dailyColors} from './dailyOverviewCardStyles';
+import {
+  dailyAsOfTime,
+  formatDailyClock,
+  formatDailyDate,
+} from './dailyOverviewPresentation';
+
 const systemNow = (): number => Date.now();
-type LoadState =
-  | {readonly kind: 'loading'}
-  | {readonly kind: 'error'}
-  | {readonly kind: 'ready'; readonly overview: DailyOverview};
 export interface DailyOverviewModuleViewProps {
   readonly locale: DestinationLocale;
   readonly dataSource: DailyOverviewDataSource;
@@ -60,48 +65,78 @@ export const DailyOverviewModuleView = (
     props.focus?.kind === 'day'
       ? localDayStart(props.focus.dayStartMs)
       : undefined;
-  const [selectedDayStartMs, setSelectedDayStartMs] = useState(() =>
-    localDayStart(focusedDayStartMs ?? (props.now ?? systemNow)()),
+  const {cursor, browsing} = useDailyDateNavigation(
+    focusedDayStartMs,
+    props.now ?? systemNow,
   );
-  useEffect(() => {
-    if (focusedDayStartMs !== undefined) {
-      setSelectedDayStartMs(focusedDayStartMs);
-    }
-  }, [focusedDayStartMs]);
   return (
-    <DailyOverviewSession
-      key={`${props.layoutPreferences?.scopeKey ?? 'preview'}:${
-        props.layoutPreferences?.layout ?? 'phone'
-      }`}
-      {...props}
-      selectedDayStartMs={selectedDayStartMs}
-      setSelectedDayStartMs={setSelectedDayStartMs}
-    />
+    <DailyDateContext.Provider value={cursor}>
+      <DailyOverviewSession
+        key={`${props.layoutPreferences?.scopeKey ?? 'preview'}:${
+          props.layoutPreferences?.layout ?? 'phone'
+        }`}
+        {...props}
+        selectedDayStartMs={cursor.day}
+        browsing={browsing}
+      />
+    </DailyDateContext.Provider>
   );
 };
 
 interface DailyOverviewSessionProps extends DailyOverviewModuleViewProps {
   readonly selectedDayStartMs: number;
-  readonly setSelectedDayStartMs: (dayStartMs: number) => void;
+  readonly browsing: boolean;
 }
 
-const DailyOverviewSession = ({
+function DailyOverviewSession({
+  selectedDayStartMs,
+  browsing,
+  ...props
+}: DailyOverviewSessionProps) {
+  const period = useMemo(
+    () => getLocalDayPeriod(selectedDayStartMs),
+    [selectedDayStartMs],
+  );
+  const data = useDailyOverview({
+    dataSource: props.dataSource,
+    period,
+    browsing,
+    thresholds: props.thresholds,
+    expectedSampleIntervalMs:
+      props.expectedSampleIntervalMs ?? DEFAULT_DAILY_CGM_INTERVAL_MS,
+    now: props.now ?? systemNow,
+  });
+  return <DailyOverviewBody {...props} {...data} />;
+}
+
+const StableDailyCard = React.memo(DailyOverviewCard);
+
+// Intermediate uncached dates all share the same placeholder tree. The picker
+// subscribes directly to the cursor, independent of data and editor updates.
+const DailyOverviewBody = React.memo(function DailyOverviewBody({
   locale,
   dataSource,
   thresholds,
-  expectedSampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS,
+  expectedSampleIntervalMs = DEFAULT_DAILY_CGM_INTERVAL_MS,
   now = systemNow,
   layoutPreferences,
-  selectedDayStartMs,
-  setSelectedDayStartMs,
-}: DailyOverviewSessionProps) => {
+  overview,
+  failed,
+  refreshing,
+  insulinComparison,
+  retry,
+}: DailyOverviewModuleViewProps & ReturnType<typeof useDailyOverview>) {
   const copy = DAILY_OVERVIEW_COPY[locale];
   const rtl = locale === 'he';
-  const [reloadSequence, setReloadSequence] = useState(0);
-  const [state, setState] = useState<LoadState>({kind: 'loading'});
-  const [insulinComparison, setInsulinComparison] =
-    useState<DailyInsulinComparisonPresentation>();
-  const requestSequence = useRef(0);
+  const motionEnabled = useDailyMotionEnabled();
+  // Keep the last drawn proportions across cold loads, scoped to this data source.
+  const rangeMotion = useMemo(
+    () =>
+      motionEnabled
+        ? {current: undefined, dataSource, thresholds, expectedSampleIntervalMs}
+        : undefined,
+    [motionEnabled, dataSource, thresholds, expectedSampleIntervalMs],
+  );
   const mounted = useRef(true);
   const savingRef = useRef(false);
   const [saved, setSaved] = useState(
@@ -119,11 +154,6 @@ const DailyOverviewSession = ({
   const preferences = draft ?? saved;
   const canEdit = layoutPreferences?.hydrated !== false;
   const todayStartMs = localDayStart(now());
-  const selectedPeriod = useMemo<DailyOverviewPeriod>(
-    () => getLocalDayPeriod(selectedDayStartMs),
-    [selectedDayStartMs],
-  );
-  const isToday = selectedDayStartMs >= todayStartMs;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -137,86 +167,6 @@ const DailyOverviewSession = ({
       setSaved(layoutPreferences.value);
     }
   }, [layoutPreferences?.value]);
-  useEffect(() => {
-    const request = ++requestSequence.current;
-    let active = true;
-    const asOfMs = now();
-    const comparisonWindows = getDailyInsulinComparisonWindows({
-      period: selectedPeriod,
-      asOfMs,
-    });
-    const comparisonMetadata = {
-      weekDays: 0,
-      cutoffTimestampMs: comparisonWindows.current.endMs,
-      isPartialDay: comparisonWindows.isPartialDay,
-    };
-    setState({kind: 'loading'});
-    setInsulinComparison(
-      dataSource.loadDailyInsulinComparison
-        ? {status: 'loading', ...comparisonMetadata}
-        : undefined,
-    );
-    // Start the selected day first, before historical requests share its connection.
-    const overviewRequest = dataSource.loadDailyInsulinComparison
-      ? dataSource.loadDailyOverview(selectedPeriod, {asOfMs})
-      : dataSource.loadDailyOverview(selectedPeriod);
-    // Historical requests must never hold up the selected day's summary.
-    if (dataSource.loadDailyInsulinComparison) {
-      dataSource
-        .loadDailyInsulinComparison({period: selectedPeriod, asOfMs})
-        .then(comparison => {
-          if (active && requestSequence.current === request) {
-            setInsulinComparison(comparison);
-          }
-        })
-        .catch(() => {
-          if (active && requestSequence.current === request) {
-            setInsulinComparison({
-              status: 'unavailable',
-              ...comparisonMetadata,
-            });
-          }
-        });
-    }
-    overviewRequest
-      .then(source => {
-        if (active && requestSequence.current === request) {
-          setState({
-            kind: 'ready',
-            overview: buildDailyOverview({
-              period: selectedPeriod,
-              expectedSampleIntervalMs,
-              thresholds,
-              source,
-              asOfMs,
-            }),
-          });
-        }
-      })
-      .catch(() => {
-        if (active && requestSequence.current === request) {
-          setState({kind: 'error'});
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [
-    dataSource,
-    expectedSampleIntervalMs,
-    reloadSequence,
-    selectedPeriod,
-    thresholds,
-    now,
-  ]);
-  const moveSelection = (delta: -1 | 1): void => {
-    if (delta === 1 && isToday) {
-      return;
-    }
-    setSelectedDayStartMs(
-      Math.min(moveLocalDay(selectedDayStartMs, delta), todayStartMs),
-    );
-  };
   const saveDesign = async (): Promise<void> => {
     if (!draft || savingRef.current || !canEdit) {
       return;
@@ -242,27 +192,71 @@ const DailyOverviewSession = ({
       }
     }
   };
-  const formattedDay = new Date(selectedDayStartMs).toLocaleDateString(
-    locale === 'he' ? 'he-IL' : 'en-US',
-    {weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'},
-  );
   const direction = rtl && styles.rowReverse;
   const textDirection = rtl && styles.rtlText;
+  const freshness = overview?.glucoseFreshness;
+  const asOfTime = overview && dailyAsOfTime(overview);
+  const fetchTime =
+    freshness?.kind === 'fresh'
+      ? localDayStart(freshness.fetchedAtMs) === todayStartMs
+        ? formatDailyClock(freshness.fetchedAtMs)
+        : `${formatDailyDate(freshness.fetchedAtMs)} ${formatDailyClock(
+            freshness.fetchedAtMs,
+          )}`
+      : undefined;
   const heading = (
     <View style={[styles.pageHeader, direction]}>
-      <View style={styles.headingText}>
+      <View style={[styles.headingText, direction]}>
         <Text
           accessibilityRole="header"
           style={[styles.pageTitle, textDirection]}>
           {copy.title}
         </Text>
-        <Text style={[styles.subtitle, textDirection]}>{copy.subtitle}</Text>
+        {!overview && !failed ? (
+          <ActivityIndicator
+            size="small"
+            color={dailyColors.teal}
+            accessibilityLabel={copy.loading}
+          />
+        ) : refreshing || (failed && overview) ? (
+          <View
+            style={[styles.updated, direction]}
+            testID={
+              refreshing ? 'daily-overview-refreshing' : 'daily-overview-cached'
+            }
+            accessibilityState={{busy: refreshing}}>
+            {refreshing ? (
+              <ActivityIndicator
+                size="small"
+                style={styles.smallSpinner}
+                color={dailyColors.teal}
+                accessibilityLabel={copy.refreshing}
+              />
+            ) : null}
+            <Text style={[styles.subtitle, textDirection]}>{copy.cached}</Text>
+            {asOfTime ? (
+              <Text style={[styles.subtitle, styles.numeric]}>{asOfTime}</Text>
+            ) : null}
+          </View>
+        ) : fetchTime ? (
+          <View
+            style={[styles.updated, direction]}
+            testID="daily-overview-updated">
+            <Text style={[styles.subtitle, textDirection]}>{copy.updated}</Text>
+            <Text style={[styles.subtitle, styles.numeric]}>{fetchTime}</Text>
+          </View>
+        ) : asOfTime ? (
+          <Text style={[styles.subtitle, textDirection]}>
+            {copy.asOf} {asOfTime}
+          </Text>
+        ) : null}
       </View>
       {!draft ? (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{disabled: !canEdit}}
           disabled={!canEdit}
+          accessibilityLabel={copy.customize}
           testID="daily-overview-customize"
           onPress={() => {
             setDraft(saved);
@@ -273,8 +267,7 @@ const DailyOverviewSession = ({
             !canEdit && styles.disabled,
             pressed && styles.pressed,
           ]}>
-          <Text style={styles.customizeIcon}>✧</Text>
-          <Text style={styles.customizeText}>{copy.customize}</Text>
+          <DailyIcon name="settings" color={dailyColors.ink} locale={locale} />
         </Pressable>
       ) : null}
     </View>
@@ -285,54 +278,14 @@ const DailyOverviewSession = ({
       title={copy.title}
       subtitle={copy.subtitle}
       testID="daily-overview-view"
-      header={heading}>
+      header={heading}
+      style={styles.page}>
       <View style={styles.pageBody}>
-        <View
-          style={[styles.dayControls, direction]}
-          testID="daily-overview-day-controls">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={copy.previous}
-            onPress={() => moveSelection(-1)}
-            style={({pressed}) => [styles.dayButton, pressed && styles.pressed]}
-            testID="daily-overview-previous">
-            <Text style={styles.dayButtonText}>{copy.previous}</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{selected: isToday}}
-            onPress={() => setSelectedDayStartMs(todayStartMs)}
-            style={({pressed}) => [
-              styles.todayButton,
-              isToday && styles.todaySelected,
-              pressed && styles.pressed,
-            ]}
-            testID="daily-overview-today">
-            <Text style={[styles.dayButtonText, isToday && styles.white]}>
-              {copy.today}
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={copy.next}
-            accessibilityState={{disabled: isToday}}
-            disabled={isToday}
-            onPress={() => moveSelection(1)}
-            style={({pressed}) => [
-              styles.dayButton,
-              isToday && styles.disabled,
-              pressed && styles.pressed,
-            ]}
-            testID="daily-overview-next">
-            <Text style={styles.dayButtonText}>{copy.next}</Text>
-          </Pressable>
-        </View>
-        <Text
-          accessibilityRole="header"
-          style={[styles.dayTitle, textDirection]}
-          testID="daily-overview-selected-day">
-          {formattedDay}
-        </Text>
+        <DailyDateNavigator
+          locale={locale}
+          motionEnabled={motionEnabled}
+          todayStartMs={todayStartMs}
+        />
         {draft ? (
           <View style={styles.editor} testID="daily-overview-editor">
             <Text
@@ -418,8 +371,8 @@ const DailyOverviewSession = ({
                   <View style={styles.styleIcon}>
                     <RangeGraphic
                       ranges={
-                        state.kind === 'ready' && state.overview.ranges
-                          ? state.overview.ranges
+                        overview?.ranges
+                          ? overview.ranges
                           : {
                               veryLowPercent: 5,
                               lowPercent: 5,
@@ -442,7 +395,7 @@ const DailyOverviewSession = ({
                 </Pressable>
               ))}
             </View>
-            {state.kind === 'ready' ? (
+            {overview ? (
               <>
                 <View style={[styles.liveHeading, direction]}>
                   <View style={styles.liveDot} />
@@ -450,9 +403,8 @@ const DailyOverviewSession = ({
                 </View>
                 <DailyOverviewCard
                   id="ranges"
-                  overview={state.overview}
+                  overview={overview}
                   locale={locale}
-                  thresholds={thresholds}
                   rangeStyle={draft.rangeStyle}
                   insulinComparison={insulinComparison}
                 />
@@ -471,9 +423,8 @@ const DailyOverviewSession = ({
                     preview: (
                       <DailyOverviewCard
                         id={id}
-                        overview={state.overview}
+                        overview={overview}
                         locale={locale}
-                        thresholds={thresholds}
                         rangeStyle={draft.rangeStyle}
                         insulinComparison={insulinComparison}
                         compact
@@ -536,112 +487,131 @@ const DailyOverviewSession = ({
             {layoutPreferences?.onSave ? copy.saved : copy.sessionOnly}
           </Text>
         ) : null}
-        {state.kind === 'loading' ? (
-          <View style={styles.stateCard} testID="daily-overview-loading">
-            <ActivityIndicator color="#256D9D" />
-            <Text style={styles.hint}>{copy.loading}</Text>
-          </View>
-        ) : state.kind === 'error' ? (
-          <View style={styles.stateCard} testID="daily-overview-error">
-            <Text style={[styles.errorText, textDirection]}>{copy.failed}</Text>
+        {failed ? (
+          <View
+            style={[
+              styles.stateCard,
+              overview && styles.inlineError,
+              overview && direction,
+            ]}
+            testID={
+              overview
+                ? 'daily-overview-refresh-failed'
+                : 'daily-overview-error'
+            }>
+            <Text
+              accessibilityRole="alert"
+              style={[styles.errorText, styles.failureReason, textDirection]}>
+              {overview ? copy.refreshFailed : copy.failed}
+            </Text>
             <Pressable
               accessibilityRole="button"
-              onPress={() => setReloadSequence(value => value + 1)}
-              style={styles.saveButton}
+              onPress={retry}
+              style={overview ? styles.textButton : styles.saveButton}
               testID="daily-overview-retry">
-              <Text style={styles.saveText}>{copy.retry}</Text>
+              <Text style={overview ? styles.buttonText : styles.saveText}>
+                {copy.retry}
+              </Text>
             </Pressable>
           </View>
-        ) : (
-          <View testID="daily-overview-content" style={styles.cards}>
-            {draft ? (
-              <View style={[styles.liveHeading, direction]}>
-                <View style={styles.liveDot} />
-                <Text style={styles.liveText}>{copy.live}</Text>
+        ) : null}
+        <DailyValueMotion
+          day={overview?.period.startMs}
+          enabled={motionEnabled}>
+          <DailyRangeMotionContext.Provider value={rangeMotion}>
+            {overview ? (
+              <View testID="daily-overview-content" style={styles.cards}>
+                {draft ? (
+                  <View style={[styles.liveHeading, direction]}>
+                    <View style={styles.liveDot} />
+                    <Text style={styles.liveText}>{copy.live}</Text>
+                  </View>
+                ) : null}
+                {dailyCardLayout(preferences.cardOrder).map(id => (
+                  <View key={id} testID={`daily-overview-card-${id}`}>
+                    <StableDailyCard
+                      id={id}
+                      overview={overview}
+                      locale={locale}
+                      rangeStyle={preferences.rangeStyle}
+                      insulinComparison={
+                        id === 'insulin' ? insulinComparison : undefined
+                      }
+                    />
+                  </View>
+                ))}
+              </View>
+            ) : !failed ? (
+              <View
+                testID="daily-overview-placeholders"
+                style={styles.cards}
+                accessibilityState={{busy: true}}>
+                {dailyCardLayout(preferences.cardOrder).map(id => (
+                  <DailyCardPlaceholder
+                    key={id}
+                    id={id}
+                    locale={locale}
+                    rangeStyle={preferences.rangeStyle}
+                  />
+                ))}
               </View>
             ) : null}
-            {preferences.cardOrder.map(id => (
-              <View key={id} testID={`daily-overview-card-${id}`}>
-                <DailyOverviewCard
-                  id={id}
-                  overview={state.overview}
-                  locale={locale}
-                  thresholds={thresholds}
-                  rangeStyle={preferences.rangeStyle}
-                  insulinComparison={insulinComparison}
-                />
-              </View>
-            ))}
-          </View>
-        )}
+          </DailyRangeMotionContext.Provider>
+        </DailyValueMotion>
       </View>
     </ProductPage>
   );
-};
+});
 
 const styles = StyleSheet.create({
   rtlText: {textAlign: 'right', writingDirection: 'rtl'},
   rowReverse: {flexDirection: 'row-reverse'},
   pressed: {opacity: 0.72},
   disabled: {opacity: 0.45},
-  white: {color: '#FFFFFF'},
+  page: {backgroundColor: dailyColors.background},
   pageHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
     width: '100%',
     maxWidth: 620,
     alignSelf: 'center',
   },
   pageBody: {width: '100%', maxWidth: 620, alignSelf: 'center'},
-  headingText: {flex: 1},
-  pageTitle: {fontSize: 28, fontWeight: '800', color: '#233D49'},
-  subtitle: {fontSize: 13, color: '#647785', marginTop: 4},
+  headingText: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    columnGap: 10,
+  },
+  pageTitle: {
+    fontSize: 26,
+    fontWeight: '800',
+    letterSpacing: -0.6,
+    color: dailyColors.ink,
+  },
+  smallSpinner: {width: 14, height: 14, transform: [{scale: 0.72}]},
+  updated: {flexDirection: 'row', alignItems: 'center', gap: 4},
+  subtitle: {fontSize: 12, color: dailyColors.muted},
+  numeric: {writingDirection: 'ltr', fontVariant: ['tabular-nums']},
   customizeButton: {
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#D9E7F1',
-    padding: 10,
-    backgroundColor: '#EAF2F9',
-    minHeight: 48,
-    gap: 2,
+    borderRadius: 22,
+    width: 44,
+    height: 44,
+    backgroundColor: dailyColors.surface,
   },
-  customizeIcon: {fontSize: 19, color: '#256D9D'},
-  customizeText: {fontSize: 11, color: '#256D9D', fontWeight: '700'},
-  dayControls: {
+  cards: {gap: 10},
+  inlineError: {
+    paddingVertical: 4,
+    paddingHorizontal: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: '#EAF0F4',
-    borderRadius: 16,
-    padding: 5,
-    marginTop: 22,
+    marginBottom: 8,
   },
-  dayButton: {
-    minWidth: 72,
-    minHeight: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  dayButtonText: {fontSize: 13, fontWeight: '700', color: '#456176'},
-  todayButton: {
-    minWidth: 92,
-    minHeight: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: 12,
-  },
-  todaySelected: {backgroundColor: '#286F9E'},
-  dayTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#526C7C',
-    textAlign: 'center',
-    marginVertical: 18,
-  },
-  cards: {gap: 14},
+  failureReason: {flexShrink: 1},
   stateCard: {
     padding: 24,
     gap: 16,

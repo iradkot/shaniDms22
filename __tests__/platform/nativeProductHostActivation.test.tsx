@@ -21,9 +21,13 @@ const syntheticProfile = {
 let mockProfile: typeof syntheticProfile | null;
 const mockEmptyOutbox = [] as const;
 let mockJournal: {status: string; workspace?: object};
+type WithThresholds = {thresholds: unknown};
 let mockProductProps: {
-  trendsRuntime?: {therapyContext?: {dataSource: unknown}};
-  dailyOverviewRuntime?: {dataSource: DailyOverviewDataSource};
+  trendsRuntime?: WithThresholds & {therapyContext?: {dataSource: unknown}};
+  dailyOverviewRuntime?: WithThresholds & {dataSource: DailyOverviewDataSource};
+  loopChangesRuntime?: WithThresholds;
+  previousDaySummaryRuntime?: WithThresholds;
+  similarEventsRuntime?: WithThresholds;
 } = {};
 
 beforeEach(() => {
@@ -60,7 +64,7 @@ jest.mock('app/contexts/GlucoseSettingsContext', () => ({
     settings: {
       severeHypo: 54,
       hypo: 70,
-      hyper: 180,
+      hyper: 140,
       severeHyper: 250,
     },
   }),
@@ -155,6 +159,28 @@ const props = {
   >['navigation'],
   route: {},
 };
+
+it('shares the same personal glucose thresholds across native summaries', async () => {
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => {
+    tree = renderer.create(<ProductExperienceScreen {...props} />);
+  });
+  const limits = mockProductProps.dailyOverviewRuntime?.thresholds;
+  expect(limits).toEqual({
+    veryLowMaxMgDl: 54,
+    targetMinMgDl: 70,
+    targetMaxMgDl: 140,
+    highMaxMgDl: 250,
+  });
+  expect(mockProductProps.trendsRuntime?.thresholds).toBe(limits);
+  expect(mockProductProps.previousDaySummaryRuntime?.thresholds).toBe(limits);
+  expect(mockProductProps.loopChangesRuntime?.thresholds).toBe(limits);
+  expect(mockProductProps.similarEventsRuntime?.thresholds).toEqual({
+    lowBelowMgDl: 70,
+    highAboveMgDl: 140,
+  });
+  act(() => tree.unmount());
+});
 
 it('does no historical Trends fetch when the native host or Journal starts', async () => {
   let tree: renderer.ReactTestRenderer;
