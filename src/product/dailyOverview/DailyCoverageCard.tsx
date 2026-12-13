@@ -9,6 +9,7 @@ import {
   dailyOverviewCardStyles as shared,
 } from './dailyOverviewCardStyles';
 import {DailyDetailsSheet} from './DailyDetailsSheet';
+import {DailyValueText} from './DailyValueMotion';
 import {DailyIcon} from './DailyIcon';
 
 export function DailyCoverageCard({
@@ -45,11 +46,11 @@ export function DailyCoverageCard({
         style={[shared.card, styles.card, ...row]}>
         <DailyIcon name="coverage" color={color} locale={locale} />
         <Text style={[shared.title, styles.title, align]}>{copy.coverage}</Text>
-        <Text
+        <DailyValueText
           testID="daily-overview-coverage"
           style={[shared.ltrText, styles.percent, {color}]}>
           {percent}
-        </Text>
+        </DailyValueText>
         <DailyIcon name="forward" color={dailyColors.muted} locale={locale} />
       </Pressable>
       <DailyDetailsSheet

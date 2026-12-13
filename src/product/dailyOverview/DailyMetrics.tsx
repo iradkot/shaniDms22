@@ -1,5 +1,6 @@
 import React from 'react';
 import {StyleSheet, Text, useWindowDimensions, View} from 'react-native';
+import {DailyValueText} from './DailyValueMotion';
 import type {DestinationLocale} from '../destinations';
 import {
   dailyColors,
@@ -42,7 +43,7 @@ export const DailyMetrics = ({
             index % columns !== 0 && (rtl ? styles.right : styles.left),
           ]}>
           <Text style={[shared.small, styles.label]}>{label}</Text>
-          <Text
+          <DailyValueText
             testID={testID}
             style={[
               shared.ltrText,
@@ -55,7 +56,7 @@ export const DailyMetrics = ({
             minimumFontScale={0.78}
             numberOfLines={1}>
             {value ?? '\u00a0'}
-          </Text>
+          </DailyValueText>
         </View>
       ))}
     </View>

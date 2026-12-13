@@ -5,6 +5,10 @@ import {
   DailyDayTransition,
   useDailyMotionEnabled,
 } from 'app/product/dailyOverview/DailyDayTransition';
+import {
+  DailyValueMotion,
+  DailyValueText,
+} from 'app/product/dailyOverview/DailyValueMotion';
 import {DailyCardPlaceholder} from 'app/product/dailyOverview/DailyCardPlaceholder';
 
 afterEach(() => jest.restoreAllMocks());
@@ -91,5 +95,42 @@ it('honors reduced motion and never invents a number for an uncached date', asyn
     tree.root.findByProps({testID: 'daily-overview-placeholder-insulin'}).props
       .accessibilityState.busy,
   ).toBe(true);
+  act(() => tree.unmount());
+});
+
+it('animates actual values together only on a new day and cancels on reduced motion', () => {
+  const stop = jest.fn();
+  const timing = jest.spyOn(Animated, 'timing').mockReturnValue({
+    start: jest.fn(),
+    stop,
+    reset: jest.fn(),
+  });
+  const view = (day: number | undefined, mean: string, enabled = true) => (
+    <DailyValueMotion day={day} enabled={enabled}>
+      <DailyValueText testID="mean">{mean}</DailyValueText>
+      <DailyValueText>7.2 U</DailyValueText>
+    </DailyValueMotion>
+  );
+  let tree!: renderer.ReactTestRenderer;
+  act(() => {
+    tree = renderer.create(view(1, '112'));
+  });
+  expect(timing).not.toHaveBeenCalled();
+  act(() => tree.update(view(2, '93')));
+  expect(tree.root.findByProps({testID: 'mean'}).props.children).toBe('93');
+  expect(timing).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      useNativeDriver: true,
+      isInteraction: false,
+      duration: 220,
+    }),
+  );
+  act(() => tree.update(view(2, '94')));
+  expect(timing).toHaveBeenCalledTimes(1);
+  act(() => tree.update(view(2, '94', false)));
+  expect(stop).toHaveBeenCalledTimes(1);
+  act(() => tree.update(view(3, '117', false)));
+  expect(timing).toHaveBeenCalledTimes(1);
   act(() => tree.unmount());
 });

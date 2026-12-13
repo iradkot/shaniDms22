@@ -31,6 +31,7 @@ import {DailyOverviewReorderList} from './DailyOverviewReorderList';
 
 import {DailyIcon} from './DailyIcon';
 import {DailyCardPlaceholder} from './DailyCardPlaceholder';
+import {DailyValueMotion} from './DailyValueMotion';
 import {useDailyMotionEnabled} from './DailyDayTransition';
 import {
   DailyDateNavigator,
@@ -514,45 +515,49 @@ const DailyOverviewBody = React.memo(function DailyOverviewBody({
             </Pressable>
           </View>
         ) : null}
-        <DailyRangeMotionContext.Provider value={rangeMotion}>
-          {overview ? (
-            <View testID="daily-overview-content" style={styles.cards}>
-              {draft ? (
-                <View style={[styles.liveHeading, direction]}>
-                  <View style={styles.liveDot} />
-                  <Text style={styles.liveText}>{copy.live}</Text>
-                </View>
-              ) : null}
-              {dailyCardLayout(preferences.cardOrder).map(id => (
-                <View key={id} testID={`daily-overview-card-${id}`}>
-                  <StableDailyCard
+        <DailyValueMotion
+          day={overview?.period.startMs}
+          enabled={motionEnabled}>
+          <DailyRangeMotionContext.Provider value={rangeMotion}>
+            {overview ? (
+              <View testID="daily-overview-content" style={styles.cards}>
+                {draft ? (
+                  <View style={[styles.liveHeading, direction]}>
+                    <View style={styles.liveDot} />
+                    <Text style={styles.liveText}>{copy.live}</Text>
+                  </View>
+                ) : null}
+                {dailyCardLayout(preferences.cardOrder).map(id => (
+                  <View key={id} testID={`daily-overview-card-${id}`}>
+                    <StableDailyCard
+                      id={id}
+                      overview={overview}
+                      locale={locale}
+                      rangeStyle={preferences.rangeStyle}
+                      insulinComparison={
+                        id === 'insulin' ? insulinComparison : undefined
+                      }
+                    />
+                  </View>
+                ))}
+              </View>
+            ) : !failed ? (
+              <View
+                testID="daily-overview-placeholders"
+                style={styles.cards}
+                accessibilityState={{busy: true}}>
+                {dailyCardLayout(preferences.cardOrder).map(id => (
+                  <DailyCardPlaceholder
+                    key={id}
                     id={id}
-                    overview={overview}
                     locale={locale}
                     rangeStyle={preferences.rangeStyle}
-                    insulinComparison={
-                      id === 'insulin' ? insulinComparison : undefined
-                    }
                   />
-                </View>
-              ))}
-            </View>
-          ) : !failed ? (
-            <View
-              testID="daily-overview-placeholders"
-              style={styles.cards}
-              accessibilityState={{busy: true}}>
-              {dailyCardLayout(preferences.cardOrder).map(id => (
-                <DailyCardPlaceholder
-                  key={id}
-                  id={id}
-                  locale={locale}
-                  rangeStyle={preferences.rangeStyle}
-                />
-              ))}
-            </View>
-          ) : null}
-        </DailyRangeMotionContext.Provider>
+                ))}
+              </View>
+            ) : null}
+          </DailyRangeMotionContext.Provider>
+        </DailyValueMotion>
       </View>
     </ProductPage>
   );

@@ -1,5 +1,6 @@
 import React from 'react';
 import Svg, {Circle} from 'react-native-svg';
+import {rangeArc, rangeEdges, RING_RADIUS} from './glucoseRangeGeometry';
 import type {GlucoseBand} from './glucoseRangeBands';
 
 interface RingProps {
@@ -15,10 +16,8 @@ interface RingProps {
 /** Normalise only the drawn arcs. The legend always shows the source percentages. */
 export const GlucoseRangeRing = ({bands, size, separated}: RingProps) => {
   const visible = bands.filter(band => band.percent > 0);
-  const total = visible.reduce((sum, band) => sum + band.percent, 0);
-  const radius = separated ? 66 : 59;
-  const circumference = 2 * Math.PI * radius;
-  let offset = 0;
+  const edges = rangeEdges(visible.map(band => band.percent));
+  const radius = separated ? RING_RADIUS : 59;
   return (
     <Svg
       width={size}
@@ -36,13 +35,12 @@ export const GlucoseRangeRing = ({bands, size, separated}: RingProps) => {
           fill="none"
         />
       )}
-      {visible.map(band => {
-        const length = (band.percent / total) * circumference;
-        // Keep tiny non-zero bands visible, and never put a gap in a full ring.
-        const gap =
-          separated && visible.length > 1 ? Math.min(4, length / 3) : 0;
-        const start = offset + gap / 2;
-        offset += length;
+      {visible.map((band, index) => {
+        const {strokeDasharray, strokeDashoffset} = rangeArc(
+          edges,
+          index,
+          !!separated,
+        );
         return (
           <Circle
             key={band.label}
@@ -52,8 +50,8 @@ export const GlucoseRangeRing = ({bands, size, separated}: RingProps) => {
             stroke={band.color}
             strokeWidth={14}
             fill="none"
-            strokeDasharray={`${length - gap} ${circumference}`}
-            strokeDashoffset={-start}
+            strokeDasharray={strokeDasharray.join(' ')}
+            strokeDashoffset={strokeDashoffset}
             rotation={-90}
             origin="75, 75"
           />

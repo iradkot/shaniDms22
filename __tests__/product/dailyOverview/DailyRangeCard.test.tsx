@@ -1,7 +1,14 @@
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
 import {Animated, Text, View} from 'react-native';
-import {Circle} from 'react-native-svg';
+import {Circle, Line} from 'react-native-svg';
+import * as Reanimated from 'react-native-reanimated';
+import {
+  rangeArc,
+  rangeEdges,
+  RING_RADIUS,
+} from 'app/product/ui/glucoseRangeGeometry';
+import {RANGE_DURATION_MS} from 'app/product/dailyOverview/dailyRangeMotion';
 import {buildDailyOverview, getLocalDayPeriod} from 'app/modules/dailyOverview';
 import {
   buildTrendsRangeSummary,
@@ -119,14 +126,28 @@ it('keeps a tiny slice visible and leaves a full ring unbroken', () => {
   act(() => tree.unmount());
 });
 
-it('resizes only the chart, resuming interrupted and uncached transitions from the drawn frame', () => {
+it('keeps boundaries ordered and closes gaps continuously as a band disappears', () => {
+  const full = 2 * Math.PI * RING_RADIUS;
+  expect(rangeEdges([0, 0, 0])).toEqual([0, 0, 0, 0]);
+  expect(rangeEdges([20, 50, 30])).toEqual([0, 0.2, 0.7, 1]);
+  const tiny = rangeEdges([0, 99.999, 0.001]);
+  expect(rangeArc(tiny, 0, true).strokeOpacity).toBe(0);
+  expect(rangeArc(tiny, 1, true).strokeDasharray[0]).toBeCloseTo(full, 1);
+  expect(rangeArc(tiny, 2, true).strokeDasharray[0]).toBeGreaterThan(0);
+});
+
+afterEach(() => jest.restoreAllMocks());
+
+it('uses a single native timeline, preserves the live frame on interruption and skips identical refreshes', () => {
   const motion = {current: undefined};
-  const stop = jest.fn();
-  const timing = jest.spyOn(Animated, 'timing').mockReturnValue({
-    start: jest.fn(),
-    stop,
-    reset: jest.fn(),
-  });
+  const frame = {value: [0, 0, 1, 1]};
+  const shared = jest
+    .spyOn(Reanimated, 'useSharedValue')
+    .mockReturnValue(frame as Reanimated.SharedValue<unknown>);
+  const timing = jest.spyOn(Reanimated, 'withTiming');
+  const props = jest.spyOn(Reanimated, 'useAnimatedProps');
+  const cancel = jest.spyOn(Reanimated, 'cancelAnimation');
+  const jsTiming = jest.spyOn(Animated, 'timing');
   const view = (targetPercent: number, rangeStyle: 'ring' | 'bar' = 'ring') => (
     <DailyRangeMotionContext.Provider value={motion}>
       <DailyRangeCard
@@ -146,50 +167,40 @@ it('resizes only the chart, resuming interrupted and uncached transitions from t
     </DailyRangeMotionContext.Provider>
   );
   let tree!: renderer.ReactTestRenderer;
-  const advance = (index: number, fraction: number) =>
-    act(() =>
-      (timing.mock.calls[index]![0] as Animated.Value).setValue(fraction),
-    );
-  const ring = () =>
-    tree.root
-      .findByType(GlucoseRangeRing)
-      .props.bands.map((band: {percent: number}) => band.percent);
-  try {
-    act(() => {
-      tree = renderer.create(view(100));
-    });
-    expect(timing).not.toHaveBeenCalled();
-    act(() => tree.update(view(40)));
-    expect(timing.mock.calls[0]![1]).toMatchObject({duration: 500, toValue: 1});
-    expect(rendered(tree)).toContain('40%');
-    advance(0, 0.5);
-    expect(ring()).toEqual([0, 70, 30]);
-    act(() => tree.update(view(40)));
-    expect(timing).toHaveBeenCalledTimes(1);
-    act(() => tree.update(view(90)));
-    expect(stop).toHaveBeenCalledTimes(1);
-    advance(0, 1);
-    expect(ring()).toEqual([0, 70, 30]);
-    advance(1, 0.5);
-    expect(ring()).toEqual([0, 80, 20]);
-    act(() => tree.update(<View />));
-    act(() => tree.update(view(60, 'bar')));
-    const widths = () =>
-      tree.root
-        .findAllByType(View)
-        .filter(
-          node =>
-            node.props.style?.backgroundColor && node.props.style.flex > 1,
-        )
-        .map(node => node.props.style.flex);
-    expect(widths()).toEqual([80, 20]);
-    advance(2, 0.5);
-    expect(widths()).toEqual([70, 30]);
-    advance(2, 1);
-    expect(widths()).toEqual([60, 40]);
-    expect(rendered(tree)).toContain('60%');
-  } finally {
-    act(() => tree.unmount());
-    timing.mockRestore();
-  }
+
+  act(() => {
+    tree = renderer.create(view(100));
+  });
+  expect(timing).not.toHaveBeenCalled();
+  const arcs = tree.root.findAllByType(Circle);
+  expect(arcs).toHaveLength(3);
+  act(() => tree.update(view(40)));
+  expect(timing).toHaveBeenCalledWith([0, 0, 0.4, 1], {
+    duration: RANGE_DURATION_MS,
+  });
+  expect(rendered(tree)).toContain('40%');
+  // Drive the captured animated props directly, without a React render.
+  frame.value = [0, 0, 0.7, 1];
+  expect(props.mock.calls[1]![0]()).toEqual(rangeArc(frame.value, 1, true));
+  act(() => tree.update(view(40)));
+  expect(timing).toHaveBeenCalledTimes(1);
+  expect(frame.value).toEqual([0, 0, 0.7, 1]);
+  act(() => tree.update(view(90)));
+  expect(cancel).toHaveBeenCalledWith(frame);
+  expect(timing).toHaveBeenCalledTimes(2);
+  expect(timing).toHaveBeenLastCalledWith([0, 0, 0.9, 1], expect.anything());
+  expect(tree.root.findAllByType(Circle)[1]).toBe(arcs[1]);
+  expect(props).toHaveBeenCalledTimes(3);
+  frame.value = [0, 0, 0.8, 1];
+  act(() => tree.update(<View />));
+  expect(motion.current).toEqual([0, 0, 0.8, 1]);
+  shared.mockRestore();
+  act(() => tree.update(view(60, 'bar')));
+  const lines = tree.root.findAllByType(Line);
+  expect(lines[1]!.props.animatedProps).toEqual({x1: 0, x2: 80});
+  expect(lines[2]!.props.animatedProps).toEqual({x1: 80, x2: 100});
+  expect(timing).toHaveBeenLastCalledWith([0, 0, 0.6, 1], expect.anything());
+  expect(rendered(tree)).toContain('60%');
+  expect(jsTiming).not.toHaveBeenCalled();
+  act(() => tree.unmount());
 });

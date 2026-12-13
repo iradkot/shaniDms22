@@ -7,6 +7,7 @@ import type {StoredDailyOverviewPreferences} from '../personalization/types';
 import {glucoseRangeLabels} from '../ui/glucoseRangeBands';
 import {DAILY_OVERVIEW_COPY} from './copy';
 import {DailyDetailsSheet} from './DailyDetailsSheet';
+import {DailyHeroMotion, DailyValueText} from './DailyValueMotion';
 import {DailyIcon} from './DailyIcon';
 import {GlucoseFreshnessNote} from './GlucoseFreshnessNote';
 import {
@@ -91,18 +92,20 @@ export const DailyRangeCard = ({overview, locale, rangeStyle}: RangeProps) => {
   const target = glucoseRangeLabels(overview.thresholds).target;
   const showDetails = Boolean(ranges) && rangeStyle !== 'list';
   const hero = ranges ? (
-    <Text
-      style={[shared.ltrText, styles.hero]}
-      numberOfLines={1}
-      adjustsFontSizeToFit
-      minimumFontScale={0.65}
-      testID="daily-overview-tir-hero"
-      accessibilityLabel={`${copy.ranges}: ${dailyValueWithUnit(
-        ranges.targetPercent,
-        '%',
-      )}`}>
-      {Math.round(ranges.targetPercent)}%
-    </Text>
+    <DailyHeroMotion>
+      <Text
+        style={[shared.ltrText, styles.hero]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.65}
+        testID="daily-overview-tir-hero"
+        accessibilityLabel={`${copy.ranges}: ${dailyValueWithUnit(
+          ranges.targetPercent,
+          '%',
+        )}`}>
+        {Math.round(ranges.targetPercent)}%
+      </Text>
+    </DailyHeroMotion>
   ) : null;
   return (
     <View style={[shared.card, styles.card]} testID="daily-overview-ranges">
@@ -188,14 +191,14 @@ export const DailyRangeCard = ({overview, locale, rangeStyle}: RangeProps) => {
                       ]}>
                       {copy[band.label]}
                     </Text>
-                    <Text
+                    <DailyValueText
                       style={[
                         styles.percent,
                         shared.ltrText,
                         band.label === 'target' && {color: band.color},
                       ]}>
                       {dailyValueWithUnit(band.percent, '%')}
-                    </Text>
+                    </DailyValueText>
                   </View>
                 ))}
               </View>

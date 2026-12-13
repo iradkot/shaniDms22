@@ -38,7 +38,24 @@ async function checkDayNavigation(page) {
     return transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41;
   });
   const arcs = () => byId('range-visual-ring').locator('circle[stroke-dasharray]').evaluateAll(nodes =>
-    nodes.map(node => parseFloat(node.getAttribute('stroke-dasharray'))));
+    nodes.map(node => [parseFloat(node.getAttribute('stroke-dasharray')), Number(node.getAttribute('stroke-dashoffset'))]));
+  const between = (from, current, to) => {
+    assert.equal(current.length, from.length);
+    current.forEach((arc, i) => arc.forEach((value, j) => {
+      const start = from[i][j], end = to[i][j];
+      if (start === end) {
+        assert.equal(value, end);
+        return;
+      }
+      const progress = (value - start) / (end - start);
+      assert(progress > 0 && progress < 1, 'Arc lengths and boundaries interpolate without snapping');
+    }));
+  };
+  const heroMotion = () => byId('tir-hero').evaluate(node => {
+    const wrapper = node.closest('[data-testid="daily-overview-tir-value-motion"]');
+    const {opacity, transform} = getComputedStyle(wrapper || node);
+    return [Number(opacity), transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m42];
+  });
   // Freeze the synthetic network timers so UI assertions never race a response.
   await page.clock.install({time: new Date('2026-09-28T10:55:00Z')});
   await page.clock.pauseAt(new Date('2026-09-28T10:56:00Z'));
@@ -86,18 +103,18 @@ async function checkDayNavigation(page) {
     assert.equal(await byId('mean').innerText(), '128', 'A warm day renders immediately without flashing placeholders');
     assert.equal(await byId('placeholders').count(), 0);
     assert.deepEqual((await loads()).overview, [28, 26], 'The cached day does not start network work on tap');
-    await page.clock.runFor(200);
+    assert.equal(await byId('tir-hero').innerText(), '83%', 'Show the real TIR immediately, never an interpolated number');
+    await page.clock.runFor(64);
+    const [opacity, y] = await heroMotion();
+    assert(opacity > 0 && opacity < 1 && y > 0, 'Only the new value fades and lifts into place');
+    await page.clock.runFor(136);
     await byId('refreshing').waitFor();
     assert.equal(await byId('placeholders').count(), 0);
     assert.equal(await byId('mean').innerText(), '128', 'Cached values are visible before revalidation');
     await page.clock.runFor(100);
     assert.deepEqual(await frames(), fixed, 'No card slides or jumps during the ring animation');
-    const intermediate = await arcs();
-    assert.equal(intermediate.length, today.length);
-    intermediate.forEach((length, i) => {
-      const progress = (length - earlier[i]) / (today[i] - earlier[i]);
-      assert(progress > 0 && progress < 1, 'Each arc interpolates between the two valid distributions');
-    });
+    assert.deepEqual(await heroMotion(), [1, 0]);
+    between(earlier, await arcs(), today);
     await page.clock.runFor(700);
     assert.equal(await dateOffset(), 0);
     assert.deepEqual(await arcs(), today, 'Ring settles exactly on the saved percentages');
@@ -123,6 +140,30 @@ async function checkDayNavigation(page) {
     assert(!(await loads()).history.includes(27), 'No history for an abandoned day');
     assert.deepEqual(await arcs(), earlier);
   }
+
+  // Warm the adjacent day, then reverse a cached transition before the next read.
+  const previous = await arcs();
+  await byId('next').click();
+  await page.clock.runFor(220);
+  assert.equal((await loads()).overview.at(-1), 27);
+  await page.clock.runFor(2100);
+  await byId('mean').waitFor();
+  await page.clock.runFor(600);
+  const start = await arcs();
+  await byId('previous').click();
+  assert.equal(await byId('tir-hero').innerText(), '50%');
+  await page.clock.runFor(96);
+  const interrupted = await arcs();
+  between(start, interrupted, previous);
+  await byId('next').click();
+  assert.equal(await byId('tir-hero').innerText(), '67%');
+  assert.deepEqual(await arcs(), interrupted, 'A reversal starts at the exact visible frame');
+  await page.clock.runFor(80);
+  between(interrupted, await arcs(), start);
+  await page.clock.runFor(500);
+  assert.deepEqual(await arcs(), start, 'Interrupted motion lands on the exact cached geometry');
+  assert.deepEqual(await heroMotion(), [1, 0]);
+
   await page.emulateMedia({reducedMotion: 'reduce'});
   await page.goto(`${url}?scenario=slow-days&restore`);
   await byId('placeholders').waitFor();
@@ -143,6 +184,9 @@ async function checkDayNavigation(page) {
   assert.notDeepEqual(await arcs(), today);
   await byId('today').click();
   assert.equal(await dateOffset(), 0, 'Reduced motion keeps the date still');
+  assert.equal(await byId('tir-hero').innerText(), '83%');
+  assert.deepEqual(await heroMotion(), [1, 0], 'Reduced motion leaves the new value fully visible');
+  assert.deepEqual(await arcs(), today, 'Reduced motion skips the animation on the first frame');
   await page.clock.runFor(200);
   await byId('refreshing').waitFor();
   assert.deepEqual(await arcs(), today, 'Reduced motion applies the new arcs when the summary is shown');
@@ -285,6 +329,7 @@ async function touchDrag(page, cdp, id, endY, {hold = 0, cancel = false} = {}) {
     await checkDayNavigation(page);
     report.push('Rapid date taps respond immediately and skip intermediate summary and history requests');
     report.push('RTL and LTR day navigation keeps cards fixed, slides the date and animates TIR arcs');
+    report.push('Reversing a cached day retains ring geometry and immediately shows the selected TIR value');
     report.push('Reduced motion, late responses and cached days on return and reload');
     assert.deepEqual(errors, [], 'No browser runtime errors');
     report.push('Empty/partial data, English, reset and no browser runtime errors');
