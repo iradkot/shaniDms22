@@ -1,6 +1,11 @@
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
 import {useHomeData, type UseHomeDataInput} from 'app/product/home/useHomeData';
+import {
+  createDailySummaryCache,
+  getLocalDayPeriod,
+} from 'app/modules/dailyOverview';
+import {DEFAULT_DAILY_CGM_INTERVAL_MS} from 'app/modules/trends';
 import type {
   DailyInsulinComparisonPresentation,
   DailyInsulinComparisonRequest,
@@ -94,6 +99,31 @@ afterEach(() => {
   tree = undefined;
 });
 
+it('seeds the shared daily cache from Home without a second fetch or a late write from a replaced source', async () => {
+  const input = createInput();
+  const summaryCache = createDailySummaryCache();
+  const query = {
+    period: getLocalDayPeriod(nowMs),
+    thresholds,
+    expectedSampleIntervalMs: DEFAULT_DAILY_CGM_INTERVAL_MS,
+    asOfMs: nowMs,
+  };
+  const loadDailyOverview = jest.fn(async () => sample);
+  const sources = {dailyOverview: {summaryCache, loadDailyOverview}};
+  const delayed = deferred<DailyOverviewSourceSnapshot>();
+  loadDailyOverview.mockReturnValueOnce(delayed.promise);
+  await render({...input, sources});
+  await render({...input, scopeKey: 'different', sources: input.sources});
+  await act(async () => delayed.resolve(sample));
+  expect(summaryCache.peek(query)).toBeUndefined();
+  await render({...input, sources});
+  expect(loadDailyOverview).toHaveBeenCalledTimes(2);
+  expect(summaryCache.peek(query)).toMatchObject({
+    meanGlucoseMgDl: 110,
+    insulinSummary: {totalUnits: 14.5},
+  });
+});
+
 describe('home daily insulin comparison lifecycle', () => {
   it('uses the loaded today cutoff and full local day even when the clock changes during loading', async () => {
     const input = createComparisonInput();
@@ -182,7 +212,8 @@ describe('home daily insulin comparison lifecycle', () => {
 
   it('reloads history on a same-clock manual refresh without refetching for equivalent props', async () => {
     const input = createComparisonInput();
-    const loadComparison = input.sources.dailyOverview!.loadDailyInsulinComparison;
+    const loadComparison =
+      input.sources.dailyOverview!.loadDailyInsulinComparison;
     await render(input);
     await render({...input, enabledWidgetIds: ['daily-insulin', 'chat']});
     expect(loadComparison).toHaveBeenCalledTimes(1);

@@ -15,6 +15,7 @@ import type {
 } from '../src/modules/dailyOverview';
 import {
   buildDailyInsulinComparison,
+  createDailySummaryCache,
   getDailyInsulinComparisonWindows,
 } from '../src/modules/dailyOverview';
 import {DEFAULT_DAILY_CGM_INTERVAL_MS} from '../src/modules/trends';
@@ -70,9 +71,31 @@ const fixtureInsulin = (
     basalCoveragePercent: 100,
   };
 };
+// Only the reload fixture keeps synthetic summaries for the lifetime of this tab.
+const reloadKey = `${key}.slow-days`;
 const source: DailyOverviewDataSource = {
+  ...(scenarioName() === 'slow-days' &&
+  new URLSearchParams(window.location.search).has('restore')
+    ? {
+        summaryCache: createDailySummaryCache({
+          scopeKey: reloadKey,
+          productUserId: 'synthetic-preview',
+          isCurrent: () => true,
+          read: async () => sessionStorage.getItem(reloadKey),
+          write: async data => sessionStorage.setItem(reloadKey, data),
+        }),
+      }
+    : {}),
   async loadDailyOverview(period, options) {
     const scenario = scenarioName();
+    const slowDay =
+      scenario === 'slow-days' ? new Date(period.startMs).getDate() : undefined;
+    if (slowDay !== undefined) {
+      // A fast 28 → 27 → 26 sequence gets the middle response last.
+      await new Promise<void>(resolve =>
+        window.setTimeout(resolve, slowDay === 27 ? 2000 : 1000),
+      );
+    }
     const durationMs = Math.max(
       0,
       Math.min(period.endMs, options?.asOfMs ?? now()) - period.startMs,
@@ -90,7 +113,9 @@ const source: DailyOverviewDataSource = {
               (_, index) => ({
                 timestampMs: period.startMs + index * DEFAULT_DAILY_CGM_INTERVAL_MS,
                 valueMgDl:
-                  index < 6
+                  slowDay !== undefined
+                    ? 100 + slowDay
+                    : index < 6
                     ? 48
                     : index < 14
                     ? 64

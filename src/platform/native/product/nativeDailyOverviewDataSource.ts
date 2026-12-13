@@ -1,3 +1,11 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {createDailySummaryStorage} from '../../../modules/dailyOverview/adapters/dailySummaryStorage';
+import {
+  assertActiveNightscoutCacheScope,
+  createNightscoutCacheScope,
+  nightscoutCacheKey,
+  withNightscoutCacheWrite,
+} from '../../../services/nightscoutCacheScope';
 import {loadDailyInsulinComparison} from '../../../services/insulin/loadDailyInsulinComparison';
 import type {
   DailyInsulinComparisonRequest,
@@ -6,6 +14,7 @@ import type {
 } from '../../../modules/dailyOverview';
 import {
   buildDailyInsulinComparison,
+  createDailySummaryCache,
   getDailyInsulinComparisonWindows,
 } from '../../../modules/dailyOverview';
 import {
@@ -36,6 +45,10 @@ export interface NativeDailyInsulinSummaryLoader {
 }
 export interface NativeDailyOverviewDataSourceDependencies
   extends NativeDailyInsulinSummaryDependencies {
+  readonly summaryOwner?: {
+    readonly productUserId: string;
+    readonly baseUrl: string;
+  };
   readonly glucoseDataSource?: TrendsDataSource;
   readonly loadInsulinSummary?: NativeDailyInsulinSummaryLoader;
   readonly now?: () => number;
@@ -99,6 +112,11 @@ export const createNativeDailyOverviewDataSource = (
     dependencies.loadInsulinSummary ??
     createNativeDailyInsulinSummaryLoader(dependencies);
   const now = dependencies.now ?? Date.now;
+  const owner = dependencies.summaryOwner;
+  const scope =
+    owner?.productUserId && !(dependencies.useE2EFixtures ?? isE2E)
+      ? createNightscoutCacheScope(owner.baseUrl, owner.productUserId)
+      : null;
   const loadSummary = async (
     startMs: number,
     endMs: number,
@@ -113,6 +131,19 @@ export const createNativeDailyOverviewDataSource = (
     }
   };
   return {
+    ...(scope && owner
+      ? {
+          summaryCache: createDailySummaryCache(
+            createDailySummaryStorage({
+              storage: AsyncStorage,
+              productUserId: owner.productUserId,
+              scopeKey: nightscoutCacheKey(scope, 'daily-summary.v1'),
+              assertSource: () => assertActiveNightscoutCacheScope(scope),
+              withSourceWrite: write => withNightscoutCacheWrite(scope, write),
+            }),
+          ),
+        }
+      : {}),
     async loadDailyOverview(period, options) {
       const cutoff = Math.min(period.endMs, options?.asOfMs ?? now());
       const glucosePeriod = {

@@ -152,7 +152,7 @@ export const assertTrendsRangeThresholds = (
   }
 };
 
-const sameThresholds = (
+export const sameThresholds = (
   left: TrendsRangeThresholds,
   right: TrendsRangeThresholds,
 ): boolean =>

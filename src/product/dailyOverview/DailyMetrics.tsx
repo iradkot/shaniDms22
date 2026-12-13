@@ -8,7 +8,8 @@ import {
 
 interface DailyMetric {
   readonly label: string;
-  readonly value: string;
+  /** Null reserves a slot while loading. Missing results still render an em dash. */
+  readonly value: string | null;
   readonly testID?: string;
   readonly color?: string;
   readonly unit?: string;
@@ -31,7 +32,7 @@ export const DailyMetrics = ({
       {items.map(({label, value, color, testID, unit}, index) => (
         <View
           key={label}
-          accessible
+          accessible={value !== null}
           accessibilityLabel={[label, value, value === '—' ? undefined : unit]
             .filter(Boolean)
             .join(' ')}
@@ -47,12 +48,13 @@ export const DailyMetrics = ({
               shared.ltrText,
               styles.value,
               narrow && styles.narrow,
+              value === null && styles.placeholder,
               color ? {color} : null,
             ]}
             adjustsFontSizeToFit
             minimumFontScale={0.78}
             numberOfLines={1}>
-            {value}
+            {value ?? '\u00a0'}
           </Text>
         </View>
       ))}
@@ -84,4 +86,11 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   narrow: {fontSize: 15},
+  placeholder: {
+    width: 44,
+    backgroundColor: dailyColors.line,
+    transform: [{scaleY: 0.65}],
+    borderRadius: 9,
+    overflow: 'hidden',
+  },
 });

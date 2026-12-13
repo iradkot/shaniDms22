@@ -17,6 +17,49 @@ async function checkTodayLabel(page) {
   const label = page.getByTestId('daily-overview-today-label');
   assert(await label.evaluate(node => node.scrollWidth <= node.clientWidth + 1 && node.clientHeight < 30), 'Today must fit on a single line');
 }
+async function checkDayNavigation(page) {
+  const byId = id => page.getByTestId(`daily-overview-${id}`);
+  // Freeze the synthetic network timers so UI assertions never race a response.
+  await page.clock.install({time: new Date('2026-09-28T10:55:00Z')});
+  await page.clock.pauseAt(new Date('2026-09-28T10:56:00Z'));
+  for (const locale of ['he', 'en']) {
+    await page.goto(`${url}?scenario=slow-days&locale=${locale}`);
+    await byId('placeholders').waitFor();
+    await page.clock.runFor(1100);
+    assert.equal(await byId('mean').innerText(), '128');
+    for (const day of [27, 26]) {
+      await byId('previous').click();
+      assert.match(await byId('selected-day').innerText(), new RegExp(`\\b${day}\\b`));
+      assert.equal(await byId('loading').count(), 0);
+      assert.equal(await byId('placeholders').getByTestId(/^daily-overview-placeholder-/).count(), defaultOrder.length);
+      assert.equal(await byId('mean').count(), 0, 'Do not show values from a different date');
+      const bounds = await byId('transition').boundingBox();
+      assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= page.viewportSize().width, 'Slide stays inside the viewport');
+      await page.clock.runFor(100);
+    }
+    await page.clock.runFor(1000);
+    assert.equal(await byId('mean').innerText(), '126');
+    await page.clock.runFor(1000);
+    assert.equal(await byId('mean').innerText(), '126', 'The late response for the 27th is ignored');
+    await byId('today').click();
+    assert.match(await byId('selected-day').innerText(), /\b28\b/);
+    assert(await byId('refreshing').isVisible());
+    assert.equal(await byId('placeholders').count(), 0);
+    assert.equal(await byId('mean').innerText(), '128', 'Cached values are visible before revalidation');
+    await page.clock.runFor(1100);
+    await byId('refreshing').waitFor({state: 'hidden'});
+    assert.equal(await byId('mean').innerText(), '128');
+  }
+  await page.goto(`${url}?scenario=slow-days&restore`);
+  await byId('placeholders').waitFor();
+  await page.clock.runFor(1100);
+  await ready(page);
+  await page.reload();
+  await byId('refreshing').waitFor();
+  assert.equal(await byId('mean').innerText(), '128', 'Restore the saved day before the network resolves after reload');
+  await page.clock.runFor(1100);
+  await byId('refreshing').waitFor({state: 'hidden'});
+}
 async function touchDrag(page, cdp, id, endY, {hold = 0, cancel = false} = {}) {
   const handle = page.getByTestId(`daily-overview-drag-${id}`);
   const box = await handle.boundingBox();
@@ -57,6 +100,8 @@ async function touchDrag(page, cdp, id, endY, {hold = 0, cancel = false} = {}) {
         await ready(page);
         await checkTodayLabel(page);
         assert.equal(await page.getByTestId('daily-overview-today-label').innerText(), 'חזרה להיום');
+        // The horizontal transition briefly occupies the page's 16px gutter.
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="daily-overview-transition"]')).opacity === '1');
         await noClipping(page, 'past date');
         await page.getByTestId('daily-overview-today').click();
         await ready(page);
@@ -152,6 +197,8 @@ async function touchDrag(page, cdp, id, endY, {hold = 0, cancel = false} = {}) {
     await page.goto(`${url}?scenario=estimated-basal`);
     await ready(page);
     await page.screenshot({path: `${output}/estimated-ring.png`});
+    await checkDayNavigation(page);
+    report.push('RTL and LTR day navigation keeps card placeholders, ignores late results and restores cached days on return and reload');
     assert.deepEqual(errors, [], 'No browser runtime errors');
     report.push('Empty/partial data, English, reset and no browser runtime errors');
     writeFileSync(`${output}/verification.json`, JSON.stringify({passed: true, checks: report, physicalDeviceFrameRateMeasured: false}, null, 2));

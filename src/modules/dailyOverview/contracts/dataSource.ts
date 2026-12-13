@@ -1,3 +1,4 @@
+import type {DailySummaryCache} from './summaryCache';
 import type {
   TrendsGlucoseFreshness,
   TrendsGlucoseSample,
@@ -70,6 +71,7 @@ export interface DailyInsulinComparisonRequest {
 
 /** Read-only seam. The Daily Overview cannot mutate its backing source. */
 export interface DailyOverviewDataSource {
+  readonly summaryCache?: DailySummaryCache;
   loadDailyOverview(
     period: DailyOverviewPeriod,
     options?: {readonly asOfMs: number},

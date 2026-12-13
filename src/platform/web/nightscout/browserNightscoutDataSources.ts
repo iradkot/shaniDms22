@@ -6,7 +6,13 @@ import type {
   DayGraphDataSource,
   DayGraphTimelineItem,
 } from '../../../modules/dayGraph';
-import type {DailyOverviewDataSource} from '../../../modules/dailyOverview';
+import {
+  createDailySummaryCache,
+  type DailyOverviewDataSource,
+} from '../../../modules/dailyOverview';
+import {createDailySummaryStorage} from '../../../modules/dailyOverview/adapters/dailySummaryStorage';
+import {accountWorkspaceScopeId} from '../../../modules/privacy/localAccountCleanup';
+import type {IndexedDbKeyValueStore} from '../storage';
 import {
   toPreviousDayInsulinSource,
   type PreviousDaySummaryDataSource,
@@ -174,6 +180,10 @@ export const createBrowserNightscoutDataSources = (input: {
   readonly sourceId: string;
   readonly locale: DestinationLocale;
   readonly journal: JournalWorkspace;
+  readonly summaryStorage?: {
+    readonly store: Pick<IndexedDbKeyValueStore, 'getItem' | 'setItem'>;
+    readonly assertCurrent: () => void;
+  };
   readonly thresholds?: TrendsRangeThresholds;
   readonly now?: () => number;
 }): BrowserNightscoutDataSources => {
@@ -390,7 +400,25 @@ export const createBrowserNightscoutDataSources = (input: {
       };
     },
   });
+  const {summaryStorage, journal} = input;
   const dailyOverview: DailyOverviewDataSource = {
+    ...(summaryStorage && journal.scope.nightscoutSourceId === input.sourceId
+      ? {
+          summaryCache: createDailySummaryCache(
+            createDailySummaryStorage({
+              storage: summaryStorage.store,
+              productUserId: journal.scope.productUserId,
+              scopeKey: `shani.web.daily-summary.v1:${accountWorkspaceScopeId(
+                journal.scope,
+              )}:${encodeURIComponent(input.sourceId)}`,
+              assertSource: () => {
+                summaryStorage.assertCurrent();
+                input.client.assertCurrentSource();
+              },
+            }),
+          ),
+        }
+      : {}),
     async loadDailyOverview(period, options) {
       const observedAtMs = (input.now ?? Date.now)();
       const cutoff = Math.min(

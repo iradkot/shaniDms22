@@ -213,11 +213,19 @@ const ProductExperienceScreen = ({
     () =>
       createNativeDailyOverviewDataSource({
         glucoseDataSource: trendsDataSource,
+        ...(firebaseUserId && activeProfile?.baseUrl
+          ? {
+              summaryOwner: {
+                productUserId: firebaseUserId,
+                baseUrl: activeProfile.baseUrl,
+              },
+            }
+          : {}),
         ...(activeSourceRevision === undefined
           ? {}
           : {sourceRevision: activeSourceRevision}),
       }),
-    [activeSourceRevision, trendsDataSource],
+    [activeProfile?.baseUrl, activeSourceRevision, firebaseUserId, trendsDataSource],
   );
   const glucoseThresholds = useMemo(
     () => glucoseRangeThresholds(glucoseSettings),

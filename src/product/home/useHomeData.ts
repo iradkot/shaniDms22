@@ -174,31 +174,43 @@ export const useHomeData = (input: UseHomeDataInput): HomeDataState => {
   const weeklyInsulinEnabled = enabledWidgetIds.includes('weekly-insulin');
   const insulinComparisonEnabled = enabledWidgetIds.includes('daily-insulin');
 
-  const loadToday = useCallback(async (): Promise<HomeTodayData> => {
-    if (!dailyOverview) {
-      throw new Error('The daily source is unavailable.');
-    }
-    const observedEndMs = Math.max(
-      todayPeriod.startMs,
-      Math.min(latestNow.current, todayPeriod.endMs),
-    );
-    const source =
-      observedEndMs > todayPeriod.startMs
-        ? await dailyOverview.loadDailyOverview({
-            startMs: todayPeriod.startMs,
-            endMs: observedEndMs,
-          })
-        : {
-            glucoseSamples: [],
-            insulinSummary: {quality: 'unavailable' as const},
-          };
-    return buildHomeTodayData({
-      period: todayPeriod,
-      observedEndMs,
-      source,
-      thresholds,
-    });
-  }, [dailyOverview, todayPeriod, thresholds]);
+  const loadToday = useCallback(
+    async (isCurrent: () => boolean): Promise<HomeTodayData> => {
+      if (!dailyOverview) {
+        throw new Error('The daily source is unavailable.');
+      }
+      const observedEndMs = Math.max(
+        todayPeriod.startMs,
+        Math.min(latestNow.current, todayPeriod.endMs),
+      );
+      const source =
+        observedEndMs > todayPeriod.startMs
+          ? await dailyOverview.loadDailyOverview({
+              startMs: todayPeriod.startMs,
+              endMs: observedEndMs,
+            })
+          : {
+              glucoseSamples: [],
+              insulinSummary: {quality: 'unavailable' as const},
+            };
+      const today = buildHomeTodayData({
+        period: todayPeriod,
+        observedEndMs,
+        source,
+        thresholds,
+      });
+      // Opening Daily Overview from Home can paint today's existing summary immediately.
+      if (isCurrent() && observedEndMs > todayPeriod.startMs) {
+        dailyOverview.summaryCache?.save(
+          today.overview,
+          DEFAULT_DAILY_CGM_INTERVAL_MS,
+          observedEndMs,
+        );
+      }
+      return today;
+    },
+    [dailyOverview, todayPeriod, thresholds],
+  );
 
   const loadWeeklyGlucose =
     useCallback(async (): Promise<HomeWeeklyGlucoseData> => {
