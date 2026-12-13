@@ -14,6 +14,7 @@ import {
   type DailyOverviewPeriod,
   type DailySummaryQuery,
 } from '../../modules/dailyOverview';
+import {pendingInsulinComparison} from './dailyOverviewPresentation';
 import type {TrendsRangeThresholds} from '../../modules/trends';
 
 type Request = DailySummaryQuery & {
@@ -171,13 +172,7 @@ function useDailyHistory(current: Result | undefined) {
   const loading = useMemo<DailyInsulinComparisonPresentation | undefined>(
     () =>
       request?.dataSource.loadDailyInsulinComparison && overview
-        ? {
-            status: 'loading',
-            weekDays: 0,
-            cutoffTimestampMs:
-              overview.observedPeriod?.endMs ?? request.period.endMs,
-            isPartialDay: overview.isPartialDay ?? false,
-          }
+        ? pendingInsulinComparison(overview)
         : undefined,
     [request, overview],
   );

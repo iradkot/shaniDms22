@@ -19,14 +19,6 @@ import {
   type TrendsRangeThresholds,
 } from '../../modules/trends';
 
-export type HomeDataWidgetId =
-  | 'glucose-graph'
-  | 'time-in-range'
-  | 'daily-insulin'
-  | 'weekly-glucose'
-  | 'weekly-insulin'
-  | 'chat';
-
 export type HomeLaneState<T> =
   | {readonly kind: 'loading' | 'error'}
   | {readonly kind: 'unavailable'; readonly reason: 'hidden' | 'source'}

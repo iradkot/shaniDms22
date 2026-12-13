@@ -58,7 +58,8 @@ internal object GlucoseGraphWidgetRenderer {
       val trace = RemoteViews(context.packageName, zoom ?: R.layout.graph_history_trace)
       trace.setImageViewBitmap(R.id.graph_next_plot, history.bitmap)
       if (zoom != null) trace.setDisplayedChild(R.id.graph_flipper, 0)
-      views.setViewPadding(R.id.graph_transition, px(history.left), px(history.top), px(history.right), px(history.bottom))
+      // The two children use 100 weight units up to the measured point.
+      views.setFloat(R.id.graph_history_row, "setWeightSum", 100f / history.endFraction)
       views.addView(R.id.graph_transition, trace)
     }
     views.setImageViewBitmap(R.id.glucose_graph_sparkline, plot.labels)

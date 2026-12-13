@@ -2,9 +2,19 @@ import {
   explicitEstimatedTotal,
   finiteSum,
   validUnits,
+  type DailyInsulinComparisonPresentation,
   type DailyOverview,
   type DailyOverviewPeriod,
 } from '../../modules/dailyOverview';
+
+export const pendingInsulinComparison = (
+  overview: DailyOverview,
+): DailyInsulinComparisonPresentation => ({
+  status: 'loading',
+  weekDays: 0,
+  cutoffTimestampMs: overview.observedPeriod?.endMs ?? overview.period.endMs,
+  isPartialDay: overview.isPartialDay ?? false,
+});
 
 export const formatDailyValue = (value: number): string =>
   Number.isFinite(value) ? String(Number(value.toFixed(2))) : '—';

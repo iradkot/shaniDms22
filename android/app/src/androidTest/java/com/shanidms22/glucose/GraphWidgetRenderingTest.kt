@@ -2,6 +2,7 @@ package com.shanidms22.glucose
 
 import android.animation.ValueAnimator
 import android.appwidget.AppWidgetManager
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -22,6 +23,39 @@ import kotlin.math.roundToInt
 
 @RunWith(AndroidJUnit4::class)
 class GraphWidgetRenderingTest {
+  @Test fun resizingWithoutNewOptionsKeepsTheTraceAlignedWithThePlot() {
+    val instrumentation = InstrumentationRegistry.getInstrumentation()
+    val context = instrumentation.targetContext
+    val ts = System.currentTimeMillis() - 60_000L
+    val data = WidgetGraphData(149, "→", ts, "0.8", "0", 70, 140,
+      listOf(WidgetEntryPoint(ts - 300_000, 145, null)), WidgetSummaryForecast(
+        WidgetForecastPoint(ts + 300_000, 150), WidgetForecastPoint(ts + 600_000, 152)))
+    val options = Bundle().apply {
+      putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 330)
+      putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 154)
+    }
+    instrumentation.runOnMainSync {
+      fun spec(px: Int) = View.MeasureSpec.makeMeasureSpec(px, View.MeasureSpec.EXACTLY)
+      val host = FrameLayout(context)
+      val views = GlucoseGraphWidgetRenderer.build(context, 917305, options, data, 1)
+      val root = views.apply(context, host)
+      host.addView(root)
+      val trace = root.findViewById<ImageView>(R.id.graph_next_plot)
+      val plot = root.findViewById<ImageView>(R.id.glucose_graph_sparkline)
+      // A launcher may rotate or resize the same RemoteViews before the next update.
+      for ((width, height) in listOf(660 to 308, 920 to 240, 540 to 394)) {
+        host.measure(spec(width), spec(height))
+        host.layout(0, 0, width, height)
+        val bounds = Rect(0, 0, trace.width, trace.height)
+        host.offsetDescendantRectToMyCoords(trace, bounds)
+        val currentX = plot.width * (.08f + (.956f - .08f) * 60 / 70)
+        assertEquals(currentX, bounds.right.toFloat(), 2f)
+        assertEquals(plot.height * .33f, bounds.top.toFloat(), 2f)
+        assertEquals(plot.height * .84f, bounds.bottom.toFloat(), 2f)
+      }
+    }
+  }
+
   @Test fun onlyRangeChangesAnimateAndRefreshClearsTheTransition() {
     val instrumentation = InstrumentationRegistry.getInstrumentation()
     val context = instrumentation.targetContext

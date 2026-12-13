@@ -36,12 +36,7 @@ const createInput = (): UseHomeDataInput => ({
   nowMs,
   refreshSequence: 0,
   thresholds,
-  enabledWidgetIds: [
-    'glucose-graph',
-    'time-in-range',
-    'daily-insulin',
-    'weekly-glucose',
-  ],
+  enabledWidgetIds: ['glucose-graph', 'daily-overview', 'weekly-glucose'],
   sources: {
     dailyOverview: {loadDailyOverview: jest.fn(async () => sample)},
     trends: {loadGlucoseSamples: jest.fn(async () => [])},
@@ -79,7 +74,7 @@ const createComparisonInput = (): UseHomeDataInput => {
   const input = createInput();
   return {
     ...input,
-    enabledWidgetIds: ['daily-insulin'],
+    enabledWidgetIds: ['daily-overview'],
     sources: {
       ...input.sources,
       dailyOverview: {
@@ -215,7 +210,7 @@ describe('home daily insulin comparison lifecycle', () => {
     const loadComparison =
       input.sources.dailyOverview!.loadDailyInsulinComparison;
     await render(input);
-    await render({...input, enabledWidgetIds: ['daily-insulin', 'chat']});
+    await render({...input, enabledWidgetIds: ['daily-overview', 'chat']});
     expect(loadComparison).toHaveBeenCalledTimes(1);
     await render({...input, refreshSequence: 1});
     expect(loadComparison).toHaveBeenCalledTimes(2);
@@ -320,8 +315,7 @@ describe('home data request lifecycle', () => {
       sources: {...input.sources},
       enabledWidgetIds: [
         'weekly-glucose',
-        'daily-insulin',
-        'time-in-range',
+        'daily-overview',
         'glucose-graph',
         'chat',
       ],

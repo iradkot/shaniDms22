@@ -25,7 +25,7 @@ private val ink = Color.rgb(19, 34, 51)
 
 /** A cropped history layer lets Android zoom around the CGM dot without scaling any text. */
 internal data class GraphLayers(val labels: Bitmap, val history: GraphHistoryLayer? = null)
-internal data class GraphHistoryLayer(val bitmap: Bitmap, val left: Float, val top: Float, val right: Float, val bottom: Float)
+internal data class GraphHistoryLayer(val bitmap: Bitmap, val endFraction: Float)
 
 /** Launcher reports dp. Draw at device resolution with one shared scale and bound the binder payload. */
 internal fun drawWidgetGraph(
@@ -125,9 +125,11 @@ internal fun drawWidgetGraph(
 
   // Keep the same two layers on subsequent syncs so the final animation frame
   // matches the static plot exactly. Crop the trace to the measured interval.
-  val traceLeft = left - radius * 1.3f
-  val upper = top - size * .45f
-  val lower = bottom + maxOf(4f, size * .45f)
+  // Match glucose_graph_widget.xml's layout weights so the trace and labels
+  // scale together even if actual host dimensions differ from widget options.
+  val traceLeft = latestX * .075f
+  val upper = h * .33f
+  val lower = h * .84f
   val layer = Bitmap.createBitmap(((latestX - traceLeft) * scale).roundToInt().coerceAtLeast(1),
     ((lower - upper) * scale).roundToInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
   val history = Canvas(layer).apply {
@@ -222,5 +224,5 @@ internal fun drawWidgetGraph(
   paint.color = ink
   paint.textAlign = Paint.Align.CENTER
   canvas.drawText(value, rect.centerX(), rect.centerY() - (paint.ascent() + paint.descent()) / 2, paint)
-  return GraphLayers(bitmap, GraphHistoryLayer(layer, traceLeft, upper, w - latestX, h - lower))
+  return GraphLayers(bitmap, GraphHistoryLayer(layer, latestX / w))
 }

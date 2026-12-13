@@ -9,13 +9,12 @@ const output = 'artifacts/home';
 const storageKey = 'shani.home.development-preview';
 const widgetIds = [
   'glucose-graph',
-  'time-in-range',
-  'daily-insulin',
+  'daily-overview',
   'weekly-glucose',
   'weekly-insulin',
   'chat',
 ];
-const defaultIds = ['glucose-graph', 'daily-insulin', 'weekly-glucose', 'chat'];
+const defaultIds = widgetIds.filter(id => id !== 'weekly-insulin');
 mkdirSync(output, {recursive: true});
 
 async function ready(page) {
@@ -76,6 +75,35 @@ async function enableAll(page) {
   await ready(page);
 }
 
+async function checkDailyOverview(page) {
+  const daily = page.getByTestId('home-widget-daily-overview');
+  for (const id of [
+    'ranges',
+    'glucose-metrics',
+    'insulin-metrics',
+    'coverage',
+  ]) {
+    assert.equal(await daily.getByTestId(`daily-overview-${id}`).count(), 1);
+  }
+  for (const id of ['range', 'insulin', 'coverage']) {
+    await daily.getByTestId(`daily-overview-${id}-details`).tap();
+    const sheet = page.getByTestId('daily-overview-sheet');
+    await sheet.waitFor();
+    if (id === 'insulin') {
+      await sheet.getByTestId('daily-overview-comparison-yesterday').waitFor();
+      await sheet.getByTestId('daily-overview-compare-week').tap();
+      await sheet.getByTestId('daily-overview-comparison-week').waitFor();
+    }
+    await sheet.getByTestId('daily-overview-close').tap();
+    await sheet.waitFor({state: 'hidden'});
+  }
+  await daily.getByTestId('home-open-daily-overview').tap();
+  assert.match(
+    await page.getByTestId('home-preview-opened').innerText(),
+    /^daily-overview(:\d+)?$/,
+  );
+}
+
 async function touchDrag(page, cdp, id, endY, {hold = 0, cancel = false} = {}) {
   const handle = page.getByTestId(`home-drag-${id}`);
   const bounds = await handle.boundingBox();
@@ -128,7 +156,9 @@ async function fullScreenshot(page, filename) {
 (async () => {
   const browser = await chromium.launch({
     headless: true,
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    ...(process.env.BROWSER_EXECUTABLE
+      ? {executablePath: process.env.BROWSER_EXECUTABLE}
+      : {channel: process.env.BROWSER_CHANNEL || 'chrome'}),
   });
   const context = await browser.newContext({
     viewport: {width: 390, height: 844},
@@ -217,6 +247,12 @@ async function fullScreenshot(page, filename) {
         );
         assert.equal(saved.glucoseWindowHours, 'full-day');
         await fullScreenshot(page, `${locale}-full-view-${width}.png`);
+        if (width === 390) {
+          await checkDailyOverview(page);
+          checks.push(
+            `${locale} daily overview opens range, insulin comparison and coverage details and routes to the full view`,
+          );
+        }
         if (locale === 'he' && width === 390) {
           const insulinDays = page
             .getByTestId('home-weekly-insulin-bars')
@@ -286,7 +322,11 @@ async function fullScreenshot(page, filename) {
       'Outer page stays still during touch drag',
     );
     assert(
-      (await viewport.evaluate(node => node.scrollTop)) > 200,
+      await viewport.evaluate(
+        node =>
+          node.scrollTop > 0 &&
+          node.scrollHeight - node.clientHeight - node.scrollTop <= 1,
+      ),
       'Holding a finger at the edge autoscrolls the reorder list',
     );
     await page.screenshot({path: `${output}/touch-reordered.png`});
@@ -306,7 +346,7 @@ async function fullScreenshot(page, filename) {
     await page.getByTestId('home-customize').tap();
     await viewport.scrollIntoViewIfNeeded();
     const cancelBounds = await viewport.boundingBox();
-    await touchDrag(page, cdp, 'time-in-range', cancelBounds.y + 250, {
+    await touchDrag(page, cdp, 'daily-overview', cancelBounds.y + 250, {
       cancel: true,
     });
     assert.deepEqual(
@@ -314,11 +354,11 @@ async function fullScreenshot(page, filename) {
       draggedOrder,
       'Touch cancellation does not apply a draft reorder',
     );
-    await page.getByTestId('home-drag-time-in-range').focus();
+    await page.getByTestId('home-drag-daily-overview').focus();
     await page.keyboard.press('ArrowDown');
     assert.deepEqual(await order(page), [
-      'daily-insulin',
-      'time-in-range',
+      'weekly-glucose',
+      'daily-overview',
       ...draggedOrder.slice(2),
     ]);
     await page.getByTestId('home-cancel').tap();
@@ -357,15 +397,26 @@ async function fullScreenshot(page, filename) {
       'All tools tab and saved default mode work; personal layout remains available',
     );
 
-    for (const scenario of ['empty', 'partial', 'error']) {
+    for (const scenario of ['empty', 'partial', 'cached', 'error']) {
       await fresh(page, `?scenario=${scenario}`);
       await page.getByTestId('home-customize').tap();
       await enableAll(page);
       await page.getByTestId('home-save').tap();
       await ready(page);
       await noClipping(page, scenario);
-      if (scenario !== 'partial') {
+      if (scenario === 'empty' || scenario === 'error') {
         assert.equal(await page.getByTestId('home-glucose-value').count(), 0);
+      }
+      if (scenario === 'cached') {
+        for (const id of ['glucose-graph', 'daily-overview']) {
+          const widget = page.getByTestId(`home-widget-${id}`);
+          assert.match(
+            await widget
+              .getByTestId('daily-overview-glucose-freshness')
+              .innerText(),
+            /סוכר שמור/,
+          );
+        }
       }
       if (scenario === 'error') {
         assert(

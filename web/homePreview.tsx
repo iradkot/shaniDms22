@@ -50,6 +50,13 @@ const sources: HomeDataSources = {
   dailyOverview: {
     loadDailyOverview: async period => ({
       glucoseSamples: readings(period.startMs, period.endMs),
+      glucoseFreshness:
+        scenario === 'empty'
+          ? {kind: 'unknown'}
+          : {
+              kind: scenario === 'cached' ? 'stale' : 'fresh',
+              fetchedAtMs: now(),
+            },
       insulinSummary:
         scenario === 'empty' || new Date(period.startMs).getDate() === 4
           ? {quality: 'unavailable'}

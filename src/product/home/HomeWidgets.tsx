@@ -3,13 +3,17 @@ import {Pressable, StyleSheet, Text, View} from 'react-native';
 import Svg, {Circle, Line, Path, Rect, Text as SvgText} from 'react-native-svg';
 import type {DailyInsulinComparisonPresentation} from '../../modules/dailyOverview';
 import {GlucoseFreshnessNote} from '../dailyOverview/GlucoseFreshnessNote';
-import {RangeGraphic} from '../dailyOverview/DailyRangeGraphic';
+import {DailyOverviewContent} from '../dailyOverview/DailyOverviewContent';
 import {
   formatDailyValue as format,
   recordedInsulinDisplay,
+  pendingInsulinComparison,
 } from '../dailyOverview/dailyOverviewPresentation';
-import {glucoseRangeLabels} from '../ui/glucoseRangeBands';
-import type {HomeWidgetId, StoredHomePreferences} from '../personalization';
+import type {HomeSectionId} from './homeLayout';
+import type {
+  StoredDailyOverviewPreferences,
+  StoredHomePreferences,
+} from '../personalization';
 import type {
   HomeLaneState,
   HomeTodayData,
@@ -18,22 +22,19 @@ import type {
   HomeWeeklyInsulinDay,
 } from './homeData';
 import {HOME_COPY} from './homeCopy';
-import {HomeDailyInsulin} from './HomeDailyInsulin';
 import {formatTime} from '../time/formatEventTime';
 
 type Locale = 'en' | 'he';
-export const HOME_WIDGET_COLORS: Record<HomeWidgetId, string> = {
+export const HOME_WIDGET_COLORS: Record<HomeSectionId, string> = {
   'glucose-graph': '#1769AA',
-  'time-in-range': '#138868',
-  'daily-insulin': '#7560B1',
+  'daily-overview': '#138868',
   'weekly-glucose': '#1769AA',
   'weekly-insulin': '#7560B1',
   chat: '#4F609A',
 };
-export const HOME_WIDGET_ICONS: Record<HomeWidgetId, string> = {
+export const HOME_WIDGET_ICONS: Record<HomeSectionId, string> = {
   'glucose-graph': '⌁',
-  'time-in-range': '◉',
-  'daily-insulin': '◒',
+  'daily-overview': '◉',
   'weekly-glucose': '▥',
   'weekly-insulin': '▥',
   chat: '✧',
@@ -348,16 +349,17 @@ function WeeklyBars({
 }
 
 export interface HomeWidgetProps {
-  id: HomeWidgetId;
+  id: HomeSectionId;
   locale: Locale;
   nowMs: number;
   preferences: StoredHomePreferences;
+  dailyPreferences?: StoredDailyOverviewPreferences | undefined;
   today: HomeLaneState<HomeTodayData>;
   weeklyGlucose: HomeLaneState<HomeWeeklyGlucoseData>;
   weeklyInsulin: HomeLaneState<HomeWeeklyInsulinData>;
   insulinComparison?: HomeLaneState<DailyInsulinComparisonPresentation>;
   chatReady: boolean;
-  onOpen?: (id: HomeWidgetId, dayStartMs?: number) => void;
+  onOpen?: (id: HomeSectionId, dayStartMs?: number) => void;
   preview?: boolean;
 }
 export function HomeWidget({
@@ -365,6 +367,7 @@ export function HomeWidget({
   locale,
   nowMs,
   preferences,
+  dailyPreferences,
   today,
   weeklyGlucose,
   weeklyInsulin,
@@ -449,58 +452,48 @@ export function HomeWidget({
         }}
       </Lane>
     );
+  } else if (id === 'daily-overview') {
+    const overview = today.kind === 'ready' ? today.data.overview : undefined;
+    const dailyCards = (
+      <DailyOverviewContent
+        preferences={dailyPreferences}
+        overview={overview}
+        locale={locale}
+        insulinComparison={
+          insulinComparison?.kind === 'ready'
+            ? insulinComparison.data
+            : insulinComparison?.kind === 'loading' && overview
+            ? pendingInsulinComparison(overview)
+            : undefined
+        }
+      />
+    );
+    body = (
+      <View
+        pointerEvents={preview ? 'none' : 'auto'}
+        accessibilityElementsHidden={preview}
+        importantForAccessibility={preview ? 'no-hide-descendants' : 'auto'}>
+        {today.kind === 'loading' ? (
+          dailyCards
+        ) : (
+          <Lane state={today} locale={locale}>
+            {() => dailyCards}
+          </Lane>
+        )}
+      </View>
+    );
   } else {
     body = (
       <Lane state={today} locale={locale}>
         {data => (
           <>
-            {id === 'glucose-graph' ? (
-              <GlucoseMiniChart
-                data={data}
-                hours={preferences.glucoseWindowHours}
-                locale={locale}
-                nowMs={nowMs}
-              />
-            ) : id === 'time-in-range' ? (
-              data.overview.ranges ? (
-                <>
-                  <View style={[s.rangeRow, locale === 'he' && s.reverse]}>
-                    <RangeGraphic
-                      ranges={data.overview.ranges}
-                      variant="ring"
-                    />
-                    <View style={s.rangeText}>
-                      <Text style={[s.big, locale === 'he' && s.numericRtl]}>
-                        {format(data.overview.ranges.targetPercent)}%
-                      </Text>
-                      <Text style={[s.description, rtl]}>{c.rangeNote}</Text>
-                      <Text
-                        style={[
-                          s.note,
-                          s.numericLtr,
-                          locale === 'he' && s.numericRtl,
-                        ]}>
-                        {glucoseRangeLabels(data.overview.thresholds).target}{' '}
-                        mg/dL
-                      </Text>
-                    </View>
-                  </View>
-                  <Text style={[s.note, rtl]}>
-                    {c.coverage}: {format(data.overview.coveragePercent)}%
-                  </Text>
-                </>
-              ) : (
-                <Text style={s.empty}>{c.noGlucose}</Text>
-              )
-            ) : (
-              <HomeDailyInsulin
-                data={data}
-                locale={locale}
-                comparison={preview ? undefined : insulinComparison}
-              />
-            )}
-            {id !== 'daily-insulin' &&
-            data.overview.glucoseFreshness.kind === 'stale' ? (
+            <GlucoseMiniChart
+              data={data}
+              hours={preferences.glucoseWindowHours}
+              locale={locale}
+              nowMs={nowMs}
+            />
+            {data.overview.glucoseFreshness.kind === 'stale' ? (
               <GlucoseFreshnessNote
                 freshness={data.overview.glucoseFreshness}
                 locale={locale}
@@ -516,9 +509,27 @@ export function HomeWidget({
       </Lane>
     );
   }
+  const daily = id === 'daily-overview';
+  const openLabel = daily ? c.browseDays : id === 'chat' ? c.chatOpen : c.open;
+  const open =
+    onOpen && !preview && id !== 'weekly-insulin' ? (
+      <Pressable
+        testID={`home-open-${id}`}
+        accessibilityRole="button"
+        accessibilityLabel={`${openLabel}: ${c.labels[id]}`}
+        onPress={() => onOpen(id)}
+        style={({pressed}) => [
+          daily ? s.openDaily : s.open,
+          pressed && s.pressed,
+        ]}>
+        <Text style={s.openText}>
+          {openLabel} {locale === 'he' ? '←' : '→'}
+        </Text>
+      </Pressable>
+    ) : null;
   return (
     <View
-      style={[s.card, id === 'chat' && s.chatCard]}
+      style={[daily ? s.daily : s.card, id === 'chat' && s.chatCard]}
       testID={`home-widget-${id}`}>
       <View style={[s.header, locale === 'he' && s.reverse]}>
         <View
@@ -533,22 +544,17 @@ export function HomeWidget({
           </Text>
           {id.startsWith('weekly') ? (
             <Text style={[s.note, rtl]}>{c.week}</Text>
+          ) : daily && today.kind === 'ready' ? (
+            <Text style={[s.note, rtl]}>
+              {c.today} · {c.to}{' '}
+              {formatTime(today.data.observedPeriod.endMs, locale)}
+            </Text>
           ) : null}
         </View>
+        {daily ? open : null}
       </View>
       {body}
-      {onOpen && !preview && id !== 'weekly-insulin' ? (
-        <Pressable
-          testID={`home-open-${id}`}
-          accessibilityRole="button"
-          accessibilityLabel={`${c.open}: ${c.labels[id]}`}
-          onPress={() => onOpen(id)}
-          style={({pressed}) => [s.open, pressed && s.pressed]}>
-          <Text style={s.openText}>
-            {id === 'chat' ? c.chatOpen : c.open} {locale === 'he' ? '←' : '→'}
-          </Text>
-        </Pressable>
-      ) : null}
+      {!daily ? open : null}
     </View>
   );
 }
@@ -563,6 +569,8 @@ const s = StyleSheet.create({
     gap: 10,
     width: '100%',
   },
+  daily: {width: '100%', gap: 10},
+  openDaily: {minHeight: 44, justifyContent: 'center', paddingHorizontal: 4},
   header: {flexDirection: 'row', gap: 10, alignItems: 'center'},
   heading: {flex: 1, minWidth: 0},
   title: {fontSize: 17, lineHeight: 24, fontWeight: '700', color: '#253B4C'},
@@ -601,15 +609,6 @@ const s = StyleSheet.create({
   },
   reverse: {flexDirection: 'row-reverse'},
   rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  numericRtl: {textAlign: 'right'},
-  numericLtr: {writingDirection: 'ltr'},
-  rangeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 10,
-  },
-  rangeText: {flex: 1, minWidth: 96},
   bars: {flexDirection: 'row', gap: 5, paddingTop: 8},
   barColumn: {flex: 1, minWidth: 0, gap: 5, alignItems: 'center'},
   barValue: {fontSize: 11, color: '#465D70', fontWeight: '600'},

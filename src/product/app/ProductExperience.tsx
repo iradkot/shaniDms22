@@ -649,6 +649,7 @@ export const ProductExperience = ({
               homeBackHandler.current = handler;
             }}
             value={layoutProfile.home ?? DEFAULT_HOME_PREFERENCES}
+            dailyPreferences={layoutProfile.dailyOverview}
             hydrated={personalization !== undefined}
             sources={{
               ...(dailyOverviewRuntime

@@ -11,11 +11,36 @@
     android:layout_width="match_parent"
     android:layout_height="0dp"
     android:layout_weight="3">
-    <FrameLayout
-      android:id="@+id/graph_transition"
+    <!-- Match WidgetGraphPlot's crop even when the launcher resizes an existing RemoteViews.
+         The row ends at the current point, leaving the forecast outside the zoom. -->
+    <LinearLayout
       android:layout_width="match_parent"
       android:layout_height="match_parent"
-      android:importantForAccessibility="noHideDescendants" />
+      android:importantForAccessibility="noHideDescendants"
+      android:orientation="vertical"
+      android:weightSum="100">
+      <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="33" />
+      <LinearLayout
+        android:id="@+id/graph_history_row"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="51"
+        android:baselineAligned="false"
+        android:orientation="horizontal">
+        <FrameLayout
+          android:layout_width="0dp"
+          android:layout_height="match_parent"
+          android:layout_weight="7.5" />
+        <FrameLayout
+          android:id="@+id/graph_transition"
+          android:layout_width="0dp"
+          android:layout_height="match_parent"
+          android:layout_weight="92.5" />
+      </LinearLayout>
+    </LinearLayout>
     <ImageView
       android:id="@+id/glucose_graph_sparkline"
       android:layout_width="match_parent"

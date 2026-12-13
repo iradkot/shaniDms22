@@ -874,6 +874,11 @@ describe('Product Experience personalization behavior', () => {
       CORE_IMPLEMENTATION_KEYS.dayGraph,
     ],
     [
+      'daily-overview',
+      CORE_DESTINATION_IDS.dailyOverview,
+      CORE_IMPLEMENTATION_KEYS.dailyOverview,
+    ],
+    [
       'weekly-glucose',
       CORE_DESTINATION_IDS.trendsOverview,
       CORE_IMPLEMENTATION_KEYS.trendsOverview,
