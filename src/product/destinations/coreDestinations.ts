@@ -299,12 +299,12 @@ export const CORE_DESTINATIONS = [
     order: 10,
     copy: {
       en: {
-        title: 'AI recommendations',
-        description: 'Practical recommendations for now, meals, and the week or month ahead.',
+        title: 'AI chat',
+        description: 'Ask about your glucose, meals and insulin history in your own words.',
       },
       he: {
-        title: 'המלצות AI',
-        description: 'המלצות פשוטות לעכשיו, לארוחה ולשבוע או לחודש הקרוב.',
+        title: 'צ׳אט AI',
+        description: 'אפשר לשאול על הסוכר, הארוחות והאינסולין שלך במילים שלך.',
       },
     },
     targetPolicy: STANDARD_TARGETS,

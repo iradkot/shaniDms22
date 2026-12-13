@@ -93,3 +93,63 @@ describe('browser AI connection', () => {
     ).rejects.toMatchObject({code: 'invalid_response'});
   });
 });
+
+describe('public AI search', () => {
+  const reply = {
+    version: 1,
+    provider: 'openai',
+    model: 'gpt-5.5',
+    text: 'Research [1]',
+    sources: [{title: 'Source', url: 'https://example.org/study'}],
+  };
+  const signal = new AbortController().signal;
+
+  it('sends the public query alone through the AI proxy', async () => {
+    const requestJson = jest.fn().mockResolvedValue(reply);
+    const {search} = new BrowserAiService({requestJson});
+    const query = 'Type 1 diabetes guidelines 2026';
+    await expect(search(query, signal)).resolves.toEqual({
+      text: reply.text,
+      sources: reply.sources,
+    });
+    expect(requestJson).toHaveBeenCalledWith('/v1/llm/search', {
+      method: 'POST',
+      timeoutMs: 85_000,
+      signal,
+      body: {version: 1, provider: 'openai', model: 'gpt-5.5', query},
+    });
+  });
+
+  it('declines sensitive queries or cancellation before sending', async () => {
+    const requestJson = jest.fn();
+    const {search} = new BrowserAiService({requestJson});
+    for (const query of [
+      'my glucose',
+      '10 units',
+      'טלפון 123456',
+      'mail@example.com',
+    ]) {
+      await expect(search(query, signal)).rejects.toThrow();
+    }
+    const controller = new AbortController();
+    controller.abort();
+    await expect(search('diabetes', controller.signal)).rejects.toThrow();
+    expect(requestJson).not.toHaveBeenCalled();
+  });
+
+  it('rejects responses without safe, attributed links', async () => {
+    const requestJson = jest.fn();
+    const {search} = new BrowserAiService({requestJson});
+    for (const sources of [
+      [],
+      [{url: 'data:text/plain,payload', title: 'Source'}],
+      [{url: 'https://bad:secret@example.org', title: 'Source'}],
+      [{url: 'https://127.0.0.1', title: 'Source'}],
+      [{url: 'https://example.org', title: ''}],
+    ]) {
+      requestJson.mockResolvedValueOnce({...reply, sources});
+      await expect(search('CGM research', signal)).rejects.toThrow();
+    }
+    expect(requestJson).toHaveBeenCalledTimes(5);
+  });
+});

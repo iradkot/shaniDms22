@@ -178,3 +178,43 @@ errors. A failed connection check does not delete or replace the saved key.
 
 References: [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
 and [OpenAI error codes](https://developers.openai.com/api/docs/guides/error-codes).
+
+## Optional public web search in chat
+
+Deploy the updated `shaniApi` for both mobile and web. The selected model in
+`ALLOWED_LLM_MODELS` and the user's vaulted OpenAI project must support
+[Responses web search](https://developers.openai.com/api/docs/guides/tools-web-search).
+A successful ordinary AI connection check does not prove web search access.
+
+The authenticated `POST /v1/llm/search` route requires AI consent. Its entire
+request body is `{"version":1,"provider":"openai","model":"APP_MODEL","query":"CGM research"}`.
+The app presents the exact public keywords for confirmation. The server checks
+the query again and sends an independent Responses request without chat history,
+patient data fields or app tools. The filter cannot identify every personal name.
+Review the query before approving. Public search can incur provider fees.
+
+A successful reply contains the same version, provider and model plus `text`
+and ordered `sources` with HTTPS URLs from the provider's citation annotations.
+Uncited results and incomplete searches fail. With an older function, unsupported
+model or unavailable search, the chat must indicate that it could not verify
+online information. The connection test never triggers a search.
+
+## Optional public JSON sources
+
+Deploy the same updated `shaniApi` for `POST /v1/llm/public-json`. No extra
+API keys or database migration are needed. The app keeps up to four fixed
+public HTTPS URLs per account and workspace. A user must save a source before
+the model can select it by ID. Only the source label and ID enter the planner.
+
+The server receives `{version: 1, url}`, checks AI consent and makes an
+anonymous GET with a pinned public address. It rejects redirects, private
+addresses, credentials, queries and non-JSON content. Responses are limited to
+48 KiB and eight seconds. The filtered result may be partial. Never register
+a private URL or put credentials in a path. The filter is a backstop for
+common sensitive fields, not a guarantee that arbitrary data is anonymous.
+
+For staging, use a disposable signed-in account and a public JSON fixture.
+Verify rejection after consent withdrawal, removal of the saved URL, and
+that a failed request is described as unavailable. Verify web search separately
+with a public question and check the source links. Both optional reads require
+the new server routes. Basic chat uses the existing chat route.

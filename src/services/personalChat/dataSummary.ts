@@ -1,0 +1,208 @@
+import {formatISO} from 'date-fns';
+import {
+  finiteSum,
+  explicitEstimatedTotal,
+  type DailyOverview,
+  type DailyOverviewPeriod,
+  type DailyInsulinSummary,
+} from '../../modules/dailyOverview';
+import {roundTo} from '../../modules/shared/roundTo';
+import {
+  buildElapsedGlucoseSummary,
+  buildTrendsDescriptiveSummary,
+  DEFAULT_DAILY_CGM_INTERVAL_MS as cadence,
+  isDailyGlucoseValue,
+  type TrendsGlucoseSample,
+  type TrendsRangeThresholds,
+} from '../../modules/trends';
+import {
+  deduplicateInsulinRecords,
+  getFinalizedRecordedBolus,
+  getInsulinStartMs,
+  parseInsulinNumber,
+} from '../insulin/recordedInsulin';
+
+const rounded = (amount: number | undefined) =>
+  amount === undefined ? undefined : roundTo(amount, 3);
+
+function insulinFacts(summary: DailyInsulinSummary) {
+  if (summary.quality === 'unavailable') {
+    return {quality: summary.quality};
+  }
+  return {
+    quality: summary.quality,
+    recordedBasalUnits: rounded(summary.basalUnits),
+    bolusUnits: rounded(summary.bolusUnits),
+    // Never round incomplete coverage up to 100%.
+    basalCoveragePercent:
+      Math.floor((summary.basalCoveragePercent ?? 100) * 100) / 100,
+    totalUnits:
+      summary.quality === 'available' ? summary.totalUnits : undefined,
+    estimatedBasalUnits: rounded(summary.estimatedBasalUnits),
+    estimatedTotalUnits: rounded(summary.estimatedTotalUnits),
+  };
+}
+
+function treatmentFacts(
+  treatments: readonly Record<string, unknown>[],
+  window: DailyOverviewPeriod,
+  observedAtMs: number,
+) {
+  return deduplicateInsulinRecords(treatments)
+    .flatMap(row => {
+      const at = getInsulinStartMs(row);
+      if (
+        row.deleted === true ||
+        row.isValid === false ||
+        row.mutable === true ||
+        row.isMutable === true ||
+        !Number.isFinite(at) ||
+        at < window.startMs ||
+        at >= window.endMs ||
+        at > observedAtMs
+      ) {
+        return [];
+      }
+      const carbs = parseInsulinNumber(row.carbs);
+      const bolus = getFinalizedRecordedBolus(row, observedAtMs);
+      if (!carbs && !bolus) {
+        return [];
+      }
+      return [
+        {
+          at,
+          carbsGrams: carbs,
+          bolusUnits: rounded(bolus?.units),
+          ...(bolus && bolus.endMs > at
+            ? {bolusEnds: formatISO(bolus.endMs)}
+            : {}),
+        },
+      ];
+    })
+    .sort((a, b) => a.at - b.at);
+}
+
+function hourlyGlucose(
+  samples: readonly TrendsGlucoseSample[],
+  window: DailyOverviewPeriod,
+  thresholds: TrendsRangeThresholds,
+) {
+  const hours = [];
+  const hour = 3_600_000;
+  const accepted = samples.filter(row => isDailyGlucoseValue(row.valueMgDl));
+  // Include the UTC offset so both occurrences of a repeated local hour remain distinct.
+  for (let startMs = window.startMs; startMs < window.endMs; startMs += hour) {
+    const summary = buildTrendsDescriptiveSummary({
+      samples: accepted,
+      thresholds,
+      expectedSampleIntervalMs: cadence,
+      period: {startMs, endMs: Math.min(startMs + hour, window.endMs)},
+    });
+    if (summary.sampleSet.validSampleCount > 0) {
+      hours.push({
+        from: formatISO(startMs),
+        count: summary.sampleSet.validSampleCount,
+        mean: summary.meanGlucoseMgDl,
+        min: summary.minimumGlucoseMgDl,
+        max: summary.maximumGlucoseMgDl,
+      });
+    }
+  }
+  return hours;
+}
+
+export function chatDay(input: {
+  readonly daily: DailyOverview;
+  readonly window: DailyOverviewPeriod;
+  readonly glucoseSamples: readonly TrendsGlucoseSample[];
+  readonly glucoseReadFailed: boolean;
+  readonly treatments: readonly Record<string, unknown>[] | undefined;
+  readonly observedAtMs: number;
+  readonly includeEvents: boolean;
+}) {
+  const {daily, window, treatments, observedAtMs, includeEvents} = input;
+  const events = treatments && treatmentFacts(treatments, window, observedAtMs);
+  const loggedCarbs = events?.filter(event => event.carbsGrams !== undefined);
+  return {
+    date: formatISO(window.startMs, {representation: 'date'}),
+    ...(daily.isPartialDay && {partialDay: true}),
+    glucoseMgDl: {
+      samples: daily.validSampleCount,
+      coveragePercent: daily.coveragePercent,
+      quality: input.glucoseReadFailed ? 'unavailable' : daily.coverageQuality,
+      ranges: daily.ranges,
+      mean: daily.meanGlucoseMgDl,
+      min: daily.minimumGlucoseMgDl,
+      max: daily.maximumGlucoseMgDl,
+      cvPercent: daily.coefficientOfVariationPercent,
+    },
+    insulin: insulinFacts(daily.insulinSummary),
+    loggedCarbsGrams: loggedCarbs?.length
+      ? rounded(loggedCarbs.reduce((sum, row) => sum + row.carbsGrams!, 0))
+      : undefined,
+    ...(includeEvents
+      ? {
+          hourlyGlucoseMgDl: hourlyGlucose(
+            input.glucoseSamples,
+            window,
+            daily.thresholds,
+          ),
+          loggedEventsCount: events?.length,
+          loggedEvents: events
+            ?.slice(0, 80)
+            .map(row => ({...row, at: formatISO(row.at)})),
+          ...(events && events.length > 80 ? {eventsTruncated: true} : {}),
+        }
+      : {}),
+  };
+}
+
+/** Weight ranges by observed time. Only report totals covering every requested day. */
+export function chatPeriod(
+  days: readonly ReturnType<typeof chatDay>[],
+  insulin: readonly DailyInsulinSummary[],
+  samples: readonly TrendsGlucoseSample[],
+  period: DailyOverviewPeriod,
+  thresholds: TrendsRangeThresholds,
+) {
+  const input = {
+    samples: samples.filter(sample => isDailyGlucoseValue(sample.valueMgDl)),
+    period,
+    thresholds,
+    expectedSampleIntervalMs: cadence,
+  };
+  const elapsed = buildElapsedGlucoseSummary(input);
+  const glucose = buildTrendsDescriptiveSummary(input);
+  const sum = (values: readonly (number | undefined)[]) =>
+    values.every((value): value is number => value !== undefined)
+      ? rounded(values.reduce((total, value) => total + value, 0))
+      : undefined;
+  // Sum the unrounded amounts. Rounding each day's total first accumulates
+  // error, especially for deliveries spanning two days.
+  const total = (day: DailyInsulinSummary) =>
+    day.quality === 'available'
+      ? finiteSum(day.basalUnits, day.bolusUnits)
+      : undefined;
+  const totalUnits = sum(insulin.map(total));
+  return {
+    glucoseMgDl: {
+      mean: glucose.meanGlucoseMgDl,
+      ranges: elapsed.ranges,
+      coveragePercent: elapsed.coveragePercent,
+      quality: elapsed.coverageQuality,
+    },
+    insulin: {
+      totalUnits,
+      estimatedTotalUnits:
+        totalUnits === undefined
+          ? sum(insulin.map(day => total(day) ?? explicitEstimatedTotal(day)))
+          : undefined,
+      bolusUnits: sum(
+        insulin.map(day =>
+          day.quality === 'unavailable' ? undefined : day.bolusUnits,
+        ),
+      ),
+    },
+    loggedCarbsGrams: sum(days.map(day => day.loggedCarbsGrams)),
+  };
+}

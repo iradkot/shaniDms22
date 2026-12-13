@@ -1,0 +1,243 @@
+import React from 'react';
+import {Linking, Modal, Platform, StyleSheet, Text} from 'react-native';
+import renderer, {act} from 'react-test-renderer';
+import Clipboard from '@react-native-clipboard/clipboard';
+import {PersonalChat} from 'app/product/ai/PersonalChat';
+import type {AiAnalystModuleRuntime} from 'app/product/ai/runtime';
+import {pilotAiNotice} from 'app/modules/releaseSafety/policy';
+
+jest.mock('@react-native-clipboard/clipboard', () => ({
+  __esModule: true,
+  default: {setString: jest.fn()},
+}));
+
+const fixture = (
+  overrides: Partial<AiAnalystModuleRuntime['snapshot']> = {},
+): AiAnalystModuleRuntime => ({
+  snapshot: {
+    availability: 'ready',
+    surface: {kind: 'landing'},
+    activeSpecialist: 'general-chat',
+    visibleContext: undefined,
+    messages: [],
+    draft: '',
+    busy: false,
+    progress: '',
+    error: undefined,
+    history: [],
+    historyBusy: false,
+    patientMemory: {
+      enabled: true,
+      instructions: '',
+      feedbackCount: 0,
+      questionCount: 0,
+    },
+    ...overrides,
+  },
+  setDraft: jest.fn(),
+  start: jest.fn(async () => undefined),
+  send: jest.fn(async () => undefined),
+  sendQuestion: jest.fn(async () => undefined),
+  retry: jest.fn(async () => undefined),
+  cancel: jest.fn(),
+  openLanding: jest.fn(),
+  openHistory: jest.fn(async () => undefined),
+  openHistoryDetail: jest.fn(),
+  resumeConversation: jest.fn(async () => undefined),
+  deleteConversation: jest.fn(async () => undefined),
+  clearHistory: jest.fn(async () => undefined),
+  openSettings: jest.fn(),
+  saveFeedback: jest.fn(async () => undefined),
+  savePatientMemory: jest.fn(async () => undefined),
+  clearPatientMemory: jest.fn(async () => undefined),
+});
+
+describe('PersonalChat', () => {
+  let tree: renderer.ReactTestRenderer;
+  const find = (testID: string) => tree.root.findByProps({testID});
+  const press = (testID: string) =>
+    act(() => {
+      find(testID).props.onPress();
+    });
+  const absent = (testID: string) =>
+    expect(tree.root.findAllByProps({testID})).toHaveLength(0);
+  const previousChannel = globalThis.__SHANI_RELEASE_CHANNEL__;
+  beforeEach(() => {
+    globalThis.__SHANI_RELEASE_CHANNEL__ = 'pilot';
+  });
+  afterEach(() => {
+    act(() => tree.unmount());
+    globalThis.__SHANI_RELEASE_CHANNEL__ = previousChannel;
+    jest.restoreAllMocks();
+  });
+
+  it('opens an empty Hebrew composer with two starter questions and no automatic requests', () => {
+    const runtime = fixture();
+    act(() => {
+      tree = renderer.create(
+        <PersonalChat
+          locale="he"
+          runtime={runtime}
+          onOpenReports={jest.fn()}
+        />,
+      );
+    });
+    expect(runtime.send).not.toHaveBeenCalled();
+    expect(runtime.sendQuestion).not.toHaveBeenCalled();
+    expect(
+      tree.root
+        .findAllByType(Text)
+        .filter(item => item.props.children === pilotAiNotice('he')),
+    ).toHaveLength(1);
+    const input = find('ai-composer-input').props;
+    expect(StyleSheet.flatten(input.style).writingDirection).toBe('rtl');
+    expect(input.multiline).toBe(true);
+    expect(input.maxLength).toBe(8000);
+    expect(find('ai-send').props.disabled).toBe(true);
+    expect(find('ai-chat-starter-1').props.accessibilityLabel).toContain(
+      'בטווח',
+    );
+    absent('ai-chat-starter-2');
+    absent('ai-patient-memory');
+    press('ai-chat-starter-0');
+    expect(runtime.sendQuestion).toHaveBeenCalledWith(
+      expect.stringContaining('אינסולין'),
+    );
+    press('ai-new-chat');
+    press('ai-history-open');
+    expect(runtime.openLanding).toHaveBeenCalled();
+    expect(runtime.openHistory).toHaveBeenCalled();
+  });
+
+  it('keeps previous reports, AI settings, data sources and memory behind one menu', () => {
+    const runtime = fixture({visibleContext: 'Recorded data'});
+    const reports = jest.fn();
+    const sources = jest.fn();
+    act(() => {
+      tree = renderer.create(
+        <PersonalChat
+          locale="en"
+          runtime={runtime}
+          onOpenReports={reports}
+          onManageSources={sources}
+        />,
+      );
+    });
+    press('ai-chat-more');
+    find('ai-patient-memory');
+    absent('ai-visible-context');
+    press('ai-context-toggle');
+    expect(find('ai-visible-context').props.children).toBe('Recorded data');
+    press('ai-chat-reports');
+    expect(reports).toHaveBeenCalled();
+    press('ai-chat-more');
+    press('ai-open-settings-from-landing');
+    expect(runtime.openSettings).toHaveBeenCalled();
+    press('ai-chat-more');
+    press('ai-chat-sources');
+    if (Platform.OS === 'ios') {
+      expect(sources).not.toHaveBeenCalled();
+      act(() => tree.root.findByType(Modal).props.onDismiss());
+    }
+    expect(sources).toHaveBeenCalledTimes(1);
+  });
+
+  it('submits the draft, exposes accessible stop and retry, then restores editing', () => {
+    const draft = fixture({draft: 'Yesterday?'});
+    const render = (runtime: AiAnalystModuleRuntime) => (
+      <PersonalChat locale="en" runtime={runtime} onOpenReports={jest.fn()} />
+    );
+    act(() => {
+      tree = renderer.create(render(draft));
+    });
+    find('ai-composer-input').props.onChangeText('Yesterday?');
+    expect(draft.setDraft).toHaveBeenCalledWith('Yesterday?');
+    press('ai-send');
+    expect(draft.send).toHaveBeenCalledTimes(1);
+    const pending = fixture({busy: true, progress: 'Reading history…'});
+    act(() => tree.update(render(pending)));
+    expect(find('ai-chat-progress').props.accessibilityLiveRegion).toBe(
+      'polite',
+    );
+    expect(find('ai-composer-input').props.readOnly).toBe(true);
+    absent('ai-send');
+    press('ai-cancel');
+    expect(pending.cancel).toHaveBeenCalledTimes(1);
+    const failed = fixture({error: 'Try again', draft: 'Yesterday?'});
+    act(() => tree.update(render(failed)));
+    expect(find('ai-composer-input').props.readOnly).toBe(false);
+    expect(find('ai-composer-input').props.value).toBe('Yesterday?');
+    press('ai-retry');
+    expect(failed.retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('only opens verified HTTPS citations, copies the answer on demand and records feedback', async () => {
+    const url = 'https://example.org/overview';
+    const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    const content = '**Summary** [1] [2] [3] [4]\n- recorded values';
+    const runtime = fixture({
+      messages: [
+        {role: 'user', content: 'Show the source'},
+        {
+          role: 'assistant',
+          content,
+          sources: [
+            {title: 'Overview', url},
+            {title: 'Private', url: 'https://localhost/forbidden'},
+            {title: 'Untrusted', url: 'file:///not-allowed'},
+          ],
+        },
+      ],
+    });
+    act(() => {
+      tree = renderer.create(
+        <PersonalChat
+          locale="en"
+          runtime={runtime}
+          onOpenReports={jest.fn()}
+        />,
+      );
+    });
+    expect(open).not.toHaveBeenCalled();
+    absent('ai-source-1');
+    absent('ai-source-2');
+    const inline = tree.root
+      .findAllByType(Text)
+      .filter(node => node.props.accessibilityRole === 'link');
+    expect(inline).toHaveLength(1);
+    act(() => inline[0]!.props.onPress());
+    press('ai-source-0');
+    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledWith(url);
+    await act(async () => {
+      await find('ai-chat-copy-1').props.onPress();
+    });
+    expect(Clipboard.setString).toHaveBeenCalledWith(content);
+    press('ai-chat-helpful-1');
+    expect(runtime.saveFeedback).toHaveBeenCalledWith({
+      messageIndex: 1,
+      rating: 'helpful',
+      reasons: [],
+    });
+  });
+
+  it.each(['disabled', 'missing-credentials'] as const)(
+    'offers setup instead of a dead composer for %s',
+    availability => {
+      const runtime = fixture({availability});
+      act(() => {
+        tree = renderer.create(
+          <PersonalChat
+            locale="en"
+            runtime={runtime}
+            onOpenReports={jest.fn()}
+          />,
+        );
+      });
+      absent('ai-composer-input');
+      absent('ai-chat-starter-0');
+      press('ai-open-settings');
+      expect(runtime.openSettings).toHaveBeenCalled();
+    },
+  );
+});

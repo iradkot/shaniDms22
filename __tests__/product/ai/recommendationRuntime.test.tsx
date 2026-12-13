@@ -1204,3 +1204,96 @@ describe('pilot recommendation execution boundary shared by native and browser',
     expect(chat).not.toHaveBeenCalled();
   });
 });
+
+describe('personal chat across platforms', () => {
+  beforeEach(() => {globalThis.__SHANI_RELEASE_CHANNEL__ = 'pilot';});
+  const plan = JSON.stringify({reads:[]});
+  const searchPlan = JSON.stringify({reads:[],webQuery:'CGM terminology'});
+  const sources = [{title:'Example',url:'https://example.org/public'}];
+  const question='What does this term mean?';
+
+  it('waits for a message, resumes a chat and removes its learned questions on deletion',async()=>{
+    const {ports,chat,loadEvidence}=fixtures();
+    const h=await mount(ports);
+    expect(h.runtime.snapshot.personalChat).toBe(true);
+    expect(chat).not.toHaveBeenCalled();
+    chat.mockResolvedValueOnce(plan).mockResolvedValueOnce('Example.');
+    act(()=>h.runtime.setDraft(question));
+    await act(async()=>h.runtime.send());
+    const id=h.runtime.snapshot.history[0]!.id;
+    expect(h.runtime.snapshot.messages[0]?.content).toBe(question);
+    expect(h.runtime.snapshot.patientMemory?.questionCount).toBe(1);
+    act(()=>h.runtime.openLanding());
+    await act(async()=>h.runtime.resumeConversation(id));
+    expect(h.runtime.snapshot.personalChat).toBe(true);
+    chat.mockResolvedValueOnce(plan).mockResolvedValueOnce('Short example.');
+    await act(async()=>h.runtime.sendQuestion!('Shorter please.'));
+    expect(h.runtime.snapshot.messages).toHaveLength(4);
+    expect(h.runtime.snapshot.history).toHaveLength(1);
+    expect(loadEvidence).not.toHaveBeenCalled();
+    await act(async()=>h.runtime.deleteConversation(id));
+    expect(h.runtime.snapshot.history).toHaveLength(0);
+    expect(h.runtime.snapshot.patientMemory?.questionCount).toBe(0);
+  });
+
+  it('restores a failed or cancelled first question for retry with no duplicates',async()=>{
+    const {ports,chat}=fixtures();
+    const h=await mount(ports);
+    chat.mockRejectedValueOnce(new Error('Private error'));
+    await act(async()=>h.runtime.sendQuestion!(question));
+    expect(h.runtime.snapshot.draft).toBe(question);
+    expect(h.runtime.snapshot.error).not.toContain('Private');
+    chat.mockImplementationOnce(()=>new Promise(()=>undefined));
+    let pending!:Promise<void>;
+    await act(async()=>{pending=h.runtime.retry();});
+    expect(h.runtime.snapshot.busy).toBe(true);
+    await act(async()=>{h.runtime.cancel();await pending;});
+    expect(h.runtime.snapshot.draft).toBe(question);
+    expect(h.runtime.snapshot.messages).toHaveLength(0);
+    chat.mockResolvedValueOnce(plan).mockResolvedValueOnce('Answer.');
+    await act(async()=>h.runtime.retry());
+    expect(h.runtime.snapshot.messages).toHaveLength(2);
+  });
+
+  it('requires the exact pending approval and restores source links from history',async()=>{
+    const {ports,chat}=fixtures();
+    const search=jest.fn(async()=>({text:'Web evidence',sources}));
+    const h=await mount({...ports,chatTools:{search}});
+    chat.mockResolvedValueOnce(searchPlan).mockResolvedValueOnce('Answer [1].');
+    let pending!:Promise<void>;
+    await act(async()=>{pending=h.runtime.sendQuestion!(question);});
+    expect(h.runtime.snapshot.searchQuery).toEqual('CGM terminology');
+    expect(search).not.toHaveBeenCalled();
+    await act(async()=>{h.runtime.confirmSearch!(true);await pending;});
+    expect(h.runtime.snapshot.searchQuery).toBeUndefined();
+    expect(h.runtime.snapshot.messages[1]?.sources).toEqual(sources);
+    const id=h.runtime.snapshot.history[0]!.id;
+    act(()=>h.runtime.openLanding());
+    await act(async()=>h.runtime.resumeConversation(id));
+    expect(h.runtime.snapshot.messages[1]?.sources).toEqual(sources);
+    expect(search).toHaveBeenCalledTimes(1);
+  });
+
+  it('scopes all custom sources and invalidates a stale confirmation even after switching back',async()=>{
+    const {ports,chat}=fixtures();
+    const search=jest.fn(async()=>({text:'Web evidence',sources}));
+    const input={...ports,chatTools:{search}};
+    const h=await mount(input);
+    const endpoint={name:'Weather',id:'weather',url:'https://example.org/weather'};
+    await act(async()=>h.runtime.saveChatSources!([endpoint],true));
+    chat.mockResolvedValueOnce(searchPlan);
+    let pending!:Promise<void>;
+    await act(async()=>{pending=h.runtime.sendQuestion!(question);});
+    const stale=h.runtime;
+    expect(stale.snapshot.searchQuery).toBeDefined();
+    await h.update({...input,scopeId:'patient-b/workspace-a'});
+    expect(h.runtime.snapshot.chatSources?.endpoints).toEqual([]);
+    expect(h.runtime.snapshot.searchQuery).toBeUndefined();
+    await h.update(input);
+    expect(h.runtime.snapshot.chatSources?.endpoints).toEqual([endpoint]);
+    await act(async()=>{stale.confirmSearch!(true);await pending;await stale.sendQuestion!('Late callback');});
+    expect(search).not.toHaveBeenCalled();
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(h.runtime.snapshot.history).toEqual([]);
+  });
+});

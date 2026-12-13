@@ -17,6 +17,8 @@ import {
 } from '../../modules/ai';
 import {ProductPage, productUiTokens} from '../ui';
 import type {AiAnalystModuleRuntime} from './runtime';
+import {ChatScreen} from './ChatScreen';
+import {PersonalChatSources} from './PersonalChatMessage';
 import {RecommendationLanding} from './RecommendationLanding';
 import {getReleaseSafetyPolicy, pilotAiNotice} from '../../modules/releaseSafety/policy';
 import {
@@ -49,7 +51,7 @@ const COPY = {
     openSettings: 'Open AI settings',
     context: 'What this recommendation is based on',
     recommendationTitle: 'Your recommendation',
-    newConversation: 'Recommendations',
+    newConversation: 'New chat',
     placeholder: 'Ask about your data…',
     send: 'Send',
     attach: 'Add meal photo',
@@ -87,7 +89,7 @@ const COPY = {
     openSettings: 'פתיחת הגדרות AI',
     context: 'על מה ההמלצה מבוססת',
     recommendationTitle: 'ההמלצה שלכם',
-    newConversation: 'המלצות',
+    newConversation: 'שיחה חדשה',
     placeholder: 'אפשר לשאול על הנתונים…',
     send: 'שליחה',
     attach: 'הוספת תמונת ארוחה',
@@ -142,6 +144,7 @@ const MessageBubble = ({
       <Text selectable style={[styles.messageText, rtl && styles.rtlText]}>
         {message.content}
       </Text>
+      <PersonalChatSources locale={locale} sources={message.sources} />
       {message.role === 'assistant' && runtime && messageIndex !== undefined ? (
         <RecommendationFeedbackControl
           key={runtime.snapshot.recommendationContextKey}
@@ -493,6 +496,7 @@ export const AiAnalystModuleView = ({
 
   useEffect(() => {
     if (
+      !runtime.sendQuestion &&
       runtime.snapshot.availability === 'missing-credentials' &&
       !settingsRedirected.current
     ) {
@@ -520,6 +524,10 @@ export const AiAnalystModuleView = ({
     );
   }, [focus, initialSpecialist, launchIdentity, locale, runtime]);
 
+  if (runtime.sendQuestion && (runtime.snapshot.personalChat ||
+      runtime.snapshot.surface.kind === 'landing' || runtime.snapshot.availability !== 'ready')) {
+    return <ChatScreen key={runtime.snapshot.recommendationContextKey} locale={locale} runtime={runtime} focus={focus} />;
+  }
   if (runtime.snapshot.availability !== 'ready') {
     return <Unavailable locale={locale} runtime={runtime} />;
   }

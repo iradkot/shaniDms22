@@ -1,3 +1,4 @@
+import type {ChatEndpoint} from '../../services/personalChat/external';
 import type {
   AiConversationFocus,
   AiConversationMessage,
@@ -21,6 +22,12 @@ export type AiAnalystSurface =
   | {readonly kind: 'history-detail'; readonly conversationId: string};
 
 export interface AiAnalystModuleSnapshot {
+  readonly personalChat?: boolean;
+  readonly searchQuery?: string;
+  readonly chatSources?: {
+    endpoints: readonly ChatEndpoint[];
+    webEnabled: boolean;
+  };
   readonly recommendationContextKey?: string;
   readonly messageFeedback?: Readonly<Record<number, AiRecommendationFeedback>>;
   readonly patientMemory?: AiPatientMemorySnapshot;
@@ -70,6 +77,12 @@ export interface AiAnalystModuleRuntime {
     readonly focus?: AiConversationFocus;
   }): Promise<void>;
   send(): Promise<void>;
+  sendQuestion?(question: string): Promise<void>;
+  confirmSearch?(approved: boolean): void;
+  saveChatSources?(
+    endpoints: readonly ChatEndpoint[],
+    webEnabled: boolean,
+  ): Promise<void>;
   retry(): Promise<void>;
   cancel(): void;
   openLanding(): void;

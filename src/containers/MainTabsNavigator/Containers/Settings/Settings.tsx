@@ -603,7 +603,7 @@ const Settings: React.FC = () => {
             key: 'showSportTracking', testID: E2E_TEST_IDS.settings.toggleSportTab},
           {icon: 'notification', label: tr(language, 'settings.tabNotifications'),
             key: 'showNotifications', testID: E2E_TEST_IDS.settings.toggleNotificationsTab},
-          {icon: 'smart-toy', label: language === 'he' ? 'המלצות AI' : 'AI recommendations',
+          {icon: 'smart-toy', label: language === 'he' ? 'צ׳אט AI' : 'AI chat',
             key: 'showAiAnalyst', testID: E2E_TEST_IDS.settings.toggleAiAnalystTab},
         ] as const).map(tab => {
           const Icon = tab.icon === 'notification' ? ADIcon : MaterialIcons;

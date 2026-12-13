@@ -240,3 +240,31 @@ IOB/COB patterns:
 5. Add provider interface + `OpenAIProvider` implementation.
 6. Wire chat + briefing to provider calls.
 7. Add tests (context builder + provider request formatting stubs).
+
+## Personal chat
+
+The AI destination opens a conversation without launching a model request.
+Reports remain available from the overflow menu. The shared chat runtime
+uses the existing account and workspace memory store, conversation retention,
+cancellation, feedback, and output checks. Personalization selects recent
+user messages, related older questions, expressed preferences, and ratings.
+It can be disabled or cleared independently of conversation history. This is
+local retrieval, with no model training. A thread uses its own recent messages
+even when cross-thread personalization is disabled.
+
+The initial structured plan can select up to four read-only operations. A
+single refinement can request more local evidence, capped at five reads total.
+After public content enters the answer no further tools are available.
+Calendar summaries cover up to 31 days per read. A day can include hourly CGM
+and a bounded timeline of logged carbs and delivered boluses. Daily Overview
+calculations distinguish complete, estimated, partial and missing insulin.
+The native adapter also exposes bounded historical pattern, event, meal,
+settings and comparison utilities. This chat is retrospective in all builds.
+It cannot write treatments or change Loop settings.
+
+For the synthetic preview start Vite and open
+`/ai-recommendations-preview.html?chat=1&locale=he`. Set `AI_PREVIEW_URL` to
+the preview HTML URL without query parameters and run
+`node scripts/check-personal-chat-mobile.cjs` with Playwright and Chrome
+available. The preview does not use a patient account, live data or an API key.
+See [backend deployment](BACKEND_DEPLOYMENT.md) for optional network tools.

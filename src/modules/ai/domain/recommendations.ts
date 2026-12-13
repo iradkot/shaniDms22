@@ -1,7 +1,7 @@
 import type {AiConversationFocus, AiLocale} from './types';
 
 export interface AiRecommendationRequest {
-  readonly kind: 'now' | 'meal' | 'weekly' | 'monthly' | 'guided';
+  readonly kind: 'chat' | 'now' | 'meal' | 'weekly' | 'monthly' | 'guided';
   readonly horizon?: 'weekly' | 'monthly';
   readonly mealSize?: 'small' | 'medium' | 'large';
   readonly focus?: 'food' | 'routine' | 'care-team';

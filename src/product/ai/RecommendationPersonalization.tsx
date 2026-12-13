@@ -15,7 +15,7 @@ const COPY = {
     memoryLabel: 'הנחיות אישיות',
     memoryPlaceholder: 'למשל: אני צמחוני, מעדיף תשובות קצרות ועובד במשמרות',
     memoryHint:
-      'נשמר במכשיר ובסביבת העבודה הזו. מידע רלוונטי נשלח ל־AI להתאמת ההמלצות. אפשר לערוך או לנקות בכל רגע.',
+      'כשהזיכרון פעיל, שאלות קודמות, העדפות ומשוב מהמכשיר הזה נשלחים ל־AI לפי הצורך. כיבוי הזיכרון לא מוחק את היסטוריית השיחות.',
     save: 'שמירת העדפות',
     clear: 'ניקוי הזיכרון האישי',
     saved: 'נשמר',
@@ -50,7 +50,7 @@ const COPY = {
     memoryPlaceholder:
       'For example: I am vegetarian, prefer short answers, and work shifts',
     memoryHint:
-      'Saved on this device for this Workspace. Relevant details are sent to the AI to personalize recommendations. Edit or clear anytime.',
+      'When memory is on, relevant past questions, preferences and feedback from this Workspace on this device are shared with AI. Turning it off keeps your chat history.',
     save: 'Save preferences',
     clear: 'Clear personal memory',
     saved: 'Saved',
@@ -173,7 +173,7 @@ export const PatientMemoryControl = ({
             accessibilityLabel={copy.memoryLabel}
             editable={!busy}
             multiline
-            maxLength={1000}
+            maxLength={3000}
             value={instructions}
             onChangeText={value => {
               setInstructions(value);
@@ -186,6 +186,7 @@ export const PatientMemoryControl = ({
           />
           <Text style={[styles.hint, rtl && styles.rtl]}>
             {copy.memoryHint}
+            {memory ? '\n' + (rtl ? `בזיכרון יש ${memory.questionCount} הודעות שלך ו־${memory.feedbackCount} משובים.` : `Memory includes ${memory.questionCount} of your messages and ${memory.feedbackCount} ratings.`) : ''}
           </Text>
           <View style={[styles.actions, rtl && styles.reverse]}>
             <RecommendationButton

@@ -1,3 +1,6 @@
+import {createBrowserChatData} from './browserChatData';
+import type {ChatData} from '../../../services/personalChat/data';
+import type {BrowserNightscoutClient} from '../nightscout';
 import type {
   AiConversationFocus,
   AiLocale,
@@ -35,6 +38,7 @@ export interface BrowserAiEvidenceRequest {
 }
 
 export interface BrowserAiEvidenceProvider {
+  readonly chatData?: ChatData;
   loadVisibleContext(request: BrowserAiEvidenceRequest): Promise<string>;
   loadEvidence?(request: BrowserAiEvidenceRequest): Promise<BrowserAiEvidenceBundle>;
   /** The provider belongs to one source revision, including while a model call is pending. */
@@ -47,6 +51,7 @@ export interface BrowserAiEvidenceBundle {
 }
 
 interface EvidenceClient {
+  readonly readBasalProfileHistory?: BrowserNightscoutClient['readBasalProfileHistory'];
   readonly assertCurrentSource?: () => void;
   readEntries(
     startMs: number,
@@ -401,6 +406,7 @@ export const createBrowserAiEvidenceProvider = (input: {
   };
   return {
     assertCurrentSource,
+    chatData: createBrowserChatData({client: input.client, thresholds, assertCurrentSource, now}),
     loadEvidence,
     loadVisibleContext: async request => (await loadEvidence(request)).text,
   };

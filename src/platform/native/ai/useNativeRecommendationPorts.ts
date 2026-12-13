@@ -1,5 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {useSyncExternalStore} from 'react';
+import {glucoseRangeThresholds} from '../../../modules/settings';
+import {useGlucoseSettings} from '../../../contexts/GlucoseSettingsContext';
+import {createNativeChatSearch} from './nativeChatSearch';
+import {createNativeChatInsights} from './nativeChatInsights';
+import {createNativeChatData} from './nativeChatData';
+import {createNativeChatEndpointReader} from './nativeChatEndpointReader';
 import {
   getNightscoutConfigurationRevision,
   subscribeNightscoutConfiguration,
@@ -34,6 +40,7 @@ export function useNativeRecommendationPorts(
   locale: 'he' | 'en',
 ): RecommendationRuntimePorts {
   const {settings} = useAiSettings();
+  const {settings: glucoseSettings} = useGlucoseSettings();
   const configurationRevision = useSyncExternalStore(
     subscribeNightscoutConfiguration,
     getNightscoutConfigurationRevision,
@@ -50,6 +57,19 @@ export function useNativeRecommendationPorts(
       ? aiWorkspaceStorageKey('recommendations', workspace)
       : null,
     storage: AsyncStorage,
+    chatTools: workspace
+      ? {
+          data: createNativeChatData(
+            workspace,
+            assertCurrentSource,
+            glucoseRangeThresholds(glucoseSettings),
+          ),
+          insights: createNativeChatInsights(workspace, assertCurrentSource),
+          search: createNativeChatSearch(settings, workspace.productUserId),
+          external: createNativeChatEndpointReader(workspace.productUserId),
+          assertCurrentSource,
+        }
+      : {},
     ...(workspace === null ? {} : {accountScope: workspace}),
     chat: async (messages, signal) => {
       assertCurrentSource();
@@ -58,6 +78,7 @@ export function useNativeRecommendationPorts(
       }
       const result = await createLlmProvider(settings).sendChat({
         model: settings.openAiModel,
+        expectedUserId: workspace.productUserId,
         messages: [...messages],
         maxOutputTokens: 2500,
         abortSignal: signal,

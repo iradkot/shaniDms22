@@ -30,6 +30,16 @@ import {
   isAiConversationAllowed,
   isRecommendationAllowed,
 } from '../../modules/releaseSafety/policy';
+import {
+  runPersonalChat,
+  type ChatTools,
+} from '../../services/personalChat/runPersonalChat';
+import {sanitizeChatEndpoints} from '../../services/personalChat/external';
+import {useSearchApproval} from './useSearchApproval';
+import {
+  aiConnectionErrorMessage,
+  getAiConnectionErrorCode,
+} from '../settings/aiConnectionFeedback';
 import type {LocalAccountWorkspaceScope} from '../../modules/privacy/localAccountCleanup';
 
 type Chat = Parameters<typeof runRecommendation>[0]['chat'];
@@ -51,6 +61,7 @@ export interface RecommendationRuntimePorts {
     getAllKeys?(): Promise<readonly string[]>;
   };
   readonly chat: Chat;
+  readonly chatTools?: ChatTools;
   readonly loadEvidence: (
     input: AiRecommendationStart,
     signal: AbortSignal,
@@ -137,7 +148,9 @@ export function useRecommendationRuntime(
   base: AiAnalystModuleRuntime,
   ports: RecommendationRuntimePorts,
 ): AiAnalystModuleRuntime {
-  const currentRecommendations = getReleaseSafetyPolicy().currentRecommendations;
+  const searchApproval = useSearchApproval();
+  const currentRecommendations =
+    getReleaseSafetyPolicy().currentRecommendations;
   const accountOwner = ports.accountScope?.productUserId;
   const accountWorkspace = ports.accountScope?.workspaceId;
   const store = useMemo(
@@ -147,12 +160,25 @@ export function useRecommendationRuntime(
         : createRecommendationMemoryStore({
             storage: ports.storage,
             scopeId: ports.scopeId,
-            ...(accountOwner === undefined || accountWorkspace === undefined ? {} : {
-              accountScope: {productUserId: accountOwner, workspaceId: accountWorkspace},
-            }),
-            ...(ports.legacyScopeId === undefined ? {} : {legacyScopeId: ports.legacyScopeId}),
+            ...(accountOwner === undefined || accountWorkspace === undefined
+              ? {}
+              : {
+                  accountScope: {
+                    productUserId: accountOwner,
+                    workspaceId: accountWorkspace,
+                  },
+                }),
+            ...(ports.legacyScopeId === undefined
+              ? {}
+              : {legacyScopeId: ports.legacyScopeId}),
           }),
-    [ports.scopeId, ports.storage, accountOwner, accountWorkspace, ports.legacyScopeId],
+    [
+      ports.scopeId,
+      ports.storage,
+      accountOwner,
+      accountWorkspace,
+      ports.legacyScopeId,
+    ],
   );
   const [memory, setMemory] = useState<RecommendationMemory>();
   const [memoryBusy, setMemoryBusy] = useState(false);
@@ -189,7 +215,11 @@ export function useRecommendationRuntime(
     pendingTurn.current = undefined;
     if (pending) {
       setSession(pending.previous ?? {...pending.pending, messages: []});
-      setDraft(pending.previous ? pending.question : '');
+      setDraft(
+        pending.previous || pending.pending.recommendation?.kind === 'chat'
+          ? pending.question
+          : '',
+      );
     }
     run.current += 1;
     controller.current?.abort();
@@ -277,6 +307,10 @@ export function useRecommendationRuntime(
     question: string,
     previous?: AiConversationSummary,
   ) => {
+    if (scope.current !== ports.scopeId) {
+      return;
+    }
+    const isChat = start.request.kind === 'chat';
     // Old navigation parameters, retries and saved callbacks use the same gate.
     if (!isRecommendationAllowed(start.request)) {
       cancel();
@@ -286,6 +320,10 @@ export function useRecommendationRuntime(
       setSurface({kind: 'landing'});
       setDraft('');
       setVisibleContext(undefined);
+      return;
+    }
+    if (!store && isChat) {
+      setError(storageError(start.locale));
       return;
     }
     if (
@@ -334,7 +372,11 @@ export function useRecommendationRuntime(
     setBusy(true);
     setError(undefined);
     setProgress(
-      start.locale === 'he'
+      isChat
+        ? start.locale === 'he'
+          ? 'בודק את השאלה…'
+          : 'Reading your question…'
+        : start.locale === 'he'
         ? 'מכין המלצה שמתאימה לכם…'
         : 'Preparing your recommendation…',
     );
@@ -368,6 +410,7 @@ export function useRecommendationRuntime(
                         .slice(-4)
                         .map(message => ({
                           text: message.content.slice(0, 1500),
+                          conversationId: item.id,
                           at: item.updatedAt,
                         })),
                     ),
@@ -384,68 +427,96 @@ export function useRecommendationRuntime(
       const patientContext = buildRecommendationPatientContext(
         patientMemory,
         start.locale,
+        isChat ? question : undefined,
       );
-      const loadedEvidence = await abortable(
-        ports.loadEvidence(start, abort.signal),
-        abort.signal,
-      );
-      if (!current()) {
-        return;
-      }
-      const evidence =
-        typeof loadedEvidence === 'string'
-          ? loadedEvidence
-          : loadedEvidence.text;
-      const currentFactsExpireAtMs =
-        typeof loadedEvidence === 'string'
-          ? undefined
-          : loadedEvidence.currentFactsExpireAtMs;
-      const assertEvidenceCurrent = () => {
-        if (
-          currentFactsExpireAtMs !== undefined &&
-          (!Number.isFinite(currentFactsExpireAtMs) ||
-            Date.now() >= currentFactsExpireAtMs)
-        ) {
-          const expired = new Error(
-            'Current evidence expired during recommendation.',
-          );
-          expired.name = 'CurrentEvidenceExpiredError';
-          throw expired;
+      const onProgress = (value: string) => {
+        if (current()) {
+          setProgress(value);
         }
       };
-      assertEvidenceCurrent();
-      const focus = createAiConversationLaunch({
-        specialist: pending.specialist,
-        locale: start.locale,
-        ...(start.focus ? {focus: start.focus} : {}),
-      }).visibleContext;
-      const factualContext = [focus, evidence].filter(Boolean).join('\n\n');
-      setVisibleContext(
-        [factualContext, patientContext].filter(Boolean).join('\n\n'),
-      );
-      const answer = await runRecommendation({
-        request: start.request,
-        locale: start.locale,
-        evidence: factualContext,
-        patientContext,
-        messages: pending.messages,
-        chat: async (messages, signal) => {
-          assertEvidenceCurrent();
-          const providerAnswer = await ports.chat(messages, signal);
-          assertEvidenceCurrent();
-          return providerAnswer;
-        },
-        signal: abort.signal,
-        onProgress: value => {
-          if (current()) {
-            setProgress(value);
+      let answer: string;
+      let sources: AiConversationSummary['messages'][number]['sources'];
+      if (isChat) {
+        const reply = await abortable(
+          runPersonalChat({
+            locale: start.locale,
+            patientContext,
+            messages: pending.messages,
+            chat: ports.chat,
+            tools: ports.chatTools ?? {},
+            endpoints: patientMemory.endpoints ?? [],
+            webEnabled: patientMemory.webEnabled !== false,
+            confirmSearch: query => searchApproval.ask(query, abort.signal),
+            signal: abort.signal,
+            onProgress,
+          }),
+          abort.signal,
+        );
+        if (!current()) {
+          return;
+        }
+        answer = reply.answer;
+        sources = reply.sources;
+        setVisibleContext(reply.visibleContext);
+      } else {
+        const loadedEvidence = await abortable(
+          ports.loadEvidence(start, abort.signal),
+          abort.signal,
+        );
+        if (!current()) {
+          return;
+        }
+        const evidence =
+          typeof loadedEvidence === 'string'
+            ? loadedEvidence
+            : loadedEvidence.text;
+        const currentFactsExpireAtMs =
+          typeof loadedEvidence === 'string'
+            ? undefined
+            : loadedEvidence.currentFactsExpireAtMs;
+        const assertEvidenceCurrent = () => {
+          if (
+            currentFactsExpireAtMs !== undefined &&
+            (!Number.isFinite(currentFactsExpireAtMs) ||
+              Date.now() >= currentFactsExpireAtMs)
+          ) {
+            const expired = new Error(
+              'Current evidence expired during recommendation.',
+            );
+            expired.name = 'CurrentEvidenceExpiredError';
+            throw expired;
           }
-        },
-      });
-      if (!current()) {
-        return;
+        };
+        assertEvidenceCurrent();
+        const focus = createAiConversationLaunch({
+          specialist: pending.specialist,
+          locale: start.locale,
+          ...(start.focus ? {focus: start.focus} : {}),
+        }).visibleContext;
+        const factualContext = [focus, evidence].filter(Boolean).join('\n\n');
+        setVisibleContext(
+          [factualContext, patientContext].filter(Boolean).join('\n\n'),
+        );
+        answer = await runRecommendation({
+          request: start.request,
+          locale: start.locale,
+          evidence: factualContext,
+          patientContext,
+          messages: pending.messages,
+          chat: async (messages, signal) => {
+            assertEvidenceCurrent();
+            const providerAnswer = await ports.chat(messages, signal);
+            assertEvidenceCurrent();
+            return providerAnswer;
+          },
+          signal: abort.signal,
+          onProgress,
+        });
+        if (!current()) {
+          return;
+        }
+        assertEvidenceCurrent();
       }
-      assertEvidenceCurrent();
       const complete: AiConversationSummary = {
         ...pending,
         updatedAt: Date.now(),
@@ -453,6 +524,7 @@ export function useRecommendationRuntime(
           ...pending.messages,
           {
             role: 'assistant',
+            ...(sources?.length ? {sources} : {}),
             content: guardAssistantOutput({
               text: answer,
               language: start.locale,
@@ -471,7 +543,10 @@ export function useRecommendationRuntime(
               ...value.conversations.filter(item => item.id !== complete.id),
             ],
             questions: value.enabled
-              ? [...value.questions, {text: question, at: Date.now()}]
+              ? [
+                  ...value.questions,
+                  {text: question, at: Date.now(), conversationId: complete.id},
+                ]
               : value.questions,
           })),
           abort.signal,
@@ -492,11 +567,22 @@ export function useRecommendationRuntime(
     } catch (caught) {
       if (scope.current === identity && run.current === runId) {
         setSession(previous ?? {...pending, messages: []});
-        if (previous) {
+        if (previous || isChat) {
           setDraft(question);
         }
         if (!abort.signal.aborted || timedOut) {
-          setError(runError(start.locale, caught));
+          setError(
+            isChat &&
+              !(
+                caught instanceof Error &&
+                caught.name === 'UnsafeRecommendationError'
+              )
+              ? aiConnectionErrorMessage(
+                  start.locale,
+                  timedOut ? 'timeout' : getAiConnectionErrorCode(caught),
+                )
+              : runError(start.locale, caught),
+          );
         }
       }
     } finally {
@@ -645,9 +731,9 @@ export function useRecommendationRuntime(
   for (const item of memory?.conversations ?? []) {
     historyById.set(item.id, item);
   }
-  const history = [...historyById.values()].filter(isAiConversationAllowed).sort(
-    (a, b) => b.updatedAt - a.updatedAt,
-  );
+  const history = [...historyById.values()]
+    .filter(isAiConversationAllowed)
+    .sort((a, b) => b.updatedAt - a.updatedAt);
   const messageFeedback: Record<number, AiRecommendationFeedback> = {};
   for (const feedback of memory?.feedback ?? []) {
     if (feedback.conversationId === session?.id) {
@@ -655,7 +741,9 @@ export function useRecommendationRuntime(
     }
   }
   const ownConversation =
-    surface?.kind === 'conversation' && session !== undefined && isAiConversationAllowed(session);
+    surface?.kind === 'conversation' &&
+    session !== undefined &&
+    isAiConversationAllowed(session);
   const selectionAtRender = {
     session,
     request: request.current,
@@ -665,6 +753,30 @@ export function useRecommendationRuntime(
   };
   const currentSelection = useRef(selectionAtRender);
   currentSelection.current = selectionAtRender;
+  const landing =
+    (surface ?? base.snapshot.surface).kind === 'landing' ||
+    (!currentRecommendations &&
+      !surface &&
+      base.snapshot.surface.kind === 'conversation');
+  const personalChat =
+    landing || (ownConversation && session.recommendation?.kind === 'chat');
+  const sendQuestion = async (value: string) => {
+    const question = value.trim();
+    if (
+      !question ||
+      controller.current ||
+      scopeEpoch.current !== selectionAtRender.epoch ||
+      currentSelection.current.navigation !== selectionAtRender.navigation ||
+      currentSelection.current.session !== session
+    ) {
+      return;
+    }
+    if (landing || (personalChat && !session?.messages.length)) {
+      await execute({request: {kind: 'chat'}, locale: ports.locale}, question);
+    } else if (ownConversation && request.current) {
+      await execute(request.current, question, session);
+    }
+  };
   const ownSnapshot = surface
     ? {
         surface,
@@ -687,16 +799,42 @@ export function useRecommendationRuntime(
     snapshot: {
       ...base.snapshot,
       // A previously mounted legacy engine must never expose a current answer.
-      ...(!currentRecommendations ? {
-        messages: [],
-        draft: '',
-        visibleContext: undefined,
-        busy: false,
-        progress: '',
-        surface: base.snapshot.surface.kind === 'conversation'
-          ? {kind: 'landing' as const} : base.snapshot.surface,
-      } : {}),
+      ...(!currentRecommendations
+        ? {
+            messages: [],
+            draft: '',
+            visibleContext: undefined,
+            busy: false,
+            progress: '',
+            surface:
+              base.snapshot.surface.kind === 'conversation'
+                ? {kind: 'landing' as const}
+                : base.snapshot.surface,
+          }
+        : {}),
       ...ownSnapshot,
+      ...(landing
+        ? {
+            draft,
+            busy,
+            error,
+            progress,
+            messages: [],
+            visibleContext: undefined,
+          }
+        : {}),
+      personalChat,
+      ...(searchApproval.pending
+        ? {searchQuery: searchApproval.pending.query}
+        : {}),
+      ...(memory
+        ? {
+            chatSources: {
+              endpoints: memory.endpoints ?? [],
+              webEnabled: memory.webEnabled !== false,
+            },
+          }
+        : {}),
       history,
       messageFeedback,
       recommendationContextKey: JSON.stringify([
@@ -718,14 +856,26 @@ export function useRecommendationRuntime(
       memoryBusy,
       ...(memoryError ? {memoryError} : {}),
     },
-    startRecommendation: async start =>
-      execute(start, recommendationPrompt(start.request, start.locale)),
+    startRecommendation: async start => {
+      if (start.request.kind !== 'chat') {
+        await execute(start, recommendationPrompt(start.request, start.locale));
+      }
+    },
     start: async input => {
       if (input.focus?.kind === 'ai-conversation') {
         await openSavedConversation(input.focus.conversationId, input.locale);
         return;
       }
       cancel();
+      if (input.specialist === 'general-chat' && !input.focus) {
+        base.openLanding();
+        setSurface({kind: 'landing'});
+        setSession(undefined);
+        setDraft('');
+        setError(undefined);
+        request.current = undefined;
+        return;
+      }
       const start: AiRecommendationStart = {
         request: recommendationForLegacyLaunch(input),
         locale: input.locale,
@@ -733,17 +883,37 @@ export function useRecommendationRuntime(
       };
       await execute(start, recommendationPrompt(start.request, start.locale));
     },
-    setDraft: value =>
-      ownConversation ? setDraft(value) : base.setDraft(value),
-    send: async () => {
-      if (!ownConversation) {
-        return;
-      }
-      if (draft.trim() && request.current) {
-        await execute(request.current, draft.trim(), session);
+    setDraft: value => {
+      if (ownConversation || landing) {
+        setDraft(value);
+      } else {
+        base.setDraft(value);
       }
     },
+    sendQuestion,
+    send: () => sendQuestion(draft),
+    ...(searchApproval.pending
+      ? {confirmSearch: searchApproval.pending.decide}
+      : {}),
+    saveChatSources: async (endpoints, webEnabled) => {
+      if (
+        scopeEpoch.current !== selectionAtRender.epoch ||
+        scope.current !== ports.scopeId
+      ) {
+        throw new Error('Workspace changed');
+      }
+      const safe = sanitizeChatEndpoints(endpoints);
+      if (safe.length !== endpoints.length) {
+        throw new Error('Invalid source');
+      }
+      cancel();
+      await mutateMemory(value => ({...value, endpoints: safe, webEnabled}));
+    },
     retry: async () => {
+      if (personalChat) {
+        await sendQuestion(draft);
+        return;
+      }
       if (!ownConversation || !request.current) {
         return;
       }
@@ -810,6 +980,18 @@ export function useRecommendationRuntime(
           ...value,
           conversations: value.conversations.filter(
             item => item.id !== conversationId,
+          ),
+          questions: value.questions.filter(
+            item =>
+              item.conversationId !== conversationId &&
+              (item.conversationId ||
+                !saved.conversations
+                  .find(c => c.id === conversationId)
+                  ?.messages.some(
+                    m =>
+                      m.role === 'user' &&
+                      m.content.slice(0, 1000) === item.text,
+                  )),
           ),
           feedback: value.feedback.filter(
             item => item.conversationId !== conversationId,
@@ -985,7 +1167,9 @@ export function useRecommendationRuntime(
     },
     // Meal images remain available in older conversations. New meal requests
     // use explicit size/notes; never upload an image as a side effect of a tap.
-    attachMealImage: currentRecommendations && !ownConversation
-      ? base.attachMealImage : undefined,
+    attachMealImage:
+      currentRecommendations && !ownConversation
+        ? base.attachMealImage
+        : undefined,
   };
 }

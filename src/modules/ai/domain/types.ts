@@ -64,6 +64,7 @@ export type AiConversationRole = 'user' | 'assistant';
 export interface AiConversationMessage {
   readonly role: AiConversationRole;
   readonly content: string;
+  readonly sources?: readonly {readonly title: string; readonly url: string}[];
 }
 
 export interface AiConversationSummary {

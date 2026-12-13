@@ -42,6 +42,7 @@ test('uses Responses API without exposing the credential in its body', async () 
   const body = JSON.parse(String(calls[0]?.init?.body));
   assert.equal(JSON.stringify(body).includes('private-provider-key'), false);
   assert.equal(body.instructions, 'Use evidence only.');
+  assert.equal(body.store, false);
   assert.equal(body.input[1].content[0].type, 'output_text');
 });
 
@@ -260,4 +261,80 @@ test('model-list access alone does not prove usable Responses access', async () 
   assert.deepEqual(await upstream.validateCredential('key'), {valid: true});
   await assert.rejects(upstream.testConnection('key', 'gpt-5-mini'),
     (error: unknown) => error instanceof UpstreamError && error.code === 'provider_quota_exceeded');
+});
+
+const searchRequest = {
+  version: 1 as const,
+  provider: 'openai' as const,
+  model: 'gpt-5-mini',
+  query: 'Type 1 diabetes CGM research',
+};
+
+const searchResponse = (annotations: unknown[], searched = true) => ({
+  status: 'completed',
+  output: [
+    ...(searched ? [{type: 'web_search_call', status: 'completed'}] : []),
+    {
+      type: 'message',
+      role: 'assistant',
+      content: [{
+        type: 'output_text',
+        text: 'Study [source](https://example.org/study) [fake](https://unverified.test/)',
+        annotations,
+      }],
+    },
+  ],
+});
+
+const citation = {type: 'url_citation', title: 'Study', url: 'https://example.org/study'};
+
+test('search forces a separate bounded public request and keeps only annotated HTTPS sources', async () => {
+  let count = 0;
+  const upstream = new OpenAiUpstream(async (url, init) => {
+    count++;
+    assert.equal(url, 'https://api.openai.com/v1/responses');
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.input, searchRequest.query);
+    assert.deepEqual(body.tools, [{type: 'web_search'}]);
+    assert.equal(body.tool_choice, 'required');
+    assert.equal(body.store, false);
+    assert.equal(body.max_tool_calls, 3);
+    assert.ok(body.max_output_tokens > 0);
+    assert.equal(JSON.stringify(body).includes('private'), false);
+    assert.equal('previous_response_id' in body, false);
+    return response(200, searchResponse([
+      citation, citation,
+      {...citation, type: 'file_citation', url: 'https://example.org/other'},
+      {...citation, url: 'javascript:alert(1)'},
+      {...citation, url: 'https://user:key@example.org/'},
+      {...citation, url: 'https://127.0.0.1'},
+      {...citation, url: 'https://device.local/'},
+    ]));
+  });
+  assert.deepEqual(await upstream.search('private-key', searchRequest), {
+    text: 'Study [1]',
+    sources: [{title: 'Study', url: citation.url}],
+  });
+  assert.equal(count, 1);
+});
+
+test('search rejects text without a completed search or real citations and never silently retries', async () => {
+  for (const result of [
+    response(200, searchResponse([])),
+    response(200, searchResponse([citation], false)),
+    response(200, {...searchResponse([citation]), status: 'incomplete'}),
+    response(200, searchResponse([{...citation, url: 'http://example.org/study'}])),
+    response(400, {error: {message: 'web search unavailable for private model'}}),
+  ]) {
+    let count = 0;
+    const upstream = new OpenAiUpstream(async () => {
+      count++;
+      return result;
+    });
+    await assert.rejects(upstream.search('key', searchRequest), (error: unknown) =>
+      error instanceof UpstreamError &&
+      (error.code === 'search_unavailable' || error.code === 'upstream_rejected') &&
+      !error.message.includes('private'));
+    assert.equal(count, 1);
+  }
 });

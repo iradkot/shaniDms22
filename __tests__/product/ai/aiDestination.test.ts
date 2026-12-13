@@ -95,7 +95,7 @@ describe('AI Product destination mapping', () => {
         expect(items).toHaveLength(1);
         expect(items[0]).toMatchObject({
           key: CORE_DESTINATION_IDS.aiAnalyst,
-          title: 'המלצות AI',
+          title: 'צ׳אט AI',
           resolved: {
             status: 'available',
             target: createStoredDestinationTarget(CORE_DESTINATION_IDS.aiAnalyst),

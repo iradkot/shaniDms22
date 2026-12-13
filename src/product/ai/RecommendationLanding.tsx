@@ -265,7 +265,9 @@ export const RecommendationLanding = ({
   locale,
   runtime,
   focus,
+  onBackToChat,
 }: {
+  readonly onBackToChat?: () => void;
   readonly locale: AiLocale;
   readonly runtime: AiAnalystModuleRuntime;
   readonly focus?: AiConversationFocus;
@@ -405,6 +407,10 @@ export const RecommendationLanding = ({
       style={styles.page}
       header={
         <View style={styles.header}>
+          {onBackToChat ? <RecommendationButton
+            label={rtl ? 'חזרה לצ׳אט' : 'Back to chat'}
+            onPress={onBackToChat} testID="ai-back-to-chat" secondary
+          /> : null}
           <Text style={[styles.eyebrow, rtl && styles.rtl]}>
             {copy.eyebrow}
           </Text>
@@ -681,7 +687,7 @@ export const RecommendationLanding = ({
           {runtime.snapshot.error || copy.failed}
         </Text>
       ) : null}
-      <Text style={[styles.advisory, rtl && styles.rtl]}>{copy.advisory}</Text>
+      {currentRecommendations ? <Text style={[styles.advisory, rtl && styles.rtl]}>{copy.advisory}</Text> : null}
     </ProductPage>
   );
 };
