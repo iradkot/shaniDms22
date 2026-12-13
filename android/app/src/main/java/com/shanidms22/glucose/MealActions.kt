@@ -14,6 +14,17 @@ internal object MealActions {
   const val SPEED = "mealSpeed"
   const val ENTRY = "mealId"
 
+  /** Snapshot only while the editor's account and destination are still active. No network under lock. */
+  fun checkAccess(context: Context, scope: String): MealAccess {
+    fun current() = GlucoseWidgetCredentialStore.withConfigurationLock {
+      val config = GlucoseWidgetCredentialStore.readSyncConfiguration(context) as? WidgetSyncConfiguration.Ready
+      config?.takeIf { MealSource.from(it, MealStore.owner(context))?.scope == scope }
+    }
+    val config = current() ?: return MealAccess.UNKNOWN
+    val result = MealNightscout.checkAccess(config, { current() == config })
+    return if (current() == config) result else MealAccess.UNKNOWN
+  }
+
   fun session(context: Context, intent: Intent): MealSession? =
     GlucoseWidgetCredentialStore.withConfigurationLock {
       val store = MealStore.active(context)?.takeIf { it.scope == intent.getStringExtra(SCOPE) }

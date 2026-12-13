@@ -27,6 +27,10 @@ class MealUploadWorker(context: Context, params: WorkerParameters) : CoroutineWo
     private const val SCOPE = "meal.scope"
     private const val ENTRY = "meal.entry"
 
+    private fun workName(id: String) = "meal." + id
+    fun updates(context: Context, id: String) =
+      WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow(workName(id))
+
     fun enqueue(context: Context, scope: String, entry: MealEntry, replace: Boolean = false) {
       if (!entry.pending) return
       val work = OneTimeWorkRequestBuilder<MealUploadWorker>()
@@ -36,7 +40,7 @@ class MealUploadWorker(context: Context, params: WorkerParameters) : CoroutineWo
         .addTag("meal." + scope.substringBefore('.'))
         .build()
       WorkManager.getInstance(context).enqueueUniqueWork(
-        "meal." + entry.id, if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, work,
+        workName(entry.id), if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, work,
       )
     }
 

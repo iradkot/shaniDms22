@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
@@ -11,11 +12,31 @@ import com.shanidms22.R
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Entry points are explicit, immutable widget intents. The source is rechecked before every mutation. */
 class MealActionActivity : Activity() {
   private lateinit var session: MealSession
   private var busy = false
+  private val screen = CoroutineScope(Dispatchers.Main)
+  private var watching: Job? = null
+  private var returningFromSettings = false
+  private var editing = false
+
+  override fun onDestroy() {
+    screen.cancel()
+    super.onDestroy()
+  }
+
+  override fun onPause() {
+    watching?.cancel()
+    super.onPause()
+  }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     setTheme(android.R.style.Theme_Material_NoActionBar)
@@ -36,12 +57,33 @@ class MealActionActivity : Activity() {
         MealCommand.FIRST, MealCommand.SECOND, MealCommand.THIRD -> active.entry?.let(::details) ?: stale()
         else -> stale()
       }
-    } else if (active.scope != session.scope || active.entry?.id != session.entry?.id ||
-      active.presets != session.presets || active.syncEnabled != session.syncEnabled) {
+    } else if (active.scope != session.scope || active.entry?.id != session.entry?.id) {
+      stale()
+    } else if (returningFromSettings && active.entry != null) {
+      returningFromSettings = false
+      session = active
+      details(active.entry)
+    } else if (active.presets != session.presets || active.syncEnabled != session.syncEnabled) {
       stale()
     } else if (active.entry != session.entry && active.entry != null) {
       session = active
       details(active.entry)
+    } else if (!editing) watchUpload()
+  }
+
+  private fun watchUpload() {
+    watching?.cancel()
+    val entry = session.entry?.takeIf { it.pending } ?: return
+    watching = screen.launch {
+      MealUploadWorker.updates(applicationContext, entry.id).collect {
+        val current = withContext(Dispatchers.IO) { MealActions.session(applicationContext, intent) }
+        if (current == null || current.scope != session.scope || current.entry == null) {
+          stale()
+        } else if (current.entry != session.entry) {
+          session = current
+          details(current.entry)
+        }
+      }
     }
   }
 
@@ -72,6 +114,7 @@ class MealActionActivity : Activity() {
     label(session.host, mint, 16f)
     label(getString(R.string.meal_activity_write_explanation))
     label(getString(R.string.meal_activity_precaution), amber)
+    accessCheck()
     label(getString(R.string.meal_activity_retention), muted, 14f)
     button(getString(R.string.meal_activity_apply), primary = true) {
       val values = fields.map { field ->
@@ -109,6 +152,8 @@ class MealActionActivity : Activity() {
     else getString(R.string.meal_activity_local)
 
   private fun entryForm(entry: MealEntry?) {
+    editing = true
+    watching?.cancel()
     val title = if (entry == null) R.string.meal_activity_add else R.string.meal_activity_edit
     val ui = MealActivityUi(this, getString(title))
     val preset = session.selected?.takeIf { it != MealKind.CUSTOM }
@@ -174,9 +219,12 @@ class MealActionActivity : Activity() {
   }
 
   private fun details(entry: MealEntry) {
+    editing = false
     val title = getString(R.string.meal_widget_meal_title, mealKindLabel(entry.kind), mealAmount(entry.grams))
     val ui = MealActivityUi(this, entry.emoji + " " + title)
     ui.label(timeAndDate(entry.timeMs), ui.ink, 17f)
+    ui.delivery(entry)
+    watchUpload()
     ui.label(getString(R.string.meal_activity_window, mealSpeedLabel(entry.speed), timeAndDate(entry.endMs)))
     if (entry.kind == MealKind.JUICE) {
       ui.label(getString(R.string.meal_widget_check, timeAndDate(entry.timeMs + 15 * 60_000L)), ui.amber, 17f, true)
@@ -203,20 +251,6 @@ class MealActionActivity : Activity() {
         ui.label(getString(R.string.meal_widget_speed_minutes, minute) + "\n" + signedDelta(delta), ui.mint, 16f, parent = line)
       }
     } ?: ui.label(getString(R.string.meal_activity_no_history))
-    val state = entry.state
-    val issue = when (state) {
-      MealState.DENIED -> R.string.meal_activity_denied
-      MealState.REJECTED -> R.string.meal_activity_rejected
-      MealState.UNCONFIRMED -> R.string.meal_activity_unknown
-      MealState.SYNCED -> R.string.meal_activity_synced
-      else -> null
-    }
-    ui.label(mealStateLabel(state) + " · " + session.host, ui.ink, 16f, true)
-    if (issue != null) ui.label(getString(issue), if (state == MealState.SYNCED) ui.muted else ui.amber)
-    if (session.syncEnabled && entry.retryable) {
-      val verb = if (state == MealState.UNCONFIRMED) R.string.meal_activity_verify else R.string.meal_activity_send
-      ui.button(getString(verb), primary = true) { submit { MealActions.retry(this, session) } }
-    }
     if (entry.editable) {
       val line = ui.row()
       if (entry.timeMs >= System.currentTimeMillis() - DAY_MS) {
@@ -230,6 +264,62 @@ class MealActionActivity : Activity() {
       }
     }
     ui.button(getString(R.string.meal_activity_close)) { finish() }
+  }
+
+  private fun MealActivityUi.delivery(entry: MealEntry) {
+    val state = entry.state
+    val issue = when (state) {
+      MealState.LOCAL -> if (session.syncEnabled) R.string.meal_activity_unsent else R.string.meal_activity_local
+      MealState.QUEUED -> R.string.meal_activity_queued
+      MealState.DENIED -> R.string.meal_activity_denied
+      MealState.REJECTED -> R.string.meal_activity_rejected
+      MealState.UNCONFIRMED -> R.string.meal_activity_unknown
+      MealState.SYNCED -> R.string.meal_activity_synced
+      else -> null
+    }
+    label(mealStateLabel(state) + " · " + session.host, ink, 16f, true)
+    if (issue != null) label(getString(issue), if (state == MealState.SYNCED) muted else amber)
+    if (state == MealState.DENIED || state == MealState.REJECTED) accessCheck()
+    if (!entry.retryable) return
+    if (!session.syncEnabled) {
+      button(getString(R.string.meal_widget_settings), primary = true) {
+        returningFromSettings = true
+        startActivity(Intent(this@MealActionActivity, MealActionActivity::class.java)
+          .putExtra(MealActions.SCOPE, session.scope)
+          .putExtra(MealActions.COMMAND, MealCommand.SETTINGS.name))
+      }
+    } else {
+      val verb = if (state == MealState.UNCONFIRMED) R.string.meal_activity_verify else R.string.meal_activity_send
+      button(getString(verb), primary = true) {
+        if (!MealActions.retry(this@MealActionActivity, session)) return@button stale()
+        val current = MealActions.session(this@MealActionActivity, intent) ?: return@button stale()
+        session = current
+        details(current.entry ?: return@button stale())
+      }
+    }
+  }
+
+  private fun MealActivityUi.accessCheck() {
+    button(getString(R.string.meal_activity_check_access)) { control ->
+      val scope = session.scope
+      control.isEnabled = false
+      control.setText(R.string.meal_activity_checking)
+      screen.launch {
+        val result = withContext(Dispatchers.IO) { MealActions.checkAccess(applicationContext, scope) }
+        if (!control.isAttachedToWindow) return@launch
+        control.setText(R.string.meal_activity_check_access)
+        control.isEnabled = true
+        val message = when (result) {
+          MealAccess.ALLOWED -> R.string.meal_activity_allowed
+          MealAccess.NO_READ -> R.string.meal_activity_no_read
+          MealAccess.NO_CREATE -> R.string.meal_activity_no_create
+          MealAccess.DISABLED -> R.string.meal_activity_disabled
+          MealAccess.UNKNOWN -> R.string.meal_activity_access_unknown
+        }
+        AlertDialog.Builder(this@MealActionActivity).setTitle(session.host).setMessage(message)
+          .setPositiveButton(android.R.string.ok, null).show()
+      }
+    }
   }
 
   private fun signedDelta(value: Double) =

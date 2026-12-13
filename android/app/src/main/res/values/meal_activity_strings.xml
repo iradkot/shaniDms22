@@ -3,12 +3,12 @@
   <string name="meal_activity_name">Meals and juice</string>
   <string name="meal_activity_presets">Grams of carbs per shortcut</string>
   <string name="meal_activity_sync">Sync new entries to Nightscout</string>
-  <string name="meal_activity_write_explanation">Shares food type, carbs, time and absorption with this site. Requires write access. Turning sync off stops queued uploads. Earlier local entries stay on this device.</string>
+  <string name="meal_activity_write_explanation">Sends food type, carbs, time and absorption to this site. Turning sync off stops queued uploads. To send an earlier local report, open it and choose Send to Nightscout.</string>
   <string name="meal_activity_precaution">No Loop command is sent. Connected apps may use these entries for insulin calculations. Avoid logging the same carbs twice.</string>
   <string name="meal_activity_retention">The 91-day comparison uses selected CGM readings saved on this device around logged meals.</string>
   <string name="meal_activity_no_history">No comparable meal history available.</string>
   <string name="meal_activity_history">Median change in %1$d previous similar events (mg/dL)</string>
-  <string name="meal_activity_local">Local only. Meal widget settings control sync for new entries.</string>
+  <string name="meal_activity_local">Saved on this device only. Enable sync in widget settings, then return to this report to send it.</string>
   <string name="meal_activity_apply">Save settings</string>
   <string name="meal_activity_amount_invalid">Enter 0.1–999.9 g, with up to one decimal place.</string>
   <string name="meal_activity_order_invalid">Use increasing amounts for small, medium and large.</string>
@@ -32,11 +32,20 @@
   <string name="meal_activity_denied">Check Nightscout write permission before sending again.</string>
   <string name="meal_activity_rejected">Could not save to Nightscout. Check the site and entry before retrying.</string>
   <string name="meal_activity_unknown">This entry may already exist on Nightscout. Verification checks the site without sending it again.</string>
-  <string name="meal_activity_synced">To correct or remove this entry, use Nightscout.</string>
+  <string name="meal_activity_synced">Verified in Nightscout. Open Reports → Treatments for this date and look for ShaniDMS. Make corrections there.</string>
   <string name="meal_activity_verify">Check Nightscout receipt</string>
   <string name="meal_activity_send">Send to Nightscout</string>
   <string name="meal_activity_remove">Delete</string>
   <string name="meal_activity_remove_confirm">Delete this unsent entry from the device?</string>
   <string name="meal_activity_close">Close</string>
   <string name="meal_activity_stale">Could not confirm the change. Reopen the widget and check the entry.</string>
+  <string name="meal_activity_check_access">Check Nightscout permissions</string>
+  <string name="meal_activity_checking">Checking permissions…</string>
+  <string name="meal_activity_allowed">Nightscout permits reading and creating treatments. This check did not send a report.</string>
+  <string name="meal_activity_no_read">This connection cannot read Nightscout treatments. Check the saved credentials and the api:treatments:read permission.</string>
+  <string name="meal_activity_no_create">This connection can read treatments but cannot add them. The Nightscout token needs api:treatments:create, included in the careportal role.</string>
+  <string name="meal_activity_disabled">Nightscout reports that its API or Careportal is disabled. Check the site settings.</string>
+  <string name="meal_activity_access_unknown">The server did not confirm its permissions. Check connectivity and site support for permission checks. This check did not send a report.</string>
+  <string name="meal_activity_queued">Waiting for the undo period, a connection or a retry. Do not log this food again.</string>
+  <string name="meal_activity_unsent">Saved on this device. Send this report only if you have not already logged the same food in Nightscout.</string>
 </resources>

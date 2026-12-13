@@ -19,11 +19,15 @@ The optional comparison shows median measured changes at 15, 30 and 60 minutes a
 
 ## Nightscout delivery
 
-Open widget settings, verify the destination, enable **Sync new reports to Nightscout** and save. Use a credential with treatment read and create access. The widget reuses the existing encrypted Android credential. It cannot change the site's permissions.
+Open widget settings, verify the destination, enable **Sync new entries to Nightscout** and save. Use a credential with treatment read and create access. The widget reuses the existing encrypted Android credential. It cannot change the site's permissions.
 
-Only new reports are queued automatically after opt-in. You can send an older local report individually. The queue waits for network connectivity and the undo period. Disabling sync or disconnecting pauses unsent entries, which become local. Changing the site or account does not transfer entries to the new destination.
+**Check Nightscout permissions** makes read-only requests for `api:treatments:read`, `api:treatments:create` and the site's API and Careportal status. An inconclusive result on an older site or a credential without status access does not block submission. Checking permissions never creates a treatment.
+
+Only new reports are queued automatically after opt-in. To send a report marked **Local only**, tap the existing report, enable sync in settings if needed, then choose **Send to Nightscout**. The original time and identifier are preserved. Do not recreate the report. The queue waits for network connectivity and the undo period. Disabling sync or disconnecting pauses unsent entries, which become local. Changing the site or account does not transfer entries to the new destination.
 
 The widget checks for a conflicting treatment at that time, sends one carbohydrate record with a stable identifier and reads the record back. A successful status requires a matching record. An ambiguous result enables **Verify** only. Check the site before logging the same food again. Permission errors require a credential with sufficient access. Sent reports are corrected in Nightscout.
+
+After **Synced**, open **Reports → Treatments** in Nightscout, select the date of the entry and look for **ShaniDMS** in **Entered by**. The selected date matters for reports uploaded later.
 
 This creates a Care Portal `Carb Correction` with source `ShaniDMS`, food type, carbohydrate grams, time and absorption duration. The widget sends no insulin or Loop remote command. Connected tools may use the record, so avoid reporting the same carbohydrates twice. See [data handling](NIGHTSCOUT_READ_ONLY_PILOT.md).
 

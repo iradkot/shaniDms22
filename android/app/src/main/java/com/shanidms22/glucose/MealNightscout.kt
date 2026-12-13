@@ -11,6 +11,8 @@ import java.util.UUID
 /** Only RETRY permits an automatic repeat of the submit path. UNCONFIRMED permits reads only. */
 internal enum class MealUploadResult { SYNCED, RETRY, DENIED, REJECTED, UNCONFIRMED }
 
+internal enum class MealAccess { ALLOWED, NO_READ, NO_CREATE, DISABLED, UNKNOWN }
+
 /** Resolve the same HTTPS origin and subdirectory for local source isolation and transport. */
 internal fun safeMealSite(rawUrl: String): URI? {
   val site = runCatching { URI(rawUrl.trimEnd('/')) }.getOrNull() ?: return null
@@ -26,6 +28,54 @@ internal object MealNightscout {
   private const val EVENT = "Carb Correction"
   private const val SOURCE = "ShaniDMS"
   private const val MAX_RESPONSE_CHARS = 64 * 1024
+
+  private fun connection(
+    config: WidgetSyncConfiguration.Ready,
+    address: String,
+    open: (URL) -> HttpURLConnection,
+  ) = open(URL(address)).apply {
+    instanceFollowRedirects = false
+    useCaches = false
+    connectTimeout = 7000
+    readTimeout = 7000
+    setRequestProperty("Accept", "application/json")
+    setRequestProperty("Cache-Control", "no-cache, no-store")
+    // Native connections use the same header for raw subject tokens and SHA1 secrets.
+    setRequestProperty("api-secret", config.apiSecretSha1)
+  }
+
+  /** User-requested, read-only diagnostic. Older servers may lack the scoped permission API. */
+  fun checkAccess(
+    config: WidgetSyncConfiguration.Ready,
+    stillCurrent: () -> Boolean,
+    open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+  ): MealAccess {
+    val site = safeMealSite(config.baseUrl) ?: return MealAccess.UNKNOWN
+    if (config.apiSecretSha1.isEmpty() || config.apiSecretSha1.any { it.code !in 33..126 }) return MealAccess.UNKNOWN
+    fun get(path: String): Pair<Int, JSONObject?> {
+      if (!stillCurrent()) return 0 to null
+      val c = connection(config, "$site/api/$path", open)
+      return try {
+        val code = c.responseCode
+        code to if (code == 200) readBounded(c)?.let(::JSONObject) else null
+      } finally { c.disconnect() }
+    }
+    return try {
+      for (permission in listOf("read", "create")) {
+        val (code, response) = get("v2/authorization/debug/check/api:treatments:$permission")
+        if (code == 401 || code == 403) {
+          return if (permission == "read") MealAccess.NO_READ else MealAccess.NO_CREATE
+        }
+        if (response?.opt("check") != true) return MealAccess.UNKNOWN
+      }
+      val (_, status) = get("v1/status.json")
+      when {
+        status?.opt("apiEnabled") == false || status?.opt("careportalEnabled") == false -> MealAccess.DISABLED
+        status?.opt("apiEnabled") == true && status.opt("careportalEnabled") == true -> MealAccess.ALLOWED
+        else -> MealAccess.UNKNOWN
+      }
+    } catch (_: Exception) { MealAccess.UNKNOWN }
+  }
 
   fun sync(
     config: WidgetSyncConfiguration.Ready,
@@ -52,21 +102,10 @@ internal object MealNightscout {
     val lookup = widgetRangeQuery(site.toString(), "treatments", "created_at", stamp, stamp) +
       "&find%5BeventType%5D=${URLEncoder.encode(EVENT, "UTF-8")}&count=2"
 
-    fun connection(address: String): HttpURLConnection = open(URL(address)).apply {
-      instanceFollowRedirects = false
-      useCaches = false
-      connectTimeout = 7000
-      readTimeout = 7000
-      setRequestProperty("Accept", "application/json")
-      setRequestProperty("Cache-Control", "no-cache, no-store")
-      // Native connections use the same header for raw subject tokens and SHA1 secrets.
-      setRequestProperty("api-secret", config.apiSecretSha1)
-    }
-
     // Null means a verified empty slot. An unreadable or ambiguous result never authorizes a write.
     fun inspect(): MealUploadResult? {
       if (!stillCurrent()) return retry
-      val c = connection(lookup)
+      val c = connection(config, lookup, open)
       try {
         when (c.responseCode) {
           200 -> Unit
@@ -94,7 +133,7 @@ internal object MealNightscout {
     if (!stillCurrent() || !beforePost()) return MealUploadResult.RETRY
     if (!stillCurrent()) return MealUploadResult.UNCONFIRMED
     val status = try {
-      val c = connection("$site/api/v1/treatments")
+      val c = connection(config, "$site/api/v1/treatments", open)
       try {
         val bytes = payload.toString().toByteArray(Charsets.UTF_8)
         c.requestMethod = "POST"

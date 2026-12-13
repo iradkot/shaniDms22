@@ -59,6 +59,57 @@ class MealNightscoutTest {
     before: () -> Boolean = { true },
   ) = MealNightscout.sync(config, meal, verifyOnly, current, ::open, before)
 
+  @Test fun `permission diagnostic requires both treatment roles and an enabled server without posting`() {
+    val urls = mutableListOf<String>()
+    fun check(read: Int = 200, create: Int = 200, enabled: Boolean = true, supported: Boolean = true): MealAccess {
+      urls.clear()
+      return MealNightscout.checkAccess(source, { true }) { url ->
+        Stub(url) { c ->
+          urls.add(url.path)
+          assertEquals("GET", c.requestMethod)
+          assertFalse(c.instanceFollowRedirects)
+          assertEquals(source.apiSecretSha1, c.getRequestProperty("api-secret"))
+          assertNull(url.query)
+          c.response = if (supported) """{"check":true}""" else "<html>Unavailable</html>"
+          when (url.path) {
+            "/ns/api/v2/authorization/debug/check/api:treatments:read" -> read
+            "/ns/api/v2/authorization/debug/check/api:treatments:create" -> create
+            "/ns/api/v1/status.json" -> {
+              c.response = """{"apiEnabled":true,"careportalEnabled":$enabled}"""
+              200
+            }
+            else -> throw AssertionError(url.path)
+          }
+        }
+      }
+    }
+    assertEquals(MealAccess.ALLOWED, check())
+    assertEquals(3, urls.size)
+    assertEquals(MealAccess.NO_READ, check(read = 403))
+    assertEquals(1, urls.size)
+    assertEquals(MealAccess.NO_CREATE, check(create = 401))
+    assertEquals(2, urls.size)
+    assertEquals(MealAccess.DISABLED, check(enabled = false))
+    assertEquals(MealAccess.UNKNOWN, check(create = 404))
+    assertEquals(MealAccess.UNKNOWN, check(supported = false))
+  }
+
+  @Test fun `permission diagnostics stop at an account switch and never send a test treatment`() {
+    var calls = 0
+    val result = MealNightscout.checkAccess(source, { calls == 0 }) { url ->
+      Stub(url) { c ->
+        assertEquals("GET", c.requestMethod)
+        calls++
+        c.response = """{"check":true}"""
+        200
+      }
+    }
+    assertEquals(MealAccess.UNKNOWN, result)
+    assertEquals(1, calls)
+    assertEquals(MealAccess.UNKNOWN, MealNightscout.checkAccess(source.copy(baseUrl = "http://example.invalid"),
+      { true }) { throw AssertionError("Refused sites cannot receive headers") })
+  }
+
   @Test fun `posts one ordinary carb record and verifies it via the exact v1 legacy slot`() {
     val site = Site()
     var claims = 0
