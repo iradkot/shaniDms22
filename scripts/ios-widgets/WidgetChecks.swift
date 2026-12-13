@@ -39,7 +39,9 @@ struct WidgetChecks: App {
     private static let reading = nowMs - 60_000
 
     // Exercise the JSON boundary used by the React Native publisher.
-    private static func fixture(_ locale: String) throws -> WidgetSnapshot {
+    private static func fixture(_ locale: String, at now: Date) throws -> WidgetSnapshot {
+        let nowMs = (now.timeIntervalSince1970 * 1000).rounded(.down)
+        let reading = nowMs - 60_000
         let mgdl = [102, 107, 111, 115, 121, 126, 132, 136, 134, 131, 123, 117,
                     108, 103, 99, 95, 87, 83, 79, 76, 71, 68, 63, 65, 68,
                     71, 76, 85, 92, 97, 104, 116, 122, 129, 135, 143, 149]
@@ -97,7 +99,7 @@ struct WidgetChecks: App {
                   !original.canReplace(newer, activeSession: "first"),
                   "logout, account switches and newer snapshots invalidate pending refreshes")
 
-        var sample = try fixture("en")
+        var sample = try fixture("en", at: now)
         func entry(after seconds: Double) -> WidgetEntry {
             WidgetEntry(date: now.addingTimeInterval(seconds), snapshot: sample, hours: 3)
         }
@@ -165,10 +167,13 @@ struct WidgetChecks: App {
     }
 
     private static func render(to output: URL) throws {
+        // SwiftUI timers read the real wall clock. Align the preview data to
+        // it while retaining a fixed date for the expiry tests above.
+        let instant = Date()
         func save(_ name: String, _ kind: WidgetKind, _ snapshot: WidgetSnapshot?,
                   hours: Int = 3, width: CGFloat = 338, height: CGFloat = 158,
                   date: Date? = nil) throws {
-            let entry = WidgetEntry(date: date ?? now, snapshot: snapshot, hours: hours)
+            let entry = WidgetEntry(date: date ?? instant, snapshot: snapshot, hours: hours)
             let view = ZStack {
                 WidgetStyle.background
                 WidgetSurface(entry: entry, kind: kind)
@@ -184,7 +189,24 @@ struct WidgetChecks: App {
             try data.write(to: output.appending(path: "\(name).png"))
         }
         for locale in ["en", "he"] {
-            let sample = try fixture(locale)
+            let sample = try fixture(locale, at: instant)
+            let entry = WidgetEntry(date: instant, snapshot: sample, hours: 3)
+            let overview = VStack(spacing: 16) {
+                ForEach([WidgetKind.summary, .graph, .meals], id: \.rawValue) { kind in
+                    WidgetSurface(entry: entry, kind: kind)
+                        .frame(width: 338, height: 158)
+                        .background(WidgetStyle.background)
+                        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                }
+            }
+            .padding(18)
+            .background(Color(red: 0.035, green: 0.045, blue: 0.105))
+            .environment(\.colorScheme, .dark)
+            .environment(\.displayScale, 3)
+            let renderer = ImageRenderer(content: overview)
+            renderer.scale = 3
+            guard let png = renderer.uiImage?.pngData() else { throw Failure.check("preview stack") }
+            try png.write(to: output.appending(path: "ShaniDMS-iPhone-\(locale).png"))
             for hours in 1...3 {
                 try save("graph-\(locale)-\(hours)h", .graph, sample, hours: hours)
             }
@@ -197,6 +219,6 @@ struct WidgetChecks: App {
             try save("narrow-meals-\(locale)", .meals, sample, width: 292, height: 141)
         }
         try save("disconnected", .summary, nil)
-        try save("stale-graph", .graph, fixture("en"), date: now.addingTimeInterval(960))
+        try save("stale-graph", .graph, fixture("en", at: instant.addingTimeInterval(-960)), date: instant)
     }
 }
