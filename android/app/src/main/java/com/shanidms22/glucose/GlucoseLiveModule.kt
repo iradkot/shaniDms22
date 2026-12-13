@@ -54,6 +54,11 @@ class GlucoseLiveModule(reactContext: ReactApplicationContext) :
   }
 
   @ReactMethod
+  fun consumeWidgetDestination(promise: Promise) {
+    promise.resolve(WidgetDestination.consume())
+  }
+
+  @ReactMethod
   fun updateLiveSurface(
     value: Int,
     trend: String?,

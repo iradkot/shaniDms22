@@ -23,6 +23,52 @@ import java.util.UUID
 class WidgetDailySyncIntegrationTest {
   private val instrumentation = InstrumentationRegistry.getInstrumentation()
 
+  @Test fun fullGraphHistorySurvivesDuplicateRowsShortPollAndForegroundUpdate() = withSource { context ->
+    val end = System.currentTimeMillis() - 60_000L
+    val readings = JSONArray()
+    for (index in 0..36) {
+      // Two uploads per sample leave just 100 minutes in a fixed-size 42-row poll.
+      repeat(2) { readings.put(JSONObject().put("date", end - index * CGM_SAMPLE_MS).put("sgv", 100 + index)) }
+    }
+    val recent = JSONArray().apply { repeat(42) { put(readings.getJSONObject(it)) } }
+    fun sync(full: Boolean) = GlucoseWidgetSync.syncOnce(context) { url, _ ->
+      when {
+        url.contains("entries.json?count=") -> recent
+        url.contains("entries.json") && full -> readings
+        else -> null
+      }
+    }
+    assertTrue(sync(true))
+    assertEquals(37, GlucoseWidgetUpdater.mealHistory(context).size)
+    assertTrue(sync(false))
+    assertNull(GlucoseWidgetUpdater.missingHistory(context, 3))
+    GlucoseWidgetUpdater.save(context, 141, "→", end + 30_000L, null, null, null, null, null, null, null,
+      null, null, null, 70, 200)
+    val points = GlucoseWidgetUpdater.mealHistory(context)
+    assertEquals(37, points.size)
+    assertEquals(end - 35 * CGM_SAMPLE_MS, points.first().ts)
+    assertEquals(141, points.last().sgv)
+  }
+
+  @Test fun aLateHistoryReplyCannotPopulateAReplacementSource() = withSource { context ->
+    val previous = System.currentTimeMillis() - CGM_SAMPLE_MS
+    assertTrue(GlucoseWidgetSync.syncOnce(context) { url, _ ->
+      when {
+        url.contains("entries.json?count=") -> JSONArray().put(JSONObject().put("date", previous).put("sgv", 123))
+        url.contains("entries.json") -> {
+          context.getSharedPreferences(GlucoseSyncWorker.PREFS, Context.MODE_PRIVATE).edit()
+            .putString(GlucoseSyncWorker.KEY_BASE_URL, "https://replacement.invalid").commit()
+          GlucoseWidgetUpdater.clear(context)
+          GlucoseWidgetUpdater.save(context, 156, "→", previous + 60_000L, null, null, null, null, null, null, null,
+            null, null, null, 70, 200)
+          JSONArray().put(JSONObject().put("date", previous).put("sgv", 123))
+        }
+        else -> null
+      }
+    })
+    assertEquals(listOf(156), GlucoseWidgetUpdater.mealHistory(context).map { it.sgv })
+  }
+
   @Test fun changingRangesImmediatelyInvalidatesAndRefreshesDailyTir() = withSource { context ->
     val now = System.currentTimeMillis()
     val source = GlucoseWidgetCredentialStore.readSyncConfiguration(context) as WidgetSyncConfiguration.Ready

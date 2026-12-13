@@ -65,6 +65,19 @@ it('preserves a disabled live mode and merges rapid range and style changes', as
   expect(setAndroidWidgetChartStyle).toHaveBeenLastCalledWith('points');
 });
 
+it('saves the two-hour default and restores it when settings reopen', async () => {
+  await open();
+  await act(async () => {
+    settings.updateWidget({rangeHours: 2});
+  });
+  expect(setAndroidWidgetRangeHours).toHaveBeenLastCalledWith(2);
+  act(() => tree.unmount());
+  jest.clearAllMocks();
+  await open();
+  expect(settings.widget?.rangeHours).toBe(2);
+  expect(setAndroidWidgetRangeHours).toHaveBeenCalledWith(2);
+});
+
 it('recovers malformed preferences using the same defaults as first use', async () => {
   await AsyncStorage.setItem(key, '{');
   await open();

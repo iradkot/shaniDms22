@@ -1,3 +1,5 @@
+import {DAILY_OVERVIEW_COPY} from '../dailyOverview/copy';
+
 export const HOME_COPY = {
   he: {
     title: 'הבית שלי',
@@ -33,17 +35,11 @@ export const HOME_COPY = {
     refreshFailed: 'העדכון לא הצליח. מוצגים הנתונים מהטעינה הקודמת.',
     noGlucose: 'אין קריאות סוכר בטווח הזה',
     today: 'היום',
-    coverage: 'כיסוי הזמן עד שעת העדכון',
     lastReading: 'קריאה אחרונה',
     minutesAgo: 'דקות מאז הקריאה',
     to: 'עד',
-    dailyInsulin: 'אינסולין יומי',
     basal: 'בזאל',
     bolus: 'בולוס',
-    total: 'סה״כ',
-    sameHours: 'השוואה לאותן שעות בכל יום',
-    insulinTotalIncomplete:
-      'תיעוד הבזאל חלקי. הסכום המתועד עשוי להיות נמוך מהכמות שניתנה.',
     week: '7 הימים המלאים האחרונים',
     mean: 'ממוצע סוכר',
     daysAvailable: 'ימים עם נתונים',
@@ -57,9 +53,8 @@ export const HOME_COPY = {
       'recorded-bolus': {short: 'בולוס', accessible: 'בולוס מתועד בלבד'},
       'recorded-basal': {short: 'בזאל', accessible: 'בזאל מתועד בלבד'},
     },
-    range: 'זמן בטווח',
-    rangeNote: 'אחוז הזמן בטווח היעד מתוך הזמן שנמדד',
     open: 'פתיחת הפירוט',
+    browseDays: 'מעבר בין ימים',
     chat: 'מקום לשאלה שלך',
     chatHint:
       'פתחו את הצ׳אט כדי לשאול על הנתונים, לזהות דפוסים ולהעמיק במה שמעניין אתכם.',
@@ -67,16 +62,14 @@ export const HOME_COPY = {
     chatUnavailable: 'אפשר לפתוח את הצ׳אט ולהשלים את ההגדרה.',
     labels: {
       'glucose-graph': 'גרף סוכר',
-      'time-in-range': 'זמן בטווח',
-      'daily-insulin': 'אינסולין יומי',
+      'daily-overview': DAILY_OVERVIEW_COPY.he.title,
       'weekly-glucose': 'מגמת סוכר שבועית',
       'weekly-insulin': 'מגמת אינסולין שבועית',
       chat: 'צ׳אט',
     },
     hints: {
       'glucose-graph': 'הסוכר לאורך היום',
-      'time-in-range': 'התפלגות הקריאות היום',
-      'daily-insulin': 'בזאל ובולוס מהיום',
+      'daily-overview': 'זמן בטווח, מדדי סוכר, אינסולין וכיסוי חיישן',
       'weekly-glucose': 'ממוצע יומי בשבוע האחרון',
       'weekly-insulin': 'בזאל ובולוס בכל יום',
       chat: 'שיחה במרחק נגיעה',
@@ -117,17 +110,11 @@ export const HOME_COPY = {
     refreshFailed: 'Refresh failed. Showing data from the previous load.',
     noGlucose: 'No glucose readings in this window',
     today: 'Today',
-    coverage: 'Time covered up to the update',
     lastReading: 'Last reading',
     minutesAgo: 'minutes since reading',
     to: 'through',
-    dailyInsulin: 'Daily insulin',
     basal: 'Basal',
     bolus: 'Bolus',
-    total: 'Total',
-    sameHours: 'Compared over the same hours each day',
-    insulinTotalIncomplete:
-      'Basal records are incomplete. The recorded amount may be lower than insulin delivered.',
     week: 'Last 7 complete days',
     mean: 'Mean glucose',
     daysAvailable: 'days with data',
@@ -141,9 +128,8 @@ export const HOME_COPY = {
       'recorded-bolus': {short: 'Bolus', accessible: 'Recorded bolus only'},
       'recorded-basal': {short: 'Basal', accessible: 'Recorded basal only'},
     },
-    range: 'Time in range',
-    rangeNote: 'Percentage of observed time in your target range',
     open: 'Open details',
+    browseDays: 'Browse days',
     chat: 'A space for your questions',
     chatHint:
       'Open chat to ask about your data, explore patterns, and look closer at what matters to you.',
@@ -151,16 +137,15 @@ export const HOME_COPY = {
     chatUnavailable: 'Open chat to complete setup.',
     labels: {
       'glucose-graph': 'Glucose chart',
-      'time-in-range': 'Time in range',
-      'daily-insulin': 'Daily insulin',
+      'daily-overview': DAILY_OVERVIEW_COPY.en.title,
       'weekly-glucose': 'Weekly glucose trend',
       'weekly-insulin': 'Weekly insulin trend',
       chat: 'Chat',
     },
     hints: {
       'glucose-graph': 'Glucose throughout your day',
-      'time-in-range': 'Today’s reading distribution',
-      'daily-insulin': 'Today’s basal and bolus',
+      'daily-overview':
+        'Time in range, glucose metrics, insulin and sensor coverage',
       'weekly-glucose': 'Daily means from the past week',
       'weekly-insulin': 'Basal and bolus each day',
       chat: 'A conversation, one tap away',

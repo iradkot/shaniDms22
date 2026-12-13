@@ -52,7 +52,7 @@ internal class WidgetSummaryOverview(
     trend: String, description: String, forecast: WidgetSummaryForecast?, trendArrow: String,
   ) {
     val fresh = value != null && timestamp != null && widgetTimestampIsFresh(timestamp, now)
-    val pair = forecast?.takeIf { fresh && it.first.ts > now && it.second.ts > it.first.ts }
+    val pair = forecast?.takeIf { fresh && it.isUpcoming(now) }
     val measured = value?.toString() ?: "—"
     val stamp = glucoseClock?.let { context.getString(R.string.summary_glucose_clock, ltr(it)) }
       ?: context.getString(R.string.summary_waiting)
@@ -65,8 +65,7 @@ internal class WidgetSummaryOverview(
     } ?: status
     // Target clocks remain unambiguous even when the launcher delays its next update.
     // Add offsets only when the prediction and CGM timestamps share a displayed minute.
-    val aligned = pair != null && timestamp != null &&
-      (pair.first.ts - WIDGET_FORECAST_STEP_MS) / 60_000L == timestamp / 60_000L
+    val aligned = pair != null && timestamp != null && pair.alignedWith(timestamp)
     fun targetLabel(point: WidgetForecastPoint?, minutes: Int) = when {
       point == null -> ""
       aligned -> context.getString(R.string.summary_offset, minutes, time(point.ts))
@@ -174,7 +173,6 @@ internal class WidgetSummaryOverview(
       else -> context.getString(R.string.summary_overview_partial, coverageText)
     })
     color(R.id.summary_basal_status, if (today?.totalInsulin == null) amber else muted)
-    text(R.id.summary_chevron, chevron)
     views.setContentDescription(R.id.summary_insulin_panel, "$description $prior")
   }
 
@@ -191,7 +189,7 @@ internal class WidgetSummaryOverview(
       R.id.summary_forecast_second, R.id.summary_forecast_chevron)) size(id, metric * .059f)
     for (id in intArrayOf(R.id.summary_bolus, R.id.summary_basal)) size(id, metric * .043f)
     for (id in intArrayOf(R.id.summary_first_time, R.id.summary_second_time)) {
-      size(id, minOf(caption, dimension * .031f / scale))
+      size(id, minOf(caption, dimension * (if (rtl && width < 280) .028f else .031f) / scale))
     }
     for (id in intArrayOf(R.id.summary_freshness, R.id.summary_forecast_title,
       R.id.summary_glucose_status, R.id.summary_coverage, R.id.summary_window,

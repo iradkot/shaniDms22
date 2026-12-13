@@ -12,6 +12,7 @@ import org.json.JSONArray
 
 internal object GlucoseWidgetSync {
   private val foregroundRefresh = WidgetDailyRefreshThrottle()
+  private val historyRefresh = WidgetDailyRefreshThrottle()
   private val asyncJobs = mutableSetOf<Job>()
 
   /** A launcher summary must also recover while foreground glucose is updating. */
@@ -67,7 +68,8 @@ internal object GlucoseWidgetSync {
     val baseUrl = configuration.baseUrl
     val secret = configuration.apiSecretSha1
     val sparklineHours = prefs.getInt(GlucoseSyncWorker.KEY_SPARKLINE_HOURS, 3).coerceIn(1, 12)
-    val entries = fetchRecentEntries(baseUrl, secret, sparklineHours, guardedFetch)
+    // Publish an initial slice immediately. The complete range query below fills dense CGM histories.
+    val entries = fetchRecentEntries(baseUrl, secret, maxOf(3, sparklineHours), guardedFetch)
     val latest = latestWidgetBgFromEntries(entries)
     if (latest == null && GlucoseAlertStore.readConfiguration(context)?.hasEnabledForecastRules != true) return false
     val load = runCatching {
@@ -159,16 +161,38 @@ internal object GlucoseWidgetSync {
       }
     }
     val daily = runCatching {
-      WidgetDailySummaryStore.fetch(context, configuration, low, high, fetch = guardedFetch, onProgress = ::publishDaily)
+      WidgetDailySummaryStore.fetch(context, configuration, low, high, fetch = guardedFetch,
+        onReadings = { publishHistory(context, configuration, it) }, onProgress = ::publishDaily)
     }.getOrNull()
     if (daily != null) publishDaily(daily)
     return true
   }
 
-  fun syncAsync(context: Context) {
+  private fun publishHistory(context: Context, source: WidgetSyncConfiguration.Ready, points: List<WidgetEntryPoint>) {
+    GlucoseWidgetCredentialStore.withConfigurationLock {
+      if (GlucoseWidgetCredentialStore.readSyncConfiguration(context) == source &&
+        GlucoseWidgetUpdater.backfillHistory(context, points)) GlucoseWidgetUpdater.updateWidgets(context)
+    }
+  }
+
+  /** A range tap renders from cache first. Recover from an old cache or a server-side row cap. */
+  fun fillGraphHistoryIfNeeded(context: Context, hours: Int) = launchAsync(context) { app ->
+    val source = GlucoseWidgetCredentialStore.readSyncConfiguration(app) as? WidgetSyncConfiguration.Ready
+      ?: return@launchAsync
+    val missing = GlucoseWidgetUpdater.missingHistory(app, hours) ?: return@launchAsync
+    if (!historyRefresh.claim(source, GlucoseWidgetUpdater.getRangeThresholds(app), SystemClock.elapsedRealtime())) return@launchAsync
+    val points = fetchOlderWidgetHistory(missing, source) { url, secret ->
+      if (GlucoseWidgetCredentialStore.readSyncConfiguration(app) == source) fetchWidgetJsonArray(url, secret) else null
+    }
+    publishHistory(app, source, points)
+  }
+
+  fun syncAsync(context: Context) = launchAsync(context) { syncOnce(it) }
+
+  private fun launchAsync(context: Context, work: (Context) -> Unit) {
     val appContext = context.applicationContext
     val job = CoroutineScope(Dispatchers.IO).launch(start = CoroutineStart.LAZY) {
-      runCatching { syncOnce(appContext) }
+      runCatching { work(appContext) }
     }
     synchronized(asyncJobs) { asyncJobs.add(job) }
     job.invokeOnCompletion { synchronized(asyncJobs) { asyncJobs.remove(job) } }

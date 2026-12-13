@@ -9,7 +9,6 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.widget.RemoteViews
-import com.shanidms22.MainActivity
 import java.util.UUID
 
 /** Per-instance navigation only. A new token retires the previous immutable launcher clicks. */
@@ -180,8 +179,8 @@ class MealWidgetProvider : BaseGlucoseWidgetProvider() {
       command: MealCommand, activity: Boolean, entryId: String?, speed: MealSpeed?): PendingIntent {
       val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
       if (command == MealCommand.OPEN_APP) {
-        return PendingIntent.getActivity(context, id, Intent(context, MainActivity::class.java)
-          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
+        val destination = if (scope == null) WidgetDestination.SETTINGS else WidgetDestination.MEALS
+        return destination.pending(context, id)
       }
       val intent = Intent(context, if (activity) MealActionActivity::class.java else MealWidgetProvider::class.java)
         .setAction(CLICK)

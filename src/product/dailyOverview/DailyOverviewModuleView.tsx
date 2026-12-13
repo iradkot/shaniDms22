@@ -21,16 +21,12 @@ import {
 } from '../personalization/types';
 import type {DailyOverviewPreferencesRuntime} from './runtime';
 import {DAILY_OVERVIEW_COPY} from './copy';
-import {
-  DailyOverviewCard,
-  dailyCardLabel,
-  dailyCardLayout,
-} from './DailyOverviewCards';
+import {DailyOverviewCard, dailyCardLabel} from './DailyOverviewCards';
 import {DailyRangeMotionContext, RangeGraphic} from './DailyRangeGraphic';
 import {DailyOverviewReorderList} from './DailyOverviewReorderList';
 
 import {DailyIcon} from './DailyIcon';
-import {DailyCardPlaceholder} from './DailyCardPlaceholder';
+import {DailyOverviewContent} from './DailyOverviewContent';
 import {DailyValueMotion} from './DailyValueMotion';
 import {useDailyMotionEnabled} from './DailyDayTransition';
 import {
@@ -108,8 +104,6 @@ function DailyOverviewSession({
   });
   return <DailyOverviewBody {...props} {...data} />;
 }
-
-const StableDailyCard = React.memo(DailyOverviewCard);
 
 // Intermediate uncached dates all share the same placeholder tree. The picker
 // subscribes directly to the cursor, independent of data and editor updates.
@@ -519,42 +513,19 @@ const DailyOverviewBody = React.memo(function DailyOverviewBody({
           day={overview?.period.startMs}
           enabled={motionEnabled}>
           <DailyRangeMotionContext.Provider value={rangeMotion}>
-            {overview ? (
-              <View testID="daily-overview-content" style={styles.cards}>
+            {overview || !failed ? (
+              <DailyOverviewContent
+                preferences={preferences}
+                locale={locale}
+                overview={overview}
+                insulinComparison={insulinComparison}>
                 {draft ? (
                   <View style={[styles.liveHeading, direction]}>
                     <View style={styles.liveDot} />
                     <Text style={styles.liveText}>{copy.live}</Text>
                   </View>
                 ) : null}
-                {dailyCardLayout(preferences.cardOrder).map(id => (
-                  <View key={id} testID={`daily-overview-card-${id}`}>
-                    <StableDailyCard
-                      id={id}
-                      overview={overview}
-                      locale={locale}
-                      rangeStyle={preferences.rangeStyle}
-                      insulinComparison={
-                        id === 'insulin' ? insulinComparison : undefined
-                      }
-                    />
-                  </View>
-                ))}
-              </View>
-            ) : !failed ? (
-              <View
-                testID="daily-overview-placeholders"
-                style={styles.cards}
-                accessibilityState={{busy: true}}>
-                {dailyCardLayout(preferences.cardOrder).map(id => (
-                  <DailyCardPlaceholder
-                    key={id}
-                    id={id}
-                    locale={locale}
-                    rangeStyle={preferences.rangeStyle}
-                  />
-                ))}
-              </View>
+              </DailyOverviewContent>
             ) : null}
           </DailyRangeMotionContext.Provider>
         </DailyValueMotion>
@@ -603,7 +574,6 @@ const styles = StyleSheet.create({
     height: 44,
     backgroundColor: dailyColors.surface,
   },
-  cards: {gap: 10},
   inlineError: {
     paddingVertical: 4,
     paddingHorizontal: 12,

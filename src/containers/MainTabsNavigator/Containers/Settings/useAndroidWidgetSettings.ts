@@ -9,9 +9,15 @@ import {
 } from 'app/services/androidGlucoseLiveSurface';
 
 const KEY = 'settings.widget.v1';
+export const widgetRangeOptions = [
+  {id: 1, label: '1h'},
+  {id: 2, label: '2h'},
+  {id: 3, label: '3h'},
+] as const;
+
 interface WidgetSettings {
   liveMode: boolean;
-  rangeHours: 1 | 3;
+  rangeHours: (typeof widgetRangeOptions)[number]['id'];
   chartStyle: 'line' | 'points';
 }
 
@@ -24,9 +30,12 @@ const readSettings = async (): Promise<WidgetSettings> => {
     // Absent or unreadable settings use the same field defaults.
   }
   const value = isRecord(stored) ? stored : {};
+  const range = widgetRangeOptions.find(
+    option => option.id === value.rangeHours,
+  );
   return {
     liveMode: typeof value.liveMode === 'boolean' ? value.liveMode : true,
-    rangeHours: value.rangeHours === 1 ? 1 : 3,
+    rangeHours: range?.id ?? 3,
     chartStyle: value.chartStyle === 'points' ? 'points' : 'line',
   };
 };

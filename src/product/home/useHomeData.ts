@@ -15,12 +15,12 @@ import {
   HOME_TODAY_REFRESH_MS,
   loadHomeWeeklyInsulinData,
   type HomeDataSources,
-  type HomeDataWidgetId,
   type HomeLaneState,
   type HomeTodayData,
   type HomeWeeklyGlucoseData,
   type HomeWeeklyInsulinData,
 } from './homeData';
+import type {HomeSectionId} from './homeLayout';
 
 interface ScopedLane<T> {
   readonly scopeKey: string;
@@ -120,7 +120,7 @@ const useHomeLane = <T>({
 export interface UseHomeDataInput {
   readonly sources: HomeDataSources;
   readonly thresholds: TrendsRangeThresholds;
-  readonly enabledWidgetIds: readonly HomeDataWidgetId[];
+  readonly enabledWidgetIds: readonly HomeSectionId[];
   readonly scopeKey: string;
   readonly nowMs: number;
   readonly refreshSequence: number;
@@ -164,15 +164,11 @@ export const useHomeData = (input: UseHomeDataInput): HomeDataState => {
     [veryLowMaxMgDl, targetMinMgDl, targetMaxMgDl, highMaxMgDl],
   );
   const glucoseRangeKey = `${dayStartMs}:${veryLowMaxMgDl}:${targetMinMgDl}:${targetMaxMgDl}:${highMaxMgDl}`;
-  const todayEnabled = enabledWidgetIds.some(
-    id =>
-      id === 'glucose-graph' ||
-      id === 'time-in-range' ||
-      id === 'daily-insulin',
-  );
+  const insulinComparisonEnabled = enabledWidgetIds.includes('daily-overview');
+  const todayEnabled =
+    insulinComparisonEnabled || enabledWidgetIds.includes('glucose-graph');
   const weeklyGlucoseEnabled = enabledWidgetIds.includes('weekly-glucose');
   const weeklyInsulinEnabled = enabledWidgetIds.includes('weekly-insulin');
-  const insulinComparisonEnabled = enabledWidgetIds.includes('daily-insulin');
 
   const loadToday = useCallback(
     async (isCurrent: () => boolean): Promise<HomeTodayData> => {

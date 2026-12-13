@@ -5,7 +5,10 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import kotlin.math.abs
 
-internal data class WidgetSummaryForecast(val first: WidgetForecastPoint, val second: WidgetForecastPoint)
+internal data class WidgetSummaryForecast(val first: WidgetForecastPoint, val second: WidgetForecastPoint) {
+  fun isUpcoming(nowMs: Long) = first.ts > nowMs && second.ts > first.ts
+  fun alignedWith(timestamp: Long) = (first.ts - WIDGET_FORECAST_STEP_MS) / 60_000L == timestamp / 60_000L
+}
 
 // A credential rotation or change of workspace can keep the same Nightscout URL.
 private fun WidgetSyncConfiguration.Ready.summarySourceKey(): String = MessageDigest.getInstance("SHA-256")

@@ -1,0 +1,4 @@
+<ViewFlipper xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/graph_flipper" style="@style/GraphZoom" android:inAnimation="@anim/graph_zoom_1_to_2">
+  <include layout="@layout/graph_history_trace"/>
+</ViewFlipper>

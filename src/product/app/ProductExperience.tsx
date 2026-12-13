@@ -492,6 +492,7 @@ export const ProductExperience = ({
   const openDestinationRequestRef = useRef(openDestinationRequest);
   openDestinationRequestRef.current = openDestinationRequest;
   const consumedNavigationIntentId = useRef<string | undefined>(undefined);
+  const [dayIntentId, setDayIntentId] = useState<string>();
   useEffect(() => {
     if (
       navigationIntent === undefined ||
@@ -500,6 +501,11 @@ export const ProductExperience = ({
       return;
     }
     consumedNavigationIntentId.current = navigationIntent.id;
+    // The user can browse away from today inside a day module. A new tap on
+    // the same widget should restore its date without duplicating shell history.
+    if (navigationIntent.request.focus?.kind === 'day') {
+      setDayIntentId(navigationIntent.id);
+    }
     openDestinationRequestRef.current(navigationIntent.request);
     onNavigationIntentConsumed?.(navigationIntent.id);
   }, [navigationIntent, onNavigationIntentConsumed]);
@@ -609,6 +615,8 @@ export const ProductExperience = ({
               ? {}
               : {onOpenLegacy: openLegacyDestination})}
           />
+        ) : request.focus?.kind === 'day' ? (
+          <React.Fragment key={dayIntentId}>{rendered}</React.Fragment>
         ) : (
           rendered
         );
@@ -641,6 +649,7 @@ export const ProductExperience = ({
               homeBackHandler.current = handler;
             }}
             value={layoutProfile.home ?? DEFAULT_HOME_PREFERENCES}
+            dailyPreferences={layoutProfile.dailyOverview}
             hydrated={personalization !== undefined}
             sources={{
               ...(dailyOverviewRuntime

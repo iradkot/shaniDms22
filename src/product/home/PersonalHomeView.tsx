@@ -5,13 +5,19 @@ import {ProductPage} from '../ui';
 import {ReorderList} from '../ui/reorder';
 import {
   DEFAULT_HOME_PREFERENCES,
-  HOME_WIDGET_IDS,
-  type HomeWidgetId,
+  type StoredDailyOverviewPreferences,
   type StoredHomePreferences,
 } from '../personalization';
 import {useRefreshingNow} from '../time/useRefreshingNow';
 import {HomeWidget, HOME_WIDGET_COLORS, HOME_WIDGET_ICONS} from './HomeWidgets';
 import {HOME_COPY} from './homeCopy';
+import {
+  HOME_SECTIONS,
+  reorderHomeSections,
+  toggleHomeSection,
+  visibleHomeSections,
+  type HomeSectionId,
+} from './homeLayout';
 import {useHomeData} from './useHomeData';
 import type {HomeDataSources} from './homeData';
 
@@ -20,11 +26,12 @@ export interface PersonalHomeViewProps {
   /** Account, workspace, source and form factor identify a presentation session. */
   readonly scopeKey: string;
   readonly value: StoredHomePreferences;
+  readonly dailyPreferences?: StoredDailyOverviewPreferences | undefined;
   readonly hydrated: boolean;
   readonly sources: HomeDataSources;
   readonly thresholds: TrendsRangeThresholds;
   readonly onSave?: (value: StoredHomePreferences) => Promise<void>;
-  readonly onOpenWidget: (id: HomeWidgetId, dayStartMs?: number) => void;
+  readonly onOpenWidget: (id: HomeSectionId, dayStartMs?: number) => void;
   readonly modules: React.ReactNode;
   readonly chatReady?: boolean;
   readonly now?: () => number;
@@ -45,6 +52,7 @@ function HomeSession({
   locale,
   scopeKey,
   value,
+  dailyPreferences,
   hydrated,
   sources,
   thresholds,
@@ -115,9 +123,7 @@ function HomeSession({
     ...(now ? {now} : {}),
   });
   const enabledWidgetIds = showingPersonal
-    ? preferences.widgetOrder.filter(
-        id => !preferences.hiddenWidgets.includes(id),
-      )
+    ? visibleHomeSections(preferences)
     : [];
   const data = useHomeData({
     sources,
@@ -305,28 +311,22 @@ function HomeSession({
                 {c.widgets}
               </Text>
               <View style={[s.options, reverse]}>
-                {HOME_WIDGET_IDS.map(id => (
+                {HOME_SECTIONS.map(id => (
                   <Pressable
                     key={id}
                     testID={`home-toggle-${id}`}
                     accessibilityRole="checkbox"
-                    aria-checked={!draft.hiddenWidgets.includes(id)}
+                    aria-checked={enabledWidgetIds.includes(id)}
                     accessibilityLabel={c.labels[id]}
                     accessibilityState={{
-                      checked: !draft.hiddenWidgets.includes(id),
+                      checked: enabledWidgetIds.includes(id),
                       disabled: saving,
                     }}
                     disabled={saving}
-                    onPress={() =>
-                      update({
-                        hiddenWidgets: draft.hiddenWidgets.includes(id)
-                          ? draft.hiddenWidgets.filter(hidden => hidden !== id)
-                          : [...draft.hiddenWidgets, id],
-                      })
-                    }
+                    onPress={() => setDraft(toggleHomeSection(draft, id))}
                     style={[
                       s.widgetOption,
-                      !draft.hiddenWidgets.includes(id) && s.widgetSelected,
+                      enabledWidgetIds.includes(id) && s.widgetSelected,
                     ]}>
                     <View style={[s.optionTitle, reverse]}>
                       <Text
@@ -335,7 +335,7 @@ function HomeSession({
                       </Text>
                       <Text style={[s.optionLabel, rtl]}>{c.labels[id]}</Text>
                       <Text style={s.check}>
-                        {draft.hiddenWidgets.includes(id) ? '+' : '✓'}
+                        {enabledWidgetIds.includes(id) ? '✓' : '+'}
                       </Text>
                     </View>
                     <Text style={[s.small, rtl]}>{c.hints[id]}</Text>
@@ -392,17 +392,7 @@ function HomeSession({
                         </View>
                       ),
                     }))}
-                    onReorder={ids => {
-                      // Hidden cards retain their relative order and return after visible cards.
-                      update({
-                        widgetOrder: [
-                          ...(ids as HomeWidgetId[]),
-                          ...draft.widgetOrder.filter(id =>
-                            draft.hiddenWidgets.includes(id),
-                          ),
-                        ],
-                      });
-                    }}
+                    onReorder={ids => setDraft(reorderHomeSections(draft, ids))}
                   />
                 </>
               ) : null}
@@ -439,6 +429,7 @@ function HomeSession({
                   locale={locale}
                   nowMs={nowMs}
                   preferences={preferences}
+                  dailyPreferences={dailyPreferences}
                   {...data}
                   chatReady={chatReady}
                   onOpen={onOpenWidget}

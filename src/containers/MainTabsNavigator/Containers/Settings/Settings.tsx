@@ -37,7 +37,10 @@ import {
 import {t as tr} from 'app/i18n/translations';
 import {addOpacity} from 'app/style/styling.utils';
 import {WidgetSettingRow, WidgetChoices} from './sections/WidgetSettingRow';
-import {useAndroidWidgetSettings} from './useAndroidWidgetSettings';
+import {
+  useAndroidWidgetSettings,
+  widgetRangeOptions,
+} from './useAndroidWidgetSettings';
 import {useThemeSettings} from 'app/contexts/ThemeSettingsContext';
 import {NATIVE_RUNTIME_CONFIG} from 'app/platform/native/runtimeConfig';
 import {AppVersionRow} from 'app/product/settings/AppVersionRow';
@@ -1129,10 +1132,12 @@ const Settings: React.FC = () => {
               </WidgetSettingRow>
               <WidgetSettingRow
                 icon="timeline"
-                title={language === 'he' ? 'טווח גרף בווידג׳ט' : 'Widget chart range'}
-                description={language === 'he' ? 'בחר 1ש׳ או 3ש׳ לפי מה שנוח לך לראות.' : 'Choose 1h or 3h for the sparkline view.'}>
+                title={language === 'he' ? 'טווח ברירת המחדל' : 'Default graph range'}
+                description={language === 'he'
+                  ? 'כל ווידג׳ט שומר את הטווח שבחרת בו במסך הבית.'
+                  : 'Each widget remembers the range you select on the home screen.'}>
                 <WidgetChoices
-                  options={[{id: 1, label: '1h'}, {id: 3, label: '3h'}] as const}
+                  options={widgetRangeOptions}
                   value={widget.rangeHours}
                   onSelect={rangeHours => updateWidget({rangeHours})}
                 />
@@ -1140,11 +1145,13 @@ const Settings: React.FC = () => {
               <WidgetSettingRow
                 icon="scatter-plot"
                 title={language === 'he' ? 'סגנון גרף בווידג׳ט' : 'Widget chart style'}
-                description={language === 'he' ? 'קו רציף או נקודות בצבעי סוכר.' : 'Continuous line or glucose-colored points.'}>
+                description={language === 'he'
+                  ? 'הצג נקודות מדידה עם קו מחבר או בלעדיו.'
+                  : 'Show readings as dots with or without a connecting line.'}>
                 <WidgetChoices
                   options={[
-                    {id: 'line', label: language === 'he' ? 'קו' : 'Line'},
-                    {id: 'points', label: language === 'he' ? 'נק׳' : 'Dots'},
+                    {id: 'line', label: language === 'he' ? 'עם קו' : 'With line'},
+                    {id: 'points', label: language === 'he' ? 'רק נקודות' : 'Dots only'},
                   ] as const}
                   value={widget.chartStyle}
                   onSelect={chartStyle => updateWidget({chartStyle})}

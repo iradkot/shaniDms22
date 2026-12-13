@@ -13,13 +13,14 @@ import {
   PersonalHomeView,
   type PersonalHomeViewProps,
 } from 'app/product/home/PersonalHomeView';
+import {DailyInsulinCard} from 'app/product/dailyOverview/DailyInsulinCard';
+import {DailyRangeCard} from 'app/product/dailyOverview/DailyRangeCard';
 import {GlucoseMiniChart, HomeWidget} from 'app/product/home/HomeWidgets';
+import {HOME_SECTIONS, type HomeSectionId} from 'app/product/home/homeLayout';
 import type {HomeWeeklyInsulinDay} from 'app/product/home/homeData';
 import {ReorderList} from 'app/product/ui/reorder';
 import {
   DEFAULT_HOME_PREFERENCES,
-  HOME_WIDGET_IDS,
-  type HomeWidgetId,
   type StoredHomePreferences,
 } from 'app/product/personalization';
 
@@ -30,9 +31,12 @@ const thresholds = {
   targetMaxMgDl: 180,
   highMaxMgDl: 250,
 };
-const visibleDefaults = DEFAULT_HOME_PREFERENCES.widgetOrder.filter(
-  id => !DEFAULT_HOME_PREFERENCES.hiddenWidgets.includes(id),
-);
+const visibleDefaults = [
+  'glucose-graph',
+  'daily-overview',
+  'weekly-glucose',
+  'chat',
+];
 
 function deferred() {
   let resolve!: () => void;
@@ -100,15 +104,21 @@ describe('Personal Home editor', () => {
       await control.props.onPress();
     });
   };
-  const widgetIds = (): HomeWidgetId[] =>
+  const widgetIds = (): HomeSectionId[] =>
     tree!.root.findAllByType(HomeWidget).map(node => node.props.id);
   const has = (testID: string) =>
     tree!.root.findAllByProps({testID}).length > 0;
   const graphHours = () => tree!.root.findByType(GlucoseMiniChart).props.hours;
-  const insulinCard = () =>
-    tree!.root
-      .findAllByType(HomeWidget)
-      .find(node => node.props.id === 'daily-insulin')!;
+  const insulinCard = () => tree!.root.findByType(DailyInsulinCard);
+  const insulinValue = (id: string) =>
+    insulinCard()
+      .findAllByProps({testID: `daily-overview-insulin-${id}`})
+      .find(node => node.type === Text)?.props.children;
+  const comparisonValues = (mode: 'yesterday' | 'week') =>
+    insulinCard()
+      .findByProps({testID: `daily-overview-comparison-${mode}`})
+      .findAllByType(Text)
+      .map(node => node.props.children);
   const insulinText = () =>
     insulinCard()
       .findAllByType(Text)
@@ -141,7 +151,7 @@ describe('Personal Home editor', () => {
       },
     });
     const text = tree!.root
-      .findByProps({testID: 'home-widget-time-in-range'})
+      .findByProps({testID: 'home-widget-daily-overview'})
       .findAllByType(Text)
       .map(node => node.props.children)
       .flat(Infinity)
@@ -149,7 +159,7 @@ describe('Personal Home editor', () => {
     expect(text).toContain('70–140 mg/dL');
     expect(text).toContain('16.67%');
     expect(text).toContain('60%');
-    for (const id of ['glucose-graph', 'time-in-range']) {
+    for (const id of ['glucose-graph', 'daily-overview']) {
       const note = tree!.root
         .findByProps({testID: `home-widget-${id}`})
         .findByProps({testID: 'daily-overview-glucose-freshness'});
@@ -197,11 +207,12 @@ describe('Personal Home editor', () => {
         },
       },
     });
-    expect(has('home-insulin-estimated-basal')).toBe(true);
-    expect(has('home-insulin-unavailable-total')).toBe(true);
-    expect(has('home-insulin-estimated-total')).toBe(false);
+    expect(insulinValue('estimated-basal')).toBe('12.5 U');
+    expect(insulinValue('estimated-total')).toBeUndefined();
     expect(insulinText()).toContain('בזאל משוער');
     expect(insulinText().match(/12\.5 U/g)).toHaveLength(1);
+    await press('daily-overview-insulin-details');
+    expect(insulinValue('unavailable-total')).toBe('—');
   });
 
   it.each<{
@@ -212,7 +223,7 @@ describe('Personal Home editor', () => {
   }>([
     {
       summary: {quality: 'available', basalUnits: 8, bolusUnits: 4},
-      primary: 'home-insulin-total',
+      primary: 'total',
       expected: '12 U',
       total: true,
     },
@@ -224,7 +235,7 @@ describe('Personal Home editor', () => {
         estimatedBasalUnits: 10,
         estimatedTotalUnits: 14,
       },
-      primary: 'home-insulin-total',
+      primary: 'total',
       expected: '12 U',
       total: true,
     },
@@ -235,7 +246,7 @@ describe('Personal Home editor', () => {
         basalCoveredMs: 0,
         basalCoveragePercent: 0,
       },
-      primary: 'home-insulin-recorded-bolus',
+      primary: 'recorded-bolus',
       expected: '0 U',
       total: false,
     },
@@ -247,7 +258,7 @@ describe('Personal Home editor', () => {
         basalCoveredMs: 7_200_000,
         basalCoveragePercent: 40,
       },
-      primary: 'home-insulin-recorded-subtotal',
+      primary: 'recorded-subtotal',
       expected: '5.3 U',
       total: false,
     },
@@ -258,7 +269,7 @@ describe('Personal Home editor', () => {
         basalCoveredMs: 7_200_000,
         basalCoveragePercent: 40,
       },
-      primary: 'home-insulin-recorded-basal',
+      primary: 'basal',
       expected: '1.3 U',
       total: false,
     },
@@ -269,7 +280,7 @@ describe('Personal Home editor', () => {
         bolusUnits: 4,
         basalEstimated: true,
       },
-      primary: 'home-insulin-recorded-bolus',
+      primary: 'recorded-bolus',
       expected: '4 U',
       total: false,
     },
@@ -286,18 +297,14 @@ describe('Personal Home editor', () => {
           },
         },
       });
-      expect(
-        insulinCard()
-          .findAllByProps({testID: primary})
-          .find(node => node.type === Text)!.props.children,
-      ).toBe(expected);
-      expect(
-        insulinCard().findAllByProps({testID: 'home-insulin-total'}).length > 0,
-      ).toBe(total);
+      expect(insulinValue(primary)).toBe(expected);
+      expect(has('daily-overview-insulin-total')).toBe(total);
       if (summary.quality === 'partial' && summary.basalUnits !== undefined) {
         expect(insulinText()).toContain('1.3 U');
         expect(insulinText()).toContain('40');
-        expect(insulinText()).toContain('סכום חלקי מתועד');
+        expect(insulinText()).toContain(
+          summary.bolusUnits === undefined ? 'בזאל מתועד' : 'סכום חלקי מתועד',
+        );
       }
       if (summary.quality === 'available' && summary.basalEstimated) {
         expect(insulinText()).not.toContain('100 U');
@@ -340,16 +347,18 @@ describe('Personal Home editor', () => {
       },
       asOfMs: now(),
     });
-    const textAt = (testID: string) =>
-      insulinCard()
-        .findAllByProps({testID})
-        .find(node => node.type === Text)!.props.children;
-    expect(textAt('home-insulin-yesterday-value')).toBe('6 U');
-    expect(textAt('home-insulin-yesterday-delta')).toBe('+2 U');
-    expect(textAt('home-insulin-weekAverage-value')).toBe('7.2 U');
-    expect(textAt('home-insulin-weekAverage-delta')).toBe('+0.8 U');
-    expect(insulinText()).toContain('00:00–16:00');
-    expect(insulinText()).toContain('השוואה לאותן שעות בכל יום');
+    await press('daily-overview-insulin-details');
+    expect(comparisonValues('yesterday')).toContain('6 U');
+    expect(insulinValue('delta')).toBe('+2 U');
+    expect(
+      comparisonValues('yesterday').filter(value => value === '00:00–16:00'),
+    ).toHaveLength(2);
+    await press('daily-overview-compare-week');
+    expect(comparisonValues('week')).toContain('7.2 U');
+    expect(insulinValue('delta')).toBe('+0.8 U');
+    expect(
+      comparisonValues('week').filter(value => value === '00:00–16:00'),
+    ).toHaveLength(2);
   });
 
   it('keeps today visible when comparison history fails', async () => {
@@ -371,7 +380,8 @@ describe('Personal Home editor', () => {
         },
       },
     });
-    expect(insulinText()).toContain('8 U');
+    await press('daily-overview-insulin-details');
+    expect(insulinValue('recorded-bolus')).toBe('8 U');
     expect(insulinText()).toContain('אין נתוני אינסולין זמינים להשוואה הזאת.');
     expect(insulinText()).not.toContain('הנתונים אינם זמינים כרגע');
   });
@@ -409,47 +419,99 @@ describe('Personal Home editor', () => {
           },
         },
       });
-      const textAt = (testID: string) =>
-        insulinCard()
-          .findAllByProps({testID})
-          .find(node => node.type === Text)!.props.children;
       expect(
-        textAt(
-          estimated
-            ? 'home-insulin-estimated-total'
-            : 'home-insulin-recorded-subtotal',
-        ),
+        insulinValue(estimated ? 'estimated-total' : 'recorded-subtotal'),
       ).toBe(estimated ? '5.8 U' : '3.8 U');
-      expect(textAt('home-insulin-yesterday-value')).toBe(
+      await press('daily-overview-insulin-details');
+      expect(comparisonValues('yesterday')).toContain(
         estimated ? '5 U' : '2 U',
       );
-      expect(textAt('home-insulin-yesterday-delta')).toBe(
-        estimated ? '+0.8 U' : '0 U',
-      );
-      expect(textAt('home-insulin-weekAverage-delta')).toBe(
-        estimated ? '+0.8 U' : '0 U',
-      );
+      expect(insulinValue('delta')).toBe(estimated ? '+0.8 U' : '0 U');
+      await press('daily-overview-compare-week');
+      expect(insulinValue('delta')).toBe(estimated ? '+0.8 U' : '0 U');
       expect(insulinText()).toContain(estimated ? 'סה״כ משוער' : 'בולוס מתועד');
       expect(insulinText()).toContain('1.8 U');
       expect(insulinText()).toContain('33');
       if (estimated) {
         expect(insulinText()).toContain('בזאל משוער');
         expect(insulinText()).toContain('3.8 U');
-        expect(textAt('home-insulin-estimated-basal')).toBe('3.8 U');
-        expect(textAt('home-insulin-basal')).toBe('1.8 U');
+        expect(insulinValue('estimated-basal')).toBe('3.8 U');
+        expect(insulinValue('detail-basal')).toBe('1.8 U');
       }
     },
   );
+
+  it('replaces both legacy sections with one customizable overview using the same daily read', async () => {
+    await mount({
+      value: {
+        ...DEFAULT_HOME_PREFERENCES,
+        widgetOrder: [
+          'daily-insulin',
+          'glucose-graph',
+          'chat',
+          'time-in-range',
+          'weekly-glucose',
+          'weekly-insulin',
+        ],
+        hiddenWidgets: ['weekly-insulin'],
+      },
+      dailyPreferences: {
+        schemaVersion: 1,
+        rangeStyle: 'bar',
+        cardOrder: ['insulin', 'ranges', 'mean', 'glucose', 'coverage'],
+      },
+    });
+    expect(widgetIds()).toEqual([
+      'daily-overview',
+      'glucose-graph',
+      'chat',
+      'weekly-glucose',
+    ]);
+    expect(has('home-widget-time-in-range')).toBe(false);
+    expect(has('home-widget-daily-insulin')).toBe(false);
+    expect(has('daily-overview-range-visual-bar')).toBe(true);
+    expect(
+      tree!.root
+        .findAll(
+          node =>
+            node.type === DailyInsulinCard || node.type === DailyRangeCard,
+        )
+        .map(node => node.type),
+    ).toEqual([DailyInsulinCard, DailyRangeCard]);
+    expect(has('daily-overview-glucose-metrics')).toBe(true);
+    expect(has('daily-overview-coverage')).toBe(true);
+    expect(
+      props.sources.dailyOverview!.loadDailyOverview,
+    ).toHaveBeenCalledTimes(1);
+    await press('daily-overview-range-details');
+    expect(has('daily-overview-sheet')).toBe(true);
+    await press('daily-overview-close');
+    expect(props.onOpenWidget).not.toHaveBeenCalled();
+    await press('home-open-daily-overview');
+    expect(props.onOpenWidget).toHaveBeenCalledWith('daily-overview');
+    await press('home-customize');
+    expect(has('home-toggle-time-in-range')).toBe(false);
+    expect(has('home-toggle-daily-insulin')).toBe(false);
+    await press('home-toggle-daily-overview');
+    expect(widgetIds()).not.toContain('daily-overview');
+    await press('home-save');
+    expect(props.onSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        hiddenWidgets: expect.arrayContaining([
+          'daily-insulin',
+          'time-in-range',
+        ]),
+      }),
+    );
+  });
 
   it('adds every widget, supports an empty design, and cancels without saving', async () => {
     await mount();
     expect(widgetIds()).toEqual(visibleDefaults);
     await press('home-customize');
-    for (const id of DEFAULT_HOME_PREFERENCES.hiddenWidgets) {
-      await press(`home-toggle-${id}`);
-    }
-    expect(widgetIds()).toEqual(HOME_WIDGET_IDS);
-    for (const id of HOME_WIDGET_IDS) {
+    await press('home-toggle-weekly-insulin');
+    expect(widgetIds()).toEqual(HOME_SECTIONS);
+    for (const id of HOME_SECTIONS) {
       expect(button(`home-toggle-${id}`).props.accessibilityState.checked).toBe(
         true,
       );
@@ -457,7 +519,7 @@ describe('Personal Home editor', () => {
     }
     expect(widgetIds()).toEqual([]);
     expect(tree!.root.findAllByType(ReorderList)).toHaveLength(0);
-    for (const id of HOME_WIDGET_IDS) {
+    for (const id of HOME_SECTIONS) {
       expect(button(`home-toggle-${id}`).props.accessibilityState.checked).toBe(
         false,
       );
@@ -477,7 +539,7 @@ describe('Personal Home editor', () => {
     await press('home-customize');
     await press('home-window-12');
     expect(graphHours()).toBe(12);
-    const order = ['chat', 'weekly-glucose', 'daily-insulin', 'glucose-graph'];
+    const order = ['chat', 'weekly-glucose', 'daily-overview', 'glucose-graph'];
     await act(async () => {
       tree!.root.findByType(ReorderList).props.onReorder(order);
     });
@@ -492,7 +554,14 @@ describe('Personal Home editor', () => {
     expect(props.onSave).toHaveBeenCalledWith({
       ...DEFAULT_HOME_PREFERENCES,
       glucoseWindowHours: 12,
-      widgetOrder: [...order, 'time-in-range', 'weekly-insulin'],
+      widgetOrder: [
+        'chat',
+        'weekly-glucose',
+        'daily-insulin',
+        'glucose-graph',
+        'time-in-range',
+        'weekly-insulin',
+      ],
     });
     expect(widgetIds()).toEqual(order);
     expect(graphHours()).toBe(12);

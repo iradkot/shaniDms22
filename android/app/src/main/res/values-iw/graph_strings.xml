@@ -1,0 +1,7 @@
+<resources>
+  <string name="graph_hours">%1$d ש׳</string>
+  <string name="graph_hours_selected">%1$d ש׳, נבחר</string>
+  <string name="graph_elapsed" formatted="false">לפני %s</string>
+  <string name="graph_loop_short">תחזית\nLoop</string>
+  <string name="graph_offset">\u200E+%1$d דק׳</string>
+</resources>
