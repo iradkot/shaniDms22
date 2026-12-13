@@ -47,20 +47,27 @@ struct WidgetChecks: App {
             ["ts": reading - Double(mgdl.count - i - 1) * 300_000, "sgv": Double(value)]
         }
         let day = Calendar.current.startOfDay(for: now).timeIntervalSince1970 * 1000
-        let data: [String: Any] = [
-            "version": 1, "generatedAtMs": nowMs, "locale": locale, "low": 70, "high": 140,
-            "history": history, "trend": "→", "iob": ["ts": reading, "value": 0.8],
-            "cob": ["ts": reading, "value": 0],
-            "loop": ["sourceMs": reading, "glucoseMs": reading, "points": [
-                ["ts": reading + 300_000, "sgv": 150], ["ts": reading + 600_000, "sgv": 152]
-            ]] as [String: Any],
-            "daily": ["startMs": day, "asOfMs": nowMs, "lowPercent": 13, "inRangePercent": 79,
-                      "highPercent": 8, "coveragePercent": 98, "bolus": 10.6, "basal": 10.9,
-                      "basalEstimated": true, "basalPartial": false] as [String: Any],
-            "meals": [["ts": nowMs - 22 * 60_000, "carbs": 10],
-                      ["ts": nowMs - 72 * 60_000, "carbs": 40],
-                      ["ts": nowMs - 181 * 60_000, "carbs": 29.5]]
+        let points: [[String: Double]] = [
+            ["ts": reading + 300_000, "sgv": 150],
+            ["ts": reading + 600_000, "sgv": 152]
         ]
+        let meals: [[String: Double]] = [
+            ["ts": nowMs - 1_320_000, "carbs": 10],
+            ["ts": nowMs - 4_320_000, "carbs": 40],
+            ["ts": nowMs - 10_860_000, "carbs": 29.5]
+        ]
+        let daily: [String: Any] = [
+            "startMs": day, "asOfMs": nowMs, "lowPercent": 13, "inRangePercent": 79,
+            "highPercent": 8, "coveragePercent": 98, "bolus": 10.6, "basal": 10.9,
+            "basalEstimated": true, "basalPartial": false
+        ]
+        var data: [String: Any] = [
+            "version": 1, "generatedAtMs": nowMs, "locale": locale, "low": 70, "high": 140,
+            "history": history, "trend": "→", "meals": meals, "daily": daily
+        ]
+        data["iob"] = ["ts": reading, "value": 0.8]
+        data["cob"] = ["ts": reading, "value": 0.0]
+        data["loop"] = ["sourceMs": reading, "glucoseMs": reading, "points": points] as [String: Any]
         guard let result = WidgetSnapshot.decode(try JSONSerialization.data(withJSONObject: data)) else {
             throw Failure.check("snapshot decoding")
         }
@@ -137,6 +144,12 @@ struct WidgetChecks: App {
                   "short refresh retains the full three-hour window")
         try check(merged?.loop?.points.map { $0.sgv } == [148, 149] && merged?.iob?.value == 0,
                   "read-only refresh parses Loop and zero IOB")
+        let clock = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(now)
+        let prediction: [String: Any] = ["startDate": clock, "values": [147, 148, 149]]
+        let published: [String: Any] = ["timestamp": clock, "predicted": prediction]
+        let recorded = WidgetRefresh.merge(sample, entries: [latest],
+            statuses: [["created_at": clock, "loop": published]], nowMs: nowMs)
+        try check(recorded?.loop?.glucoseMs == nowMs, "Nightscout ISO timestamp")
         let conflict: [String: Any] = ["date": nowMs, "sgv": 185]
         try check(WidgetRefresh.merge(sample, entries: [latest, conflict], statuses: [], nowMs: nowMs) == nil,
                   "conflicting measurements cannot replace previous data")
