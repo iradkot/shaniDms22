@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" style="@style/MealWidgetRoot">
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+      android:orientation="horizontal" android:gravity="center_vertical">
+    <TextView android:id="@+id/meal_selected" style="@style/SummaryDose" android:layout_width="0dp"
+        android:layout_weight="1" />
+    <TextView android:id="@+id/meal_cancel" style="@style/MealHeaderButton" android:text="@string/meal_widget_back" />
+  </LinearLayout>
+  <TextView style="@style/SummaryDivider" />
+  <TextView android:id="@+id/meal_speed_prompt" style="@style/SummaryDose" android:layout_height="0dp"
+      android:layout_weight="1" android:gravity="center_vertical" android:text="@string/meal_widget_speed_prompt" />
+  <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
+      android:layout_weight="2.15" android:orientation="horizontal" android:baselineAligned="false">
+    <TextView android:id="@+id/meal_fast" style="@style/MealSpeedChoice" />
+    <TextView android:id="@+id/meal_normal" style="@style/MealSpeedChoice" />
+    <TextView android:id="@+id/meal_slow" style="@style/MealSpeedChoice" />
+  </LinearLayout>
+  <TextView android:id="@+id/meal_adjust" style="@style/SummaryDose" android:layout_height="0dp"
+      android:layout_weight="1.09" android:gravity="center" android:textColor="#94D9FF" android:text="@string/meal_widget_speed_adjust" />
+</LinearLayout>

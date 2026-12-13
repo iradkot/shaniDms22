@@ -208,6 +208,11 @@ dependencies {
     // Background widget refresh
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 
+    // Background meal writes must verify the signed-in account while JS is asleep.
+    def firebasePackage = new groovy.json.JsonSlurper().parse(file("../../node_modules/@react-native-firebase/app/package.json"))
+    implementation platform("com.google.firebase:firebase-bom:${firebasePackage.sdkVersions.android.firebase}")
+    implementation("com.google.firebase:firebase-auth")
+
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test:runner:1.6.2")

@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -297,7 +298,12 @@ const NightscoutSetupScreen: React.FC = () => {
         </Pressable>
       </View>
       <Text style={[styles.readOnlyText, rtl && styles.rtlText]}>
-        {tr(language, 'nightscoutSetup.readOnly')}
+        {tr(
+          language,
+          Platform.OS === 'android'
+            ? 'nightscoutSetup.androidWidgetSync'
+            : 'nightscoutSetup.readOnly',
+        )}
       </Text>
     </ScrollView>
   );

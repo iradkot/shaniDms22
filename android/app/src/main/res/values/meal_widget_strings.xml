@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="meal_widget_name">Recent meals</string>
+  <string name="meal_widget_description">Log juice and meals, see their estimated absorption windows and check Nightscout sync.</string>
+  <string name="meal_widget_juice">Juice</string>
+  <string name="meal_widget_small">Small</string>
+  <string name="meal_widget_medium">Medium</string>
+  <string name="meal_widget_large">Large</string>
+  <string name="meal_widget_custom">Other</string>
+  <string name="meal_widget_mid">Med</string>
+  <string name="meal_widget_exact">Exact</string>
+  <string name="meal_widget_fast">Fast</string>
+  <string name="meal_widget_slow">Slow</string>
+  <string name="meal_widget_speed_prompt">Choose absorption to log</string>
+  <string name="meal_widget_speed_adjust">Change grams or time</string>
+  <string name="meal_widget_speed_minutes">%1$d min</string>
+  <string name="meal_widget_speed_hours">%1$d h</string>
+  <string name="meal_widget_local">Local only</string>
+  <string name="meal_widget_queued">Queued</string>
+  <string name="meal_widget_sending">Sending</string>
+  <string name="meal_widget_synced">Synced</string>
+  <string name="meal_widget_denied">No access</string>
+  <string name="meal_widget_rejected">Rejected</string>
+  <string name="meal_widget_unconfirmed">Unverified</string>
+  <string name="meal_widget_amount">%1$s g</string>
+  <string name="meal_widget_back">Back</string>
+  <string name="meal_widget_undo">Undo %1$s</string>
+  <string name="meal_widget_settings">Meal settings and Nightscout sync</string>
+  <string name="meal_widget_connect">Open ShaniDMS to connect Nightscout</string>
+  <string name="meal_widget_title">Recent actions</string>
+  <string name="meal_widget_graph">Graph</string>
+  <string name="meal_widget_journal">Log</string>
+  <string name="meal_widget_windows">Est. absorption</string>
+  <string name="meal_widget_check">Recheck %1$s</string>
+  <string name="meal_widget_estimate">Until ≈%1$s</string>
+  <string name="meal_widget_empty">No meals logged yet</string>
+  <string name="meal_widget_prompt">Tap Juice to log immediately or choose a meal size.</string>
+  <string name="meal_widget_newer">Newer</string>
+  <string name="meal_widget_older">Older</string>
+  <string name="meal_widget_sync">Nightscout on</string>
+  <string name="meal_widget_timeline">%1$s · %2$s – %3$s</string>
+  <string name="meal_widget_meal_title">%1$s · %2$s</string>
+  <string name="meal_widget_as_of">At %1$s</string>
+  <string name="meal_widget_tap_juice">Log %1$s of carbs from juice now</string>
+</resources>

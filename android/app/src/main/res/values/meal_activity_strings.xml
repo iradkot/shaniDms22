@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="meal_activity_name">Meals and juice</string>
+  <string name="meal_activity_presets">Grams of carbs per shortcut</string>
+  <string name="meal_activity_sync">Sync new entries to Nightscout</string>
+  <string name="meal_activity_write_explanation">Shares food type, carbs, time and absorption with this site. Requires write access. Turning sync off stops queued uploads. Earlier local entries stay on this device.</string>
+  <string name="meal_activity_precaution">No Loop command is sent. Connected apps may use these entries for insulin calculations. Avoid logging the same carbs twice.</string>
+  <string name="meal_activity_retention">The 91-day comparison uses selected CGM readings saved on this device around logged meals.</string>
+  <string name="meal_activity_no_history">No comparable meal history available.</string>
+  <string name="meal_activity_history">Median change in %1$d previous similar events (mg/dL)</string>
+  <string name="meal_activity_local">Local only. Meal widget settings control sync for new entries.</string>
+  <string name="meal_activity_apply">Save settings</string>
+  <string name="meal_activity_amount_invalid">Enter 0.1–999.9 g, with up to one decimal place.</string>
+  <string name="meal_activity_order_invalid">Use increasing amounts for small, medium and large.</string>
+  <string name="meal_activity_add">Log meal</string>
+  <string name="meal_activity_edit">Edit entry</string>
+  <string name="meal_activity_update">Save changes</string>
+  <string name="meal_activity_amount">Grams of carbs</string>
+  <string name="meal_activity_absorption">Absorption speed</string>
+  <string name="meal_activity_bad_time">Choose a valid time in the last 24 hours.</string>
+  <string name="meal_activity_another_juice">Another juice?</string>
+  <string name="meal_activity_repeat_meal">This meal size was just logged. Save only if this is another meal.</string>
+  <string name="meal_activity_repeat">Juice was just logged. Add another %1$s of carbs from juice?</string>
+  <string name="meal_activity_add_juice">Log another juice</string>
+  <string name="meal_activity_to_host">Will sync to %1$s</string>
+  <string name="meal_activity_window">%1$s absorption · estimated through %2$s</string>
+  <string name="meal_activity_observed">Measured CGM change</string>
+  <string name="meal_activity_no_cgm">No pair of readings near the start and end of this interval.</string>
+  <string name="meal_activity_point">%1$s · %2$d mg/dL</string>
+  <string name="meal_activity_delta">%1$s mg/dL</string>
+  <string name="meal_activity_overlap">Absorption windows overlap. The change cannot be attributed to this entry alone.</string>
+  <string name="meal_activity_denied">Check Nightscout write permission before sending again.</string>
+  <string name="meal_activity_rejected">Could not save to Nightscout. Check the site and entry before retrying.</string>
+  <string name="meal_activity_unknown">This entry may already exist on Nightscout. Verification checks the site without sending it again.</string>
+  <string name="meal_activity_synced">To correct or remove this entry, use Nightscout.</string>
+  <string name="meal_activity_verify">Check Nightscout receipt</string>
+  <string name="meal_activity_send">Send to Nightscout</string>
+  <string name="meal_activity_remove">Delete</string>
+  <string name="meal_activity_remove_confirm">Delete this unsent entry from the device?</string>
+  <string name="meal_activity_close">Close</string>
+  <string name="meal_activity_stale">Could not confirm the change. Reopen the widget and check the entry.</string>
+</resources>

@@ -5,8 +5,7 @@
  *   `meal-tags-v1`     → MealTagMap  (treatmentId → string[])
  *   `tag-registry-v1`  → TagRegistry (global list for autocomplete)
  *
- * Nightscout is a read-only source in V1. Tags created in ShaniDms are App-Owned
- * Data and are never written back to a Nightscout treatment.
+ * Tags created here stay on the device. This service never edits Nightscout.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type {MealTag, MealTagMap, TagRegistry, TagRegistryEntry} from 'app/types/mealTag.types';
@@ -167,7 +166,7 @@ export async function getAllKnownTags(): Promise<TagRegistryEntry[]> {
 }
 
 /**
- * Save App-Owned meal tags locally. Nightscout remains read-only.
+ * Save App-Owned meal tags locally.
  */
 export async function saveMealTags(
   mealId: string,

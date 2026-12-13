@@ -23,13 +23,15 @@ const COPY = {
     reportedCarbs: (grams: number | null) =>
       grams === null
         ? 'Reported carbohydrates: incomplete'
-        : `Reported to Loop: ${grams} g`,
+        : `${grams} g recorded in Nightscout`,
   },
   he: {
     fallbackTitle: 'ארוחה',
     mealCarbs: (grams: number) => `פחמימות בארוחה: ${grams} גר׳`,
     reportedCarbs: (grams: number | null) =>
-      grams === null ? 'פחמימות שדווחו: מידע חלקי' : `דווח ללופ: ${grams} גר׳`,
+      grams === null
+        ? 'פחמימות שדווחו: מידע חלקי'
+        : `ב־Nightscout נרשמו ${grams} גר׳`,
   },
 } as const;
 

@@ -47,8 +47,6 @@ const COPY = {
     duration: (minutes: number) => `${minutes} minutes`,
     intensity: 'Intensity',
     noIntensity: 'Not recorded',
-    linksReadOnly:
-      'Links are read-only and explicit. ShaniDms never edits Nightscout or links by proximity alone.',
     findLinks: 'Find records near this activity',
     confirmMove: (source: string) =>
       `Move this read-only link from “${source}” to this activity?`,
@@ -72,8 +70,6 @@ const COPY = {
     duration: (minutes: number) => `${minutes} דקות`,
     intensity: 'עצימות',
     noIntensity: 'לא נרשמה',
-    linksReadOnly:
-      'הקישורים הם לקריאה בלבד ונוצרים רק בפעולה מפורשת. ShaniDms לא משנה את Nightscout ולא מקשר לפי קרבה בלבד.',
     findLinks: 'חיפוש רשומות ליד הפעילות',
     confirmMove: (source: string) =>
       `להעביר את הקישור לקריאה בלבד מ״${source}״ לפעילות הזו?`,

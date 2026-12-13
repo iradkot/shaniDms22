@@ -44,6 +44,7 @@ object GlucoseSyncScheduler {
         sourceIdentity = sourceIdentity,
       )
       val next = GlucoseWidgetCredentialStore.readSyncConfiguration(context)
+      runCatching { MealStore.connectionChanged(context, previous, next) }
       if (previous != next || !result.effectiveEnabled) {
         // Clearing also invalidates model snapshots when credentials change on the same URL.
         GlucoseWidgetUpdater.clear(context)
@@ -51,6 +52,7 @@ object GlucoseSyncScheduler {
       applyModeFromPrefs(context)
       if (result.effectiveEnabled && !result.baseUrl.isNullOrBlank()) {
         requestImmediateRefresh(context)
+        runCatching { MealUploadWorker.recover(context) }
       } else {
         cancelRefreshAlarm(context)
       }

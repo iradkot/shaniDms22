@@ -283,11 +283,15 @@ object GlucoseWidgetUpdater {
     return WidgetState(value, trend, ts, iob, cob, totalBasal, totalBolus, basalBolusRatio, totalInsulin, tir, projected1, projected2, projected3, low, high, history, forecast, sparklineStyle)
   }
 
+  internal fun mealHistory(context: Context): List<WidgetEntryPoint> = read(context).history
+
   fun updateWidgets(context: Context) {
     val state = read(context)
     val manager = AppWidgetManager.getInstance(context)
     val summaryWidgetIds = manager.getAppWidgetIds(ComponentName(context, GlucoseWidgetProvider::class.java))
     val graphWidgetIds = manager.getAppWidgetIds(ComponentName(context, GlucoseGraphWidgetProvider::class.java))
+    // Optional widgets cannot delay a glucose publication on network or depend on JS.
+    runCatching { MealWidgetProvider.refresh(context) }
 
     summaryWidgetIds.forEach { widgetId ->
       try {
@@ -312,7 +316,7 @@ object GlucoseWidgetUpdater {
     val manager = AppWidgetManager.getInstance(context)
     val summaryWidgetIds = manager.getAppWidgetIds(ComponentName(context, GlucoseWidgetProvider::class.java))
     val graphWidgetIds = manager.getAppWidgetIds(ComponentName(context, GlucoseGraphWidgetProvider::class.java))
-    return summaryWidgetIds.isNotEmpty() || graphWidgetIds.isNotEmpty()
+    return summaryWidgetIds.isNotEmpty() || graphWidgetIds.isNotEmpty() || MealWidgetProvider.ids(context).isNotEmpty()
   }
 
   private fun buildSummaryViews(context: Context, widgetId: Int, state: WidgetState, options: Bundle?): RemoteViews =

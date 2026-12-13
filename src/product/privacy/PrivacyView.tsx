@@ -1,6 +1,7 @@
 import React, {useRef, useState} from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -26,6 +27,7 @@ export const PrivacyView = ({
   readonly readOnly?: boolean;
 }) => {
   const he = locale === 'he';
+  const android = Platform.OS === 'android';
   const [cloud, setCloud] = useState(runtime.consent?.cloudSync ?? false);
   const [ai, setAi] = useState(runtime.consent?.aiProcessing ?? false);
   const [busy, setBusy] = useState(false);
@@ -151,6 +153,15 @@ export const PrivacyView = ({
           {paragraph}
         </Text>
       ))}
+      {android ? (
+        <Text
+          testID="privacy-meal-widget"
+          style={[styles.body, he && styles.rtl]}>
+          {he
+            ? 'הווידג׳ט ״פעולות אחרונות״ שומר במכשיר דיווחי מיץ וארוחות וקריאות חיישן להשוואה. הסנכרון ל־Nightscout כבוי כברירת מחדל. בהגדרות הווידג׳ט אפשר להפעיל ולכבות אותו לכל אתר בנפרד, ללא תלות בהגדרות הענן וה־AI. לאחר ההפעלה, דיווחים חדשים נשלחים ישירות לאתר שבחרת וכוללים את סוג המזון, השעה, כמות הפחמימות וזמן הספיגה המשוער. דיווחים קודמים נשלחים רק בבחירה ידנית. הווידג׳ט אינו שולח פקודות שליטה מרחוק. מחיקת חשבון ShaniDms מנקה את נתוני הווידג׳ט מהמכשיר הזה. העותקים ב־Nightscout נשארים באתר.'
+            : 'The Recent meals widget stores juice and meal reports and selected sensor readings on this device for comparison. Nightscout sync is off by default. Turn it on or off per site in the widget settings, separately from cloud and AI choices. Once enabled, the widget sends new reports directly to the selected site with food type, time, carbs and estimated absorption time. Older reports require manual selection. The widget sends no remote commands. Deleting your ShaniDms account clears widget data from this device. Copies in Nightscout stay there.'}
+        </Text>
+      ) : null}
       {!readOnly ? (
         <>
           {button(
@@ -234,7 +245,13 @@ export const PrivacyView = ({
           {runtime.consent !== null
             ? button(
                 'privacy-revoke',
-                he ? 'ביטול כל השיתוף החדש' : 'Withdraw all new sharing',
+                android
+                  ? he
+                    ? 'ביטול סנכרון הענן והשיתוף עם AI'
+                    : 'Stop cloud sync and AI sharing'
+                  : he
+                  ? 'ביטול כל השיתוף החדש'
+                  : 'Withdraw all new sharing',
                 () => act('save', () => runtime.saveConsent(false, false)),
               )
             : null}

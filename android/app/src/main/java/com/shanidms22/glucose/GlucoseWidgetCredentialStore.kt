@@ -257,8 +257,11 @@ internal object GlucoseWidgetCredentialStore {
     val editor = prefs.edit()
       .putString(GlucoseSyncWorker.KEY_BASE_URL, normalizedBaseUrl)
       .putBoolean(GlucoseSyncWorker.KEY_ENABLED, effectiveEnabled)
+    // A new connection cannot inherit the previous site's authorization.
     if (!ownerUserId.isNullOrBlank()) editor.putString(OWNER_KEY, ownerUserId)
+    else if (enabled) editor.remove(OWNER_KEY)
     if (!sourceIdentity.isNullOrBlank()) editor.putString(SOURCE_KEY, sourceIdentity)
+    else if (enabled) editor.remove(SOURCE_KEY)
     if (!hasLiveModePreference) editor.putBoolean(GlucoseSyncWorker.KEY_LIVE_MODE, true)
 
     if (!editor.commit()) {
@@ -310,6 +313,8 @@ internal object GlucoseWidgetCredentialStore {
         val owners = deleted.getStringSet(DELETED_OWNERS_KEY, emptySet()).orEmpty().toMutableSet()
         owners.add(ownerUserId)
         check(deleted.edit().putStringSet(DELETED_OWNERS_KEY, owners).commit())
+        // An inactive account may also own a journal and pending uploads.
+        MealStore.deleteOwner(context, ownerUserId)
       }
       override fun ownsActiveConfiguration() = ownsConfiguration
       override fun invalidateConfiguration() {
@@ -325,6 +330,7 @@ internal object GlucoseWidgetCredentialStore {
         GlucoseSyncScheduler.cancelForAccountDeletion(context)
       }
       override fun clearHealthData() {
+        MealPanelState.forget(context)
         GlucoseAlarmPlayer.stop(context)
         try {
           GlucoseWidgetUpdater.clearForAccountDeletion(context)

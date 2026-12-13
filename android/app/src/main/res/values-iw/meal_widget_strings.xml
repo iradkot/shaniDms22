@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="meal_widget_name">פעולות אחרונות</string>
+  <string name="meal_widget_description">דיווח מיץ וארוחות, חלונות ספיגה משוערים ומעקב אחר הסנכרון עם Nightscout.</string>
+  <string name="meal_widget_juice">מיץ</string>
+  <string name="meal_widget_small">קטנה</string>
+  <string name="meal_widget_medium">בינונית</string>
+  <string name="meal_widget_large">גדולה</string>
+  <string name="meal_widget_custom">אחר</string>
+  <string name="meal_widget_mid">בינונית</string>
+  <string name="meal_widget_exact">מדויק</string>
+  <string name="meal_widget_fast">מהירה</string>
+  <string name="meal_widget_slow">איטית</string>
+  <string name="meal_widget_speed_prompt">בחירת ספיגה לרישום הארוחה</string>
+  <string name="meal_widget_speed_adjust">שינוי כמות או שעה</string>
+  <string name="meal_widget_speed_minutes">%1$d דק׳</string>
+  <string name="meal_widget_speed_hours">%1$d שעות</string>
+  <string name="meal_widget_local">מקומי בלבד</string>
+  <string name="meal_widget_queued">ממתין</string>
+  <string name="meal_widget_sending">נשלח כעת</string>
+  <string name="meal_widget_synced">סונכרן</string>
+  <string name="meal_widget_denied">אין הרשאה</string>
+  <string name="meal_widget_rejected">נדחה</string>
+  <string name="meal_widget_unconfirmed">לא אושר</string>
+  <string name="meal_widget_amount">%1$s ג׳</string>
+  <string name="meal_widget_back">חזרה</string>
+  <string name="meal_widget_undo">ביטול %1$s</string>
+  <string name="meal_widget_settings">כמויות וסנכרון עם Nightscout</string>
+  <string name="meal_widget_connect">לפתיחת ShaniDMS וחיבור Nightscout</string>
+  <string name="meal_widget_title">פעולות אחרונות</string>
+  <string name="meal_widget_graph">גרף</string>
+  <string name="meal_widget_journal">יומן</string>
+  <string name="meal_widget_windows">ספיגה משוערת</string>
+  <string name="meal_widget_check">בדיקה חוזרת %1$s</string>
+  <string name="meal_widget_estimate">עד כ־%1$s</string>
+  <string name="meal_widget_empty">עדיין אין דיווחים</string>
+  <string name="meal_widget_prompt">לחיצה על מיץ תתעד אותו מיד. לארוחה בחרו גודל.</string>
+  <string name="meal_widget_newer">חדשות</string>
+  <string name="meal_widget_older">קודמות</string>
+  <string name="meal_widget_sync">סנכרון פעיל</string>
+  <string name="meal_widget_timeline">%1$s · %2$s – %3$s</string>
+  <string name="meal_widget_meal_title">%1$s · %2$s</string>
+  <string name="meal_widget_as_of">נכון ל־%1$s</string>
+  <string name="meal_widget_tap_juice">תיעוד מיידי של %1$s פחמימה ממיץ</string>
+</resources>
