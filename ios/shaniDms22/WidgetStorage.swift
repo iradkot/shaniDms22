@@ -32,7 +32,7 @@ struct WidgetRecord: Codable {
 // The containing app and the timeline provider are separate processes. Keep
 // the network request outside the lock and compare the record again on return.
 @objc(WidgetStorage)
-final class WidgetStorage: NSObject {
+public final class WidgetStorage: NSObject {
     private static let group = "group.com.shanidms22.widgets"
     private static let files = FileManager.default
     private static var active: (source: WidgetSource, revision: Double)?
@@ -101,7 +101,7 @@ final class WidgetStorage: NSObject {
     }
 
     @objc(configure:credential:scope:revision:)
-    static func configure(_ baseUrl: String, credential: String, scope: String, revision: Double) {
+    public static func configure(_ baseUrl: String, credential: String, scope: String, revision: Double) {
         let proposed = WidgetSource(baseUrl: baseUrl, credential: credential, scope: scope, session: UUID().uuidString)
         let changed = locked { url -> Bool in
             if let existing = storedSource(), existing.matches(proposed) {
@@ -117,7 +117,7 @@ final class WidgetStorage: NSObject {
     }
 
     @objc(hasWidgets:)
-    static func hasWidgets(_ reply: @escaping (Bool) -> Void) {
+    public static func hasWidgets(_ reply: @escaping (Bool) -> Void) {
         guard #available(iOS 17, *) else { reply(false); return }
         WidgetCenter.shared.getCurrentConfigurations { result in
             guard case .success(let widgets) = result else { reply(false); return }
@@ -127,7 +127,7 @@ final class WidgetStorage: NSObject {
     }
 
     @objc(publish:revision:)
-    static func publish(_ json: String, revision: Double) {
+    public static func publish(_ json: String, revision: Double) {
         let payload = Data(json.utf8)
         guard payload.count <= 80 * 1024, var snapshot = WidgetSnapshot.decode(payload) else { return }
         let updated = locked { url -> Bool in
@@ -148,7 +148,7 @@ final class WidgetStorage: NSObject {
         if updated == true { WidgetCenter.shared.reloadAllTimelines() }
     }
 
-    @objc static func clear() -> Bool {
+    @objc public static func clear() -> Bool {
         let result = locked { url -> Bool in
             active = nil
             return erase(url)

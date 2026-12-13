@@ -24,9 +24,24 @@ echo "Booting iPhone simulator for rendering checks"
 xcrun simctl bootstatus "$device" -b &
 boot_pid=$!
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
-# WidgetStorage is also compiled into the containing app at its lower deployment target.
-xcrun --sdk iphonesimulator swiftc -swift-version 5 -typecheck -sdk "$sdk" \
-  -target "$(uname -m)-apple-ios15.1-simulator" ios/shaniDms22/WidgetStorage.swift ios/ShaniWidgets/WidgetData.swift
+# Exercise the same generated Swift interface consumed by the host's ObjC
+# bridge. Pure Swift type checking misses methods hidden from Objective-C.
+target="$(uname -m)-apple-ios15.1-simulator"
+xcrun --sdk iphonesimulator swiftc -swift-version 5 -sdk "$sdk" -target "$target" \
+  -parse-as-library -module-name shaniDms22 -emit-module -emit-module-path "$work/shaniDms22.swiftmodule" \
+  -emit-objc-header-path "$work/shaniDms22-Swift.h" \
+  ios/shaniDms22/WidgetStorage.swift ios/ShaniWidgets/WidgetData.swift
+xcrun --sdk iphonesimulator clang -isysroot "$sdk" -target "$target" -x objective-c \
+  -fsyntax-only -fobjc-arc -fblocks -fmodules -Werror=objc-method-access -I"$work" - <<'OBJC'
+#import <Foundation/Foundation.h>
+#import "shaniDms22-Swift.h"
+void checkBridge(void) {
+  [WidgetStorage hasWidgets:^(BOOL installed) {}];
+  [WidgetStorage configure:@"" credential:@"" scope:@"" revision:0];
+  [WidgetStorage publish:@"{}" revision:0];
+  BOOL cleared = [WidgetStorage clear];
+}
+OBJC
 xcrun --sdk iphonesimulator swiftc -swift-version 5 -whole-module-optimization -parse-as-library -sdk "$sdk" \
   -target "$(uname -m)-apple-ios17.0-simulator" -D WIDGET_TEST_HARNESS \
   ios/shaniDms22/WidgetStorage.swift ios/ShaniWidgets/*.swift \
