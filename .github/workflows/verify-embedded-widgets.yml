@@ -1,0 +1,94 @@
+name: Verify embedded iPhone widgets
+on:
+  push:
+    branches: ['qa/ios-widget-host-5fedf8290']
+permissions:
+  contents: read
+jobs:
+  ios-host:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      TOOLCHAINS: com.apple.dt.toolchain.XcodeDefault
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'yarn'
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.3'
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install JavaScript dependencies
+        run: yarn install --immutable
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+          bundler-cache: true
+          working-directory: ios
+
+      - name: Cache the locked podspecs from the official CocoaPods Specs repository
+        working-directory: ios
+        run: |
+          bundle exec ruby <<'RUBY'
+          require 'cocoapods'
+          require 'digest'
+          require 'open3'
+          lock = Pod::Lockfile.from_file(Pathname.new('Podfile.lock'))
+          root = Pod::Config.instance.repos_dir.join('trunk')
+          root.mkpath
+          index = 'https://raw.githubusercontent.com/CocoaPods/Specs/af9844056036df213f8f6acdb1f7a265f250fbfc'
+          download = lambda do |path, hash, expected|
+            data, status = Open3.capture2('curl', '--fail', '--silent', '--show-error', '--retry', '3',
+                                           '--max-time', '60', '--proto', '=https', "#{index}/#{path}")
+            abort "Missing or changed CocoaPods metadata: #{path}" unless status.success? && hash.hexdigest(data) == expected
+            target = root.join(path)
+            target.dirname.mkpath
+            target.binwrite(data)
+          end
+          download.call('CocoaPods-version.yml', Digest::SHA256, 'fd6f0d369653bdceec04e540369f4026b00cc3193ccc7caaf76b1cf5e40625b1')
+          pods = lock.pods_by_spec_repo.fetch('trunk')
+          index_rows = Hash.new { |h, k| h[k] = [] }
+          pods.each do |name|
+            version = lock.version(name).to_s
+            shard = Digest::MD5.hexdigest(name).chars.take(3)
+            download.call("Specs/#{shard.join('/')}/#{name}/#{version}/#{name}.podspec.json", Digest::SHA1, lock.checksum(name))
+            index_rows[shard.join('_')] << "#{name}/#{version}"
+          end
+          index_rows.each { |shard, rows| root.join("all_pods_versions_#{shard}.txt").write(rows.join("\n") + "\n") }
+          root.join('.url').write('https://cdn.cocoapods.org/')
+          puts "Verified #{pods.length} podspecs against Podfile.lock"
+          RUBY
+
+      - name: Install locked CocoaPods dependencies
+        working-directory: ios
+        run: bundle exec pod install --deployment
+      - name: Compile React Native app and verify embedded extension
+        working-directory: ios
+        run: |
+          set -euo pipefail
+          xcodebuild -workspace shaniDms22.xcworkspace -scheme shaniDms22 -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/out" \
+            CODE_SIGNING_ALLOWED=NO SKIP_BUNDLING=1 ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES \
+            COMPILER_INDEX_STORE_ENABLE=NO build > "$RUNNER_TEMP/build.log" 2>&1 || {
+                grep -E "error:|failed|Cycle inside|Cycle details" "$RUNNER_TEMP/build.log" | tail -100
+                tail -20 "$RUNNER_TEMP/build.log"
+                exit 1
+            }
+          product="$RUNNER_TEMP/out/Build/Products/Debug-iphonesimulator/shaniDms22.app"
+          test -x "$product/shaniDms22"
+          test -x "$product/PlugIns/ShaniWidgets.appex/ShaniWidgets"
+          plutil -extract CFBundleIdentifier raw "$product/PlugIns/ShaniWidgets.appex/Info.plist" | grep -Fx com.shanidms22.widgets
