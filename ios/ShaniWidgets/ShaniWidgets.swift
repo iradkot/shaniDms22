@@ -70,7 +70,7 @@ private struct Provider: TimelineProvider {
     }
 }
 
-private struct HomeWidget: Widget {
+private struct HomeWidget {
     let kind: WidgetKind
     let name: String
     let detail: String
@@ -87,18 +87,36 @@ private struct HomeWidget: Widget {
     }
 }
 
+private var hebrew: Bool { Locale.preferredLanguages.first?.hasPrefix("he") == true }
+
+private struct Summary: Widget {
+    var body: some WidgetConfiguration {
+        HomeWidget(kind: .summary, name: hebrew ? "מבט יומי" : "Glucose summary",
+                   detail: hebrew ? "סוכר, זמן בטווח ואינסולין להיום" : "Glucose, time in range and today’s insulin.").body
+    }
+}
+
+private struct Graph: Widget {
+    var body: some WidgetConfiguration {
+        HomeWidget(kind: .graph, name: hebrew ? "גרף סוכר" : "Glucose graph",
+                   detail: hebrew ? "שעה עד שלוש שעות ותחזית Loop" : "One to three hours of readings and the Loop forecast.").body
+    }
+}
+
+private struct Meals: Widget {
+    var body: some WidgetConfiguration {
+        HomeWidget(kind: .meals, name: hebrew ? "ארוחות אחרונות" : "Recent meals",
+                   detail: hebrew ? "הארוחות ביומן וקיצורים להוספה" : "Review your journal or start a new meal entry.").body
+    }
+}
+
 #if !WIDGET_TEST_HARNESS
 @main
 #endif
 struct ShaniWidgetsBundle: WidgetBundle {
-    private var he: Bool { Locale.preferredLanguages.first?.hasPrefix("he") == true }
-
     var body: some Widget {
-        HomeWidget(kind: .summary, name: he ? "מבט יומי" : "Glucose summary",
-                   detail: he ? "סוכר, זמן בטווח ואינסולין להיום" : "Glucose, time in range and today’s insulin.")
-        HomeWidget(kind: .graph, name: he ? "גרף סוכר" : "Glucose graph",
-                   detail: he ? "שעה עד שלוש שעות ותחזית Loop" : "One to three hours of readings and the Loop forecast.")
-        HomeWidget(kind: .meals, name: he ? "ארוחות אחרונות" : "Recent meals",
-                   detail: he ? "הארוחות ביומן וקיצורים להוספה" : "Review your journal or start a new meal entry.")
+        Summary()
+        Graph()
+        Meals()
     }
 }
