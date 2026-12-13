@@ -130,6 +130,16 @@ it('does not borrow clocks, project past Loop points forward or present stale da
   expect(cached.historyStale).toBe(true);
   expect(cached.trend).toBeUndefined();
   expect(cached.loop).toBeUndefined();
+  const invalid = {
+    ...status,
+    loop: {...status.loop, predicted: {startDate: ts, values: [-1, 132, 145]}},
+  };
+  expect(
+    buildIosWidgetSnapshot({
+      ...input,
+      latest: {...live(), deviceStatus: invalid},
+    }).loop,
+  ).toBeUndefined();
   const shifted = {
     ...status,
     loop: {
@@ -152,6 +162,19 @@ it('does not borrow clocks, project past Loop points forward or present stale da
   expect(
     buildIosWidgetSnapshot({...input, now: now + 24 * 60 * MIN}).daily,
   ).toBeUndefined();
+});
+
+it('distinguishes pending data from deleting the last entry', () => {
+  const pending = buildIosWidgetSnapshot({
+    ...input,
+    today: undefined,
+    meals: undefined,
+  });
+  expect(pending.dailyPending).toBe(true);
+  expect(pending.meals).toBeUndefined();
+  const loaded = buildIosWidgetSnapshot({...input, meals: []});
+  expect(loaded.dailyPending).toBe(false);
+  expect(loaded.meals).toEqual([]);
 });
 
 it('keeps incomplete basal amounts separate from estimates and drops corrupt summaries', () => {

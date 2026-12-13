@@ -105,9 +105,18 @@ struct WidgetChecks: App {
         short.history = Array(sample.history.dropLast().suffix(4))
         short.trend = "↓"
         short.loop = nil
+        short.daily = nil
+        short.dailyPending = true
+        short.meals = nil
         short.retainHistory(from: sample)
         try check(short.history.count == sample.history.count && short.trend == sample.trend &&
                   short.loop?.glucoseMs == reading, "foreground resume keeps newer extension history")
+        try check(short.meals?.count == 3 && short.daily?.asOfMs == nowMs, "preserve pending lanes")
+        short.meals = []
+        short.daily = nil
+        short.high = 180
+        short.retainHistory(from: sample)
+        try check(short.meals?.isEmpty == true && short.daily == nil, "empty journal and changed range")
         let fresh = entry(after: 0)
         let disconnected = WidgetEntry(date: now, snapshot: nil, hours: 1)
         try check(fresh.url("day-graph").absoluteString == "shanidms22://widget/day-graph" &&

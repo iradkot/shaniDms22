@@ -84,9 +84,13 @@ const publishedLoop = (
 ) => {
   const row = decodeForecastDeviceStatus(status);
   const start = row?.loopPrediction?.startMs;
+  const values = row?.loopPrediction?.values;
   if (
     !row?.loopTimestampMs ||
     !start ||
+    !values ||
+    values.length < 3 ||
+    values.slice(0, 3).some(value => value < 10) ||
     Math.abs(start - glucose.ts) > 60_000 ||
     glucose.sgv < 39 ||
     glucose.sgv > 400
@@ -137,10 +141,9 @@ export const buildIosWidgetSnapshot = (input: {
   readonly readFailed: boolean;
   readonly history: readonly ForecastReading[];
   readonly today: WidgetDay | undefined;
-  readonly meals: readonly Pick<
-    MealSnapshot,
-    'mealStart' | 'mealCarbohydrates'
-  >[];
+  readonly meals:
+    | readonly Pick<MealSnapshot, 'mealStart' | 'mealCarbohydrates'>[]
+    | undefined;
 }) => {
   const {now, latest, thresholds} = input;
   const sample = selectLatestNightscoutSample(latest, now);
@@ -187,9 +190,10 @@ export const buildIosWidgetSnapshot = (input: {
       matched && !historyStale && isRecord(latest)
         ? publishedLoop(latest.deviceStatus, last, now)
         : undefined,
+    dailyPending: input.today === undefined,
     daily: dailySummary(input.today, thresholds, now),
     meals: input.meals
-      .flatMap(({mealStart, mealCarbohydrates}) => {
+      ?.flatMap(({mealStart, mealCarbohydrates}) => {
         const carbs = mealCarbohydrates?.grams;
         return Number.isSafeInteger(mealStart) &&
           mealStart <= now &&

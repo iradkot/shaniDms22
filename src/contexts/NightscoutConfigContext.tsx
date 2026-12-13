@@ -195,6 +195,7 @@ export const NightscoutConfigProvider = ({
       ownerSessionRevisionRef.current === ownerSessionRevision;
 
     const load = async () => {
+      let sourceResolved = false;
       try {
         const {profiles: storedProfiles, activeProfileId: storedActiveId} =
           await loadNightscoutProfiles(ownerUserId);
@@ -235,6 +236,8 @@ export const NightscoutConfigProvider = ({
           configureAndroidWidgetBackgroundSync({enabled: false});
         }
 
+        sourceResolved = true;
+
         // Persist repaired active ID if needed.
         if (storedProfiles.length > 0 && resolvedActiveId !== storedActiveId) {
           await persistNightscoutProfiles(
@@ -253,7 +256,9 @@ export const NightscoutConfigProvider = ({
         // no local profile may still have a valid vault connection created by
         // another device. `activate()` retries only a durable explicit intent.
       } catch {
-        // Best-effort: keep empty.
+        if (!sourceResolved && isCurrentSession()) {
+          clearIOSWidgetSource();
+        }
       } finally {
         if (isCurrentSession()) {
           setIsLoaded(true);

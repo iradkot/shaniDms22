@@ -133,14 +133,14 @@ export const useIosWidgetSnapshot = (input: WidgetInput) => {
         meals:
           journalMatches && live.journal
             ? live.journal.meals.getListSnapshot({limit: 20}).items
-            : [],
+            : undefined,
       });
       history = value.history;
       // Re-renders and loading transitions should not spend WidgetKit reload budget.
       const content = JSON.stringify({...value, generatedAtMs: undefined});
       if (
         content === lastContent ||
-        (!matched && !today && !history.length && !value.meals.length)
+        (!matched && !today && !history.length && value.meals === undefined)
       ) {
         return;
       }

@@ -49,12 +49,21 @@ struct WidgetSnapshot: Codable {
     var cob: WidgetMetric?
     var loop: LoopForecast?
     var daily: DailySummary?
+    var dailyPending: Bool?
     var meals: [WidgetMeal]?
 
     // A foreground resume can first emit a short cached response. Keep newer
     // readings already fetched by WidgetKit, but only within the same session.
     mutating func retainHistory(from previous: Self) {
         guard previous.generatedAtMs <= generatedAtMs else { return }
+        // Loading is different from a successful empty journal or a failed
+        // daily calculation. Never restore yesterday or a different range.
+        if meals == nil { meals = previous.meals?.filter { generatedAtMs - $0.ts < 86_400_000 } }
+        let dayStart = Calendar.current.startOfDay(for: Date(timeIntervalSince1970: generatedAtMs / 1000))
+        if dailyPending == true, daily == nil, low == previous.low, high == previous.high,
+           previous.daily?.startMs == (dayStart.timeIntervalSince1970 * 1000).rounded() {
+            daily = previous.daily
+        }
         let cutoff = generatedAtMs - 195 * 60_000
         if let newer = previous.history.last, newer.ts >= cutoff, newer.ts > (history.last?.ts ?? 0) {
             trend = previous.trend

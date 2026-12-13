@@ -9,11 +9,25 @@ trap 'rm -rf "$work"' EXIT
 app="$work/WidgetChecks.app"
 bundle="com.shanidms22.WidgetChecks"
 mkdir -p "$app" "$out"
+device=$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+devices = json.load(sys.stdin)["devices"]
+for runtime in sorted(devices, reverse=True):
+    if ".iOS-" in runtime and int(runtime.split("iOS-")[1].split("-")[0]) >= 17:
+        for device in devices[runtime]:
+            if device["name"].startswith("iPhone"):
+                print(device["udid"])
+                sys.exit()
+sys.exit("No available iPhone simulator running iOS 17 or later")
+')
+echo "Booting iPhone simulator for rendering checks"
+xcrun simctl bootstatus "$device" -b &
+boot_pid=$!
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 # WidgetStorage is also compiled into the containing app at its lower deployment target.
 xcrun --sdk iphonesimulator swiftc -swift-version 5 -typecheck -sdk "$sdk" \
   -target "$(uname -m)-apple-ios15.1-simulator" ios/shaniDms22/WidgetStorage.swift ios/ShaniWidgets/WidgetData.swift
-xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -sdk "$sdk" \
+xcrun --sdk iphonesimulator swiftc -swift-version 5 -whole-module-optimization -parse-as-library -sdk "$sdk" \
   -target "$(uname -m)-apple-ios17.0-simulator" -D WIDGET_TEST_HARNESS \
   ios/shaniDms22/WidgetStorage.swift ios/ShaniWidgets/*.swift \
   scripts/ios-widgets/WidgetChecks.swift -o "$app/WidgetChecks"
@@ -37,18 +51,8 @@ cat > "$app/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 codesign --force --sign - --timestamp=none "$app"
-device=$(xcrun simctl list devices available -j | python3 -c '
-import json, sys
-devices = json.load(sys.stdin)["devices"]
-for runtime in sorted(devices, reverse=True):
-    if ".iOS-" in runtime and int(runtime.split("iOS-")[1].split("-")[0]) >= 17:
-        for device in devices[runtime]:
-            if device["name"].startswith("iPhone"):
-                print(device["udid"])
-                sys.exit()
-sys.exit("No available iPhone simulator running iOS 17 or later")
-')
-xcrun simctl bootstatus "$device" -b
+wait "$boot_pid"
+echo "Installing widget checks"
 xcrun simctl install "$device" "$app"
 # A unique run directory prevents an earlier local run from masking a failure.
 run_id=$(uuidgen)
