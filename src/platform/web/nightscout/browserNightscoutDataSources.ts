@@ -41,6 +41,7 @@ import {
   createRecordedInsulinDataSource,
   DAILY_INSULIN_DISPLAY_OPTIONS,
 } from '../../../services/insulin/createRecordedInsulinDataSource';
+import {assertDailyReadActive} from '../../../services/insulin/loadDailyInsulinComparison';
 import {buildEstimatedBasalProfileHistoryFromSchedules} from '../../../services/insulin/estimatedBasalProfile';
 import {
   deduplicateInsulinRecords,
@@ -420,6 +421,7 @@ export const createBrowserNightscoutDataSources = (input: {
         }
       : {}),
     async loadDailyOverview(period, options) {
+      assertDailyReadActive(options?.signal);
       const observedAtMs = (input.now ?? Date.now)();
       const cutoff = Math.min(
         period.endMs,
@@ -439,8 +441,10 @@ export const createBrowserNightscoutDataSources = (input: {
         recordedInsulin.loadWindow(
           {...period, endMs: cutoff},
           DAILY_INSULIN_DISPLAY_OPTIONS,
+          options?.signal,
         ),
       ]);
+      assertDailyReadActive(options?.signal);
       input.client.assertCurrentSource?.();
       return {
         glucoseSamples: entries.samples,
@@ -449,12 +453,10 @@ export const createBrowserNightscoutDataSources = (input: {
       };
     },
     async loadDailyInsulinComparison(request) {
-      return (
-        await recordedInsulin.loadDailyBundle(
-          request,
-          DAILY_INSULIN_DISPLAY_OPTIONS,
-        )
-      ).comparison;
+      return recordedInsulin.loadDailyComparison(
+        request,
+        DAILY_INSULIN_DISPLAY_OPTIONS,
+      );
     },
   };
   const previousDaySummary: PreviousDaySummaryDataSource = {

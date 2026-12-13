@@ -32,6 +32,10 @@ const now = () => new Date(2026, 8, 28, 10, 56).getTime();
 const scenarioName = () =>
   new URLSearchParams(window.location.search).get('scenario') ?? 'recorded';
 
+// The mobile check observes actual source calls, including abandoned requests.
+const recordLoad = (kind: 'overview' | 'history' | 'aborted', day: number) =>
+  window.dispatchEvent(new CustomEvent('preview-day-load', {detail: {kind, day}}));
+
 // Each 12-reading cycle keeps the mean at 100 + day, but changes every arc.
 // The 28th, 27th and 26th have roughly 83%, 67% and 50% time in range.
 const navigationGlucose = (day: number, index: number) => {
@@ -101,10 +105,15 @@ const source: DailyOverviewDataSource = {
     const slowDay =
       scenario === 'slow-days' ? new Date(period.startMs).getDate() : undefined;
     if (slowDay !== undefined) {
-      // A fast 28 → 27 → 26 sequence gets the middle response last.
+      recordLoad('overview', slowDay);
+      // When both dates are requested, the 27th can resolve after the 26th.
       await new Promise<void>(resolve =>
         window.setTimeout(resolve, slowDay === 27 ? 2000 : 1000),
       );
+      // Resolve despite cancellation to exercise a transport that replies late.
+      if (options?.signal?.aborted) {
+        recordLoad('aborted', slowDay);
+      }
     }
     const durationMs = Math.max(
       0,
@@ -141,6 +150,9 @@ const source: DailyOverviewDataSource = {
   },
   async loadDailyInsulinComparison(request) {
     const scenario = scenarioName();
+    if (scenario === 'slow-days') {
+      recordLoad('history', new Date(request.period.startMs).getDate());
+    }
     if (scenario === 'history-loading') {
       return new Promise(() => {});
     }

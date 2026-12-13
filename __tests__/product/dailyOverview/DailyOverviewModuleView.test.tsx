@@ -7,6 +7,7 @@ import type {
   DailyOverviewSourceSnapshot,
 } from 'app/modules/dailyOverview';
 import {DailyOverviewModuleView} from 'app/product/dailyOverview';
+import {DAY_SETTLE_MS} from 'app/product/dailyOverview/DailyDateNavigator';
 import type {DailyOverviewPreferencesRuntime} from 'app/product/dailyOverview/runtime';
 import {
   DEFAULT_DAILY_OVERVIEW_PREFERENCES,
@@ -74,6 +75,8 @@ const displayedCards = (tree: renderer.ReactTestRenderer): string[] =>
     ),
   );
 
+afterEach(() => jest.useRealTimers());
+
 describe('DailyOverviewModuleView', () => {
   it('groups glucose metrics directly below the time-in-range card by default', async () => {
     let tree!: renderer.ReactTestRenderer;
@@ -130,7 +133,10 @@ describe('DailyOverviewModuleView', () => {
         />,
       );
     });
-    expect(load).toHaveBeenCalledWith(expect.any(Object), {asOfMs});
+    expect(load).toHaveBeenCalledWith(expect.any(Object), {
+      asOfMs,
+      signal: expect.any(AbortSignal),
+    });
     expect(textValues(tree)).toEqual(
       expect.arrayContaining(['Updated', '11:58']),
     );
@@ -168,7 +174,7 @@ describe('DailyOverviewModuleView', () => {
         startMs: focusedDay,
         endMs: new Date(2026, 0, 13).getTime(),
       },
-      {asOfMs: localNoon(2026, 0, 15)},
+      {asOfMs: localNoon(2026, 0, 15), signal: expect.any(AbortSignal)},
     );
     act(() => {
       tree!.root
@@ -236,6 +242,7 @@ describe('DailyOverviewModuleView', () => {
   });
 
   it('supports previous, next, and today while ignoring a stale day response', async () => {
+    jest.useFakeTimers();
     const pending: Array<{
       period: DailyOverviewPeriod;
       resolve: (snapshot: DailyOverviewSourceSnapshot) => void;
@@ -265,6 +272,10 @@ describe('DailyOverviewModuleView', () => {
         .findByProps({testID: 'daily-overview-previous'})
         .props.onPress(),
     );
+    expect(pending).toHaveLength(1);
+    act(() => {
+      jest.advanceTimersByTime(DAY_SETTLE_MS);
+    });
     expect(pending).toHaveLength(2);
 
     await act(async () => {
@@ -282,6 +293,9 @@ describe('DailyOverviewModuleView', () => {
     act(() =>
       tree!.root.findByProps({testID: 'daily-overview-next'}).props.onPress(),
     );
+    act(() => {
+      jest.advanceTimersByTime(DAY_SETTLE_MS);
+    });
     expect(pending).toHaveLength(3);
     expect(pending[2]!.period.startMs).toBe(new Date(2026, 0, 15).getTime());
     expect(
@@ -297,6 +311,10 @@ describe('DailyOverviewModuleView', () => {
     act(() =>
       tree!.root.findByProps({testID: 'daily-overview-today'}).props.onPress(),
     );
+    act(() => {
+      jest.advanceTimersByTime(DAY_SETTLE_MS);
+    });
+    expect(pending).toHaveLength(4);
     expect(pending[pending.length - 1]!.period.startMs).toBe(
       new Date(2026, 0, 15).getTime(),
     );
@@ -599,7 +617,11 @@ describe('Daily overview customization', () => {
       availableSnapshot(period, 120),
     );
     const {tree, updateRuntime} = await mount({}, load);
+    jest.useFakeTimers();
     await pressAsync(tree, 'daily-overview-previous');
+    await act(async () => {
+      jest.advanceTimersByTime(DAY_SETTLE_MS);
+    });
     const selectedDay = textByTestId(tree, 'daily-overview-selected-day');
     const expectedPeriod = {
       startMs: new Date(2026, 0, 14).getTime(),
@@ -607,6 +629,7 @@ describe('Daily overview customization', () => {
     };
     expect(load).toHaveBeenLastCalledWith(expectedPeriod, {
       asOfMs: localNoon(2026, 0, 15),
+      signal: expect.any(AbortSignal),
     });
 
     await updateRuntime({
@@ -616,6 +639,7 @@ describe('Daily overview customization', () => {
 
     expect(load).toHaveBeenLastCalledWith(expectedPeriod, {
       asOfMs: localNoon(2026, 0, 15),
+      signal: expect.any(AbortSignal),
     });
     expect(textByTestId(tree, 'daily-overview-selected-day')).toBe(selectedDay);
     expect(

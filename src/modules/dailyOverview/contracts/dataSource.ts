@@ -67,6 +67,7 @@ export interface DailyInsulinComparisonRequest {
   readonly period: DailyOverviewPeriod;
   /** One clock reading shared by the current summary and historical comparisons. */
   readonly asOfMs: number;
+  readonly signal?: AbortSignal;
 }
 
 /** Read-only seam. The Daily Overview cannot mutate its backing source. */
@@ -74,7 +75,7 @@ export interface DailyOverviewDataSource {
   readonly summaryCache?: DailySummaryCache;
   loadDailyOverview(
     period: DailyOverviewPeriod,
-    options?: {readonly asOfMs: number},
+    options?: {readonly asOfMs: number; readonly signal?: AbortSignal},
   ): Promise<DailyOverviewSourceSnapshot>;
   loadDailyInsulinComparison?(
     request: DailyInsulinComparisonRequest,

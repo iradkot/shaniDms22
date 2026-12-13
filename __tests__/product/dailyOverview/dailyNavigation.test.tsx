@@ -11,6 +11,7 @@ import {
 import {DEFAULT_GLUCOSE_RANGE_THRESHOLDS as thresholds} from 'app/modules/settings/glucoseRanges';
 import {DEFAULT_DAILY_CGM_INTERVAL_MS as interval} from 'app/modules/trends';
 import {DailyOverviewModuleView} from 'app/product/dailyOverview';
+import {DAY_SETTLE_MS} from 'app/product/dailyOverview/DailyDateNavigator';
 
 const now = () => new Date(2026, 11, 13, 12).getTime();
 const period = getLocalDayPeriod(now());
@@ -63,7 +64,10 @@ const view = (
 const find = (id: string) =>
   tree.root.findAllByProps({testID: 'daily-overview-' + id})[0];
 const mean = () => find('mean')?.props.children;
-afterEach(() => act(() => tree.unmount()));
+afterEach(() => {
+  act(() => tree.unmount());
+  jest.useRealTimers();
+});
 
 it('restores a summary before a slow fetch, keeps it on failure and retries in place', async () => {
   const store = storage();
@@ -142,6 +146,7 @@ it('hides all old values immediately when the source or personal range changes',
 });
 
 it('applies both rapid previous presses even when React batches them', async () => {
+  jest.useFakeTimers();
   const loadDailyOverview = jest.fn(async () => snapshot(110));
   await act(async () => {
     tree = renderer.create(view({loadDailyOverview}));
@@ -151,10 +156,107 @@ it('applies both rapid previous presses even when React batches them', async () 
     previous();
     previous();
   });
+  expect(find('selected-day')!.props.children).toContain('11');
+  expect(find('mean')).toBeUndefined();
+  expect(loadDailyOverview).toHaveBeenCalledTimes(1);
+  await act(async () => {
+    jest.advanceTimersByTime(DAY_SETTLE_MS);
+  });
+  expect(loadDailyOverview).toHaveBeenCalledTimes(2);
   expect(loadDailyOverview).toHaveBeenLastCalledWith(
     getLocalDayPeriod(new Date(2026, 11, 11).getTime()),
-    {asOfMs: now()},
+    {asOfMs: now(), signal: expect.any(AbortSignal)},
   );
+});
+
+it('resets the quiet period on every tap and cancels pending work on unmount', async () => {
+  jest.useFakeTimers();
+  const summaryCache = createDailySummaryCache();
+  const restore = jest.spyOn(summaryCache, 'restore');
+  const request = pending<DailyOverviewSourceSnapshot>();
+  const loadDailyOverview = jest.fn<
+    ReturnType<DailyOverviewDataSource['loadDailyOverview']>,
+    Parameters<DailyOverviewDataSource['loadDailyOverview']>
+  >(() => request.promise);
+  const loadDailyInsulinComparison = jest.fn();
+  const source = {summaryCache, loadDailyOverview, loadDailyInsulinComparison};
+  await act(async () => {
+    tree = renderer.create(view(source));
+  });
+  for (const [button, day] of [
+    ['previous', 12],
+    ['previous', 11],
+    ['next', 12],
+  ] as const) {
+    act(() => find(button)!.props.onPress());
+    expect(find('selected-day')!.props.children).toContain(String(day));
+    act(() => {
+      jest.advanceTimersByTime(DAY_SETTLE_MS - 1);
+    });
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(loadDailyOverview).toHaveBeenCalledTimes(1);
+  }
+  expect(loadDailyOverview.mock.calls[0]![1]?.signal?.aborted).toBe(true);
+  act(() => {
+    jest.advanceTimersByTime(1);
+  });
+  expect(loadDailyOverview).toHaveBeenCalledTimes(2);
+  expect(restore).toHaveBeenCalledTimes(2);
+  expect(loadDailyOverview.mock.calls[1]![0].startMs).toBe(
+    new Date(2026, 11, 12).getTime(),
+  );
+  act(() => find('previous')!.props.onPress());
+  expect(loadDailyOverview.mock.calls[1]![1]?.signal?.aborted).toBe(true);
+  await act(async () => {
+    request.resolve(snapshot(169));
+  });
+  expect(mean()).toBeUndefined();
+  expect(loadDailyInsulinComparison).not.toHaveBeenCalled();
+  act(() => tree.unmount());
+  act(() => {
+    jest.advanceTimersByTime(DAY_SETTLE_MS);
+  });
+  expect(loadDailyOverview).toHaveBeenCalledTimes(2);
+});
+
+it('shows the matching saved day immediately and lets external focus override a pending tap', async () => {
+  jest.useFakeTimers();
+  const summaryCache = createDailySummaryCache();
+  await summaryCache.save(cached, interval, now() - interval);
+  const loadDailyOverview = jest.fn(
+    () => pending<DailyOverviewSourceSnapshot>().promise,
+  );
+  const source = {summaryCache, loadDailyOverview};
+  await act(async () => {
+    tree = renderer.create(view(source));
+  });
+  act(() => find('previous')!.props.onPress());
+  expect(mean()).toBeUndefined();
+  act(() => find('today')!.props.onPress());
+  expect(mean()).toBe('115');
+  expect(find('placeholders')).toBeUndefined();
+  expect(loadDailyOverview).toHaveBeenCalledTimes(1);
+  act(() => find('previous')!.props.onPress());
+  const dayStartMs = new Date(2026, 11, 5).getTime();
+  await act(async () => {
+    tree.update(
+      <DailyOverviewModuleView
+        locale="he"
+        now={now}
+        thresholds={thresholds}
+        dataSource={source}
+        focus={{kind: 'day', dayStartMs}}
+      />,
+    );
+  });
+  expect(loadDailyOverview).toHaveBeenLastCalledWith(
+    getLocalDayPeriod(dayStartMs),
+    expect.anything(),
+  );
+  act(() => {
+    jest.advanceTimersByTime(DAY_SETTLE_MS * 2);
+  });
+  expect(loadDailyOverview).toHaveBeenCalledTimes(2);
 });
 
 it.each(['disk-first', 'network-first'])(

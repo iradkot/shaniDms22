@@ -6,6 +6,7 @@ import type {
   DailyOverviewDataSource,
 } from 'app/modules/dailyOverview';
 import {DailyOverviewModuleView} from 'app/product/dailyOverview';
+import {DAY_SETTLE_MS} from 'app/product/dailyOverview/DailyDateNavigator';
 import {DailyOverviewCard} from 'app/product/dailyOverview/DailyOverviewCards';
 
 const thresholds = {
@@ -87,7 +88,10 @@ describe('daily comparison loading', () => {
       tree.root.findAllByProps({testID: 'daily-overview-comparison-loading'})
         .length,
     ).toBeGreaterThan(0);
-    expect(loadDailyOverview.mock.calls[0]?.[1]).toEqual({asOfMs: clock});
+    expect(loadDailyOverview.mock.calls[0]?.[1]).toEqual({
+      asOfMs: clock,
+      signal: expect.any(AbortSignal),
+    });
     expect(loadDailyInsulinComparison.mock.calls[0]?.[0]).toMatchObject({
       asOfMs: clock,
     });
@@ -144,7 +148,10 @@ describe('daily comparison loading', () => {
     act(() => tree.unmount());
   });
 
+  afterEach(() => jest.useRealTimers());
+
   it('ignores a late comparison for the previous selection', async () => {
+    jest.useFakeTimers();
     const first = deferred<DailyInsulinComparisonPresentation>();
     const second = deferred<DailyInsulinComparisonPresentation>();
     const loadDailyInsulinComparison = jest
@@ -166,6 +173,13 @@ describe('daily comparison loading', () => {
       tree.root
         .findAllByProps({testID: 'daily-overview-previous'})[0]!
         .props.onPress();
+    });
+    expect(loadDailyInsulinComparison.mock.calls[0]![0].signal.aborted).toBe(
+      true,
+    );
+    expect(loadDailyInsulinComparison).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      jest.advanceTimersByTime(DAY_SETTLE_MS);
     });
     expect(insulinProps(tree).insulinComparison.status).toBe('loading');
     await act(async () => {

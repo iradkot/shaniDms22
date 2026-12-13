@@ -4,18 +4,10 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from 'react-native';
-import type {
-  DailyOverviewDataSource,
-  DailyOverviewPeriod,
-} from '../../modules/dailyOverview';
-import {
-  getLocalDayPeriod,
-  localDayStart,
-  moveLocalDay,
-} from '../../modules/dailyOverview';
+import type {DailyOverviewDataSource} from '../../modules/dailyOverview';
+import {getLocalDayPeriod, localDayStart} from '../../modules/dailyOverview';
 import {
   DEFAULT_DAILY_CGM_INTERVAL_MS,
   type TrendsRangeThresholds,
@@ -39,7 +31,12 @@ import {DailyOverviewReorderList} from './DailyOverviewReorderList';
 
 import {DailyIcon} from './DailyIcon';
 import {DailyCardPlaceholder} from './DailyCardPlaceholder';
-import {DailyDayTransition, useDailyMotionEnabled} from './DailyDayTransition';
+import {useDailyMotionEnabled} from './DailyDayTransition';
+import {
+  DailyDateNavigator,
+  DailyDateContext,
+  useDailyDateNavigation,
+} from './DailyDateNavigator';
 import {useDailyOverview} from './useDailyOverview';
 import {dailyColors} from './dailyOverviewCardStyles';
 import {
@@ -67,41 +64,67 @@ export const DailyOverviewModuleView = (
     props.focus?.kind === 'day'
       ? localDayStart(props.focus.dayStartMs)
       : undefined;
-  const [selectedDayStartMs, setSelectedDayStartMs] = useState(() =>
-    localDayStart(focusedDayStartMs ?? (props.now ?? systemNow)()),
+  const {cursor, browsing} = useDailyDateNavigation(
+    focusedDayStartMs,
+    props.now ?? systemNow,
   );
-  useEffect(() => {
-    if (focusedDayStartMs !== undefined) {
-      setSelectedDayStartMs(focusedDayStartMs);
-    }
-  }, [focusedDayStartMs]);
   return (
-    <DailyOverviewSession
-      key={`${props.layoutPreferences?.scopeKey ?? 'preview'}:${
-        props.layoutPreferences?.layout ?? 'phone'
-      }`}
-      {...props}
-      selectedDayStartMs={selectedDayStartMs}
-      setSelectedDayStartMs={setSelectedDayStartMs}
-    />
+    <DailyDateContext.Provider value={cursor}>
+      <DailyOverviewSession
+        key={`${props.layoutPreferences?.scopeKey ?? 'preview'}:${
+          props.layoutPreferences?.layout ?? 'phone'
+        }`}
+        {...props}
+        selectedDayStartMs={cursor.day}
+        browsing={browsing}
+      />
+    </DailyDateContext.Provider>
   );
 };
 
 interface DailyOverviewSessionProps extends DailyOverviewModuleViewProps {
   readonly selectedDayStartMs: number;
-  readonly setSelectedDayStartMs: React.Dispatch<React.SetStateAction<number>>;
+  readonly browsing: boolean;
 }
 
-const DailyOverviewSession = ({
+function DailyOverviewSession({
+  selectedDayStartMs,
+  browsing,
+  ...props
+}: DailyOverviewSessionProps) {
+  const period = useMemo(
+    () => getLocalDayPeriod(selectedDayStartMs),
+    [selectedDayStartMs],
+  );
+  const data = useDailyOverview({
+    dataSource: props.dataSource,
+    period,
+    browsing,
+    thresholds: props.thresholds,
+    expectedSampleIntervalMs:
+      props.expectedSampleIntervalMs ?? DEFAULT_DAILY_CGM_INTERVAL_MS,
+    now: props.now ?? systemNow,
+  });
+  return <DailyOverviewBody {...props} {...data} />;
+}
+
+const StableDailyCard = React.memo(DailyOverviewCard);
+
+// Intermediate uncached dates all share the same placeholder tree. The picker
+// subscribes directly to the cursor, independent of data and editor updates.
+const DailyOverviewBody = React.memo(function DailyOverviewBody({
   locale,
   dataSource,
   thresholds,
   expectedSampleIntervalMs = DEFAULT_DAILY_CGM_INTERVAL_MS,
   now = systemNow,
   layoutPreferences,
-  selectedDayStartMs,
-  setSelectedDayStartMs,
-}: DailyOverviewSessionProps) => {
+  overview,
+  failed,
+  refreshing,
+  insulinComparison,
+  retry,
+}: DailyOverviewModuleViewProps & ReturnType<typeof useDailyOverview>) {
   const copy = DAILY_OVERVIEW_COPY[locale];
   const rtl = locale === 'he';
   const motionEnabled = useDailyMotionEnabled();
@@ -130,11 +153,6 @@ const DailyOverviewSession = ({
   const preferences = draft ?? saved;
   const canEdit = layoutPreferences?.hydrated !== false;
   const todayStartMs = localDayStart(now());
-  const selectedPeriod = useMemo<DailyOverviewPeriod>(
-    () => getLocalDayPeriod(selectedDayStartMs),
-    [selectedDayStartMs],
-  );
-  const isToday = selectedDayStartMs >= todayStartMs;
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -148,22 +166,6 @@ const DailyOverviewSession = ({
       setSaved(layoutPreferences.value);
     }
   }, [layoutPreferences?.value]);
-  const {overview, failed, refreshing, insulinComparison, retry} =
-    useDailyOverview({
-      dataSource,
-      period: selectedPeriod,
-      thresholds,
-      expectedSampleIntervalMs,
-      now,
-    });
-  const moveSelection = (delta: -1 | 1): void => {
-    if (delta === 1 && isToday) {
-      return;
-    }
-    setSelectedDayStartMs(current =>
-      Math.min(moveLocalDay(current, delta), todayStartMs),
-    );
-  };
   const saveDesign = async (): Promise<void> => {
     if (!draft || savingRef.current || !canEdit) {
       return;
@@ -189,17 +191,6 @@ const DailyOverviewSession = ({
       }
     }
   };
-  const {width, fontScale} = useWindowDimensions();
-  const compactDate = width / fontScale < 370;
-  const formattedDay = new Date(selectedDayStartMs).toLocaleDateString(
-    locale === 'he' ? 'he-IL' : 'en-US',
-    {
-      weekday: 'long',
-      year: 'numeric',
-      month: compactDate ? 'numeric' : 'long',
-      day: 'numeric',
-    },
-  );
   const direction = rtl && styles.rowReverse;
   const textDirection = rtl && styles.rtlText;
   const freshness = overview?.glucoseFreshness;
@@ -289,79 +280,11 @@ const DailyOverviewSession = ({
       header={heading}
       style={styles.page}>
       <View style={styles.pageBody}>
-        <View
-          style={[styles.dayControls, direction]}
-          testID="daily-overview-day-controls">
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={copy.previous}
-            onPress={() => moveSelection(-1)}
-            style={({pressed}) => [styles.dayButton, pressed && styles.pressed]}
-            testID="daily-overview-previous">
-            <DailyIcon
-              name="back"
-              color={dailyColors.ink}
-              locale={locale}
-              size={22}
-            />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${formattedDay}, ${
-              isToday ? copy.today : copy.returnToday
-            }`}
-            accessibilityState={{selected: isToday}}
-            onPress={() => setSelectedDayStartMs(todayStartMs)}
-            style={({pressed}) => [
-              styles.todayButton,
-              direction,
-              pressed && styles.pressed,
-            ]}
-            testID="daily-overview-today">
-            <View style={styles.todaySlot}>
-              <Text
-                numberOfLines={1}
-                testID="daily-overview-today-label"
-                style={[styles.dayButtonText, isToday && styles.todaySelected]}>
-                {isToday ? copy.today : copy.returnToday}
-              </Text>
-            </View>
-            <View style={styles.dateViewport}>
-              <DailyDayTransition
-                dayStartMs={selectedDayStartMs}
-                locale={locale}
-                enabled={motionEnabled}>
-                <Text
-                  numberOfLines={2}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.8}
-                  style={[styles.dayTitle, rtl && styles.dateRtl]}
-                  testID="daily-overview-selected-day">
-                  {formattedDay}
-                </Text>
-              </DailyDayTransition>
-            </View>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={copy.next}
-            accessibilityState={{disabled: isToday}}
-            disabled={isToday}
-            onPress={() => moveSelection(1)}
-            style={({pressed}) => [
-              styles.dayButton,
-              isToday && styles.disabled,
-              pressed && styles.pressed,
-            ]}
-            testID="daily-overview-next">
-            <DailyIcon
-              name="forward"
-              color={dailyColors.ink}
-              locale={locale}
-              size={22}
-            />
-          </Pressable>
-        </View>
+        <DailyDateNavigator
+          locale={locale}
+          motionEnabled={motionEnabled}
+          todayStartMs={todayStartMs}
+        />
         {draft ? (
           <View style={styles.editor} testID="daily-overview-editor">
             <Text
@@ -602,12 +525,14 @@ const DailyOverviewSession = ({
               ) : null}
               {dailyCardLayout(preferences.cardOrder).map(id => (
                 <View key={id} testID={`daily-overview-card-${id}`}>
-                  <DailyOverviewCard
+                  <StableDailyCard
                     id={id}
                     overview={overview}
                     locale={locale}
                     rangeStyle={preferences.rangeStyle}
-                    insulinComparison={insulinComparison}
+                    insulinComparison={
+                      id === 'insulin' ? insulinComparison : undefined
+                    }
                   />
                 </View>
               ))}
@@ -631,7 +556,7 @@ const DailyOverviewSession = ({
       </View>
     </ProductPage>
   );
-};
+});
 
 const styles = StyleSheet.create({
   rtlText: {textAlign: 'right', writingDirection: 'rtl'},
@@ -672,53 +597,6 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     backgroundColor: dailyColors.surface,
-  },
-  dayControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: dailyColors.surface,
-    borderRadius: 15,
-    marginVertical: 10,
-    minHeight: 46,
-  },
-  dayButton: {
-    width: 44,
-    minHeight: 44,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  dayButtonText: {
-    flexShrink: 0,
-    fontSize: 12,
-    fontWeight: '700',
-    color: dailyColors.teal,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 16,
-    overflow: 'hidden',
-  },
-  todayButton: {
-    flex: 1,
-    flexDirection: 'row',
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    paddingVertical: 5,
-  },
-  todaySlot: {minWidth: 82, alignItems: 'center'},
-  dateViewport: {flex: 1, overflow: 'hidden', justifyContent: 'center'},
-  dateRtl: {writingDirection: 'rtl'},
-  todaySelected: {backgroundColor: dailyColors.subtle},
-  dayTitle: {
-    fontSize: 13,
-    lineHeight: 17,
-    includeFontPadding: false,
-    fontWeight: '600',
-    flexShrink: 1,
-    color: dailyColors.ink,
-    textAlign: 'center',
   },
   cards: {gap: 10},
   inlineError: {

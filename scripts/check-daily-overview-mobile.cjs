@@ -19,6 +19,11 @@ async function checkTodayLabel(page) {
 }
 async function checkDayNavigation(page) {
   const byId = id => page.getByTestId(`daily-overview-${id}`);
+  await page.addInitScript(() => {
+    window.previewLoads = {overview: [], history: [], aborted: []};
+    window.addEventListener('preview-day-load', ({detail: {kind, day}}) => window.previewLoads[kind].push(day));
+  });
+  const loads = () => page.evaluate(() => window.previewLoads);
   const frames = () => page.getByTestId(/^daily-overview-(card|placeholder)-/).evaluateAll(cards =>
     cards.map(card => {
       const {x, y, width, height} = card.getBoundingClientRect();
@@ -49,32 +54,42 @@ async function checkDayNavigation(page) {
     const fixed = await frames();
     assert.equal(fixed.length, defaultOrder.length);
     const previousDirection = locale === 'he' ? 1 : -1;
-    for (const day of [27, 26]) {
-      await byId('previous').click();
-      assert.match(await byId('selected-day').innerText(), new RegExp(`\\b${day}\\b`));
+    for (const [button, day] of [['previous', 27], ['previous', 26], ['next', 27], ['previous', 26]]) {
+      await byId(button).click();
+      assert.match(await byId('selected-day').innerText(), new RegExp(`\\b${day}\\b`), 'Each tap updates the date without advancing the clock');
       assert.equal(await byId('loading').count(), 0);
       assert.equal(await byId('placeholders').getByTestId(/^daily-overview-placeholder-/).count(), defaultOrder.length);
       assert.equal(await byId('mean').count(), 0, 'Do not show values from a different date');
-      assert.equal(Math.sign(await dateOffset()), previousDirection, 'Only the date slides toward the previous day');
+      assert.equal(Math.sign(await dateOffset()), button === 'previous' ? previousDirection : -previousDirection);
       assert.deepEqual(await frames(), fixed, 'The placeholder cards stay in position');
-      await page.clock.runFor(100);
+      await page.clock.runFor(70);
+      assert.deepEqual(await loads(), {overview: [28], history: [28], aborted: []}, 'Keep both data sources idle while tapping');
     }
+    await page.clock.runFor(180);
+    assert.deepEqual(await loads(), {overview: [28, 26], history: [28], aborted: []}, 'Only the final day starts loading, with history waiting for live data');
     await page.clock.runFor(1000);
+    // Let React commit the low-priority summary before advancing its animation.
+    await byId('mean').waitFor();
     assert.equal(await byId('mean').innerText(), '126');
-    await page.clock.runFor(1000);
-    assert.equal(await byId('mean').innerText(), '126', 'The late response for the 27th is ignored');
+    await page.clock.runFor(600);
+    assert.deepEqual(await loads(), {overview: [28, 26], history: [28, 26], aborted: []}, 'Skip intermediate dates in both sources');
     const earlier = await arcs();
     assert.equal(earlier.length, today.length);
+    assert.notDeepEqual(earlier, today);
     assert.equal(await dateOffset(), 0);
     assert(await byId('selected-day').evaluate(label => label.scrollWidth <= label.clientWidth + 1 &&
       label.scrollHeight <= label.clientHeight + 1), 'The settled date must fit without truncation');
     assert.deepEqual(await frames(), fixed);
     await byId('today').click();
     assert.match(await byId('selected-day').innerText(), /\b28\b/);
-    assert(await byId('refreshing').isVisible());
+    assert.equal(Math.sign(await dateOffset()), -previousDirection, 'Returning to today reverses the date slide');
+    assert.equal(await byId('mean').innerText(), '128', 'A warm day renders immediately without flashing placeholders');
+    assert.equal(await byId('placeholders').count(), 0);
+    assert.deepEqual((await loads()).overview, [28, 26], 'The cached day does not start network work on tap');
+    await page.clock.runFor(200);
+    await byId('refreshing').waitFor();
     assert.equal(await byId('placeholders').count(), 0);
     assert.equal(await byId('mean').innerText(), '128', 'Cached values are visible before revalidation');
-    assert.equal(Math.sign(await dateOffset()), -previousDirection, 'Returning to today reverses the date slide');
     await page.clock.runFor(100);
     assert.deepEqual(await frames(), fixed, 'No card slides or jumps during the ring animation');
     const intermediate = await arcs();
@@ -90,6 +105,23 @@ async function checkDayNavigation(page) {
     await byId('refreshing').waitFor({state: 'hidden'});
     assert.equal(await byId('mean').innerText(), '128');
     assert.deepEqual(await arcs(), today, 'Identical live data does not restart the ring animation');
+
+    // Let the slow 27th actually start, then select the faster cached 26th.
+    await byId('previous').click();
+    await page.clock.runFor(400);
+    assert.equal((await loads()).overview.at(-1), 27);
+    await byId('previous').click();
+    assert.match(await byId('selected-day').innerText(), /\b26\b/);
+    await page.clock.runFor(200);
+    await byId('refreshing').waitFor();
+    await page.clock.runFor(1200);
+    await byId('refreshing').waitFor({state: 'hidden'});
+    assert.equal(await byId('mean').innerText(), '126');
+    await page.clock.runFor(1000);
+    assert.equal(await byId('mean').innerText(), '126', 'The late response for the 27th is ignored');
+    assert.deepEqual((await loads()).aborted, [27], 'A new selection cancels the pending day request');
+    assert(!(await loads()).history.includes(27), 'No history for an abandoned day');
+    assert.deepEqual(await arcs(), earlier);
   }
   await page.emulateMedia({reducedMotion: 'reduce'});
   await page.goto(`${url}?scenario=slow-days&restore`);
@@ -103,11 +135,17 @@ async function checkDayNavigation(page) {
   await byId('refreshing').waitFor({state: 'hidden'});
   const today = await arcs();
   await byId('previous').click();
+  await page.clock.runFor(200);
+  assert.equal((await loads()).overview.at(-1), 27);
   await page.clock.runFor(2100);
+  await byId('mean').waitFor();
+  assert.equal(await byId('mean').innerText(), '127');
   assert.notDeepEqual(await arcs(), today);
   await byId('today').click();
   assert.equal(await dateOffset(), 0, 'Reduced motion keeps the date still');
-  assert.deepEqual(await arcs(), today, 'Reduced motion applies the new arcs immediately');
+  await page.clock.runFor(200);
+  await byId('refreshing').waitFor();
+  assert.deepEqual(await arcs(), today, 'Reduced motion applies the new arcs when the summary is shown');
 }
 async function touchDrag(page, cdp, id, endY, {hold = 0, cancel = false} = {}) {
   const handle = page.getByTestId(`daily-overview-drag-${id}`);
@@ -245,6 +283,7 @@ async function touchDrag(page, cdp, id, endY, {hold = 0, cancel = false} = {}) {
     await ready(page);
     await page.screenshot({path: `${output}/estimated-ring.png`});
     await checkDayNavigation(page);
+    report.push('Rapid date taps respond immediately and skip intermediate summary and history requests');
     report.push('RTL and LTR day navigation keeps cards fixed, slides the date and animates TIR arcs');
     report.push('Reduced motion, late responses and cached days on return and reload');
     assert.deepEqual(errors, [], 'No browser runtime errors');

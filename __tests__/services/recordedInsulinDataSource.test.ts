@@ -16,6 +16,60 @@ const fresh = (records: Record<string, unknown>[]) => ({
 });
 
 describe('shared recorded insulin loading', () => {
+  it('cancels the daily computations without cancelling a shared Home read', async () => {
+    const pending = deferred<ReturnType<typeof fresh>>();
+    const fetchTreatments = jest.fn(() => pending.promise);
+    const fetchBasalProfile = jest.fn(async () => fresh([]));
+    const source = createRecordedInsulinDataSource({
+      fetchTreatments,
+      fetchBasalProfile,
+      getScopeKey: () => 'a',
+      now: () => clock,
+    });
+    const controller = new AbortController();
+    const {signal} = controller;
+    const current = {...period, endMs: clock};
+    const home = source.loadWindow(current);
+    const daily = source.loadWindow(current, {includeEstimates: true}, signal);
+    const history = source.loadDailyComparison(
+      {period, asOfMs: clock, signal},
+      {includeEstimates: true},
+    );
+    controller.abort();
+    pending.resolve(fresh([]));
+    await expect(daily).rejects.toMatchObject({name: 'AbortError'});
+    await expect(history).rejects.toMatchObject({name: 'AbortError'});
+    await expect(home).resolves.toMatchObject({quality: 'partial'});
+    expect(fetchTreatments).toHaveBeenCalledTimes(1);
+    expect(fetchBasalProfile).not.toHaveBeenCalled();
+  });
+
+  it('computes only the seven previous windows for an independent comparison', async () => {
+    const fetchBasalProfile = jest.fn(async (_start: Date) => fresh([]));
+    const source = createRecordedInsulinDataSource({
+      fetchTreatments: async () => fresh([]),
+      fetchBasalProfile,
+      getScopeKey: () => 'a',
+      now: () => clock,
+    });
+    const comparison = await source.loadDailyComparison(
+      {period, asOfMs: clock, signal: new AbortController().signal},
+      {includeEstimates: true},
+    );
+    expect(fetchBasalProfile).toHaveBeenCalledTimes(7);
+    expect(
+      fetchBasalProfile.mock.calls.every(
+        ([start]) => start.getTime() < period.startMs,
+      ),
+    ).toBe(true);
+    const bundle = await source.loadDailyBundle(
+      {period, asOfMs: clock},
+      {includeEstimates: true},
+    );
+    expect(bundle.comparison).toEqual(comparison);
+    expect(fetchBasalProfile).toHaveBeenCalledTimes(8);
+  });
+
   it('refreshes the shared treatment observation when a live estimate cutoff advances', async () => {
     let currentMs = clock;
     const fetchTreatments = jest.fn(async () => ({

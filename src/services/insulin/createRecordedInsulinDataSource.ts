@@ -1,4 +1,8 @@
-import {loadDailyInsulinComparison} from './loadDailyInsulinComparison';
+import {
+  assertDailyReadActive,
+  loadDailyInsulinComparison,
+  yieldForNavigation,
+} from './loadDailyInsulinComparison';
 import {
   getDailyInsulinComparisonWindows,
   getLocalDayPeriod,
@@ -41,7 +45,13 @@ export interface RecordedInsulinDataSource {
   loadWindow(
     period: DailyOverviewPeriod,
     options?: DailyInsulinLoadOptions,
+    signal?: AbortSignal,
   ): Promise<DailyInsulinSourceSummary>;
+  /** The current window has already been requested by the daily cards. */
+  loadDailyComparison(
+    request: DailyInsulinComparisonRequest,
+    options?: DailyInsulinLoadOptions,
+  ): Promise<DailyInsulinComparisonPresentation>;
   /** Current day and seven prior days at matching local-time cutoffs. */
   loadDailyBundle(
     request: DailyInsulinComparisonRequest,
@@ -175,7 +185,9 @@ export const createRecordedInsulinDataSource = (
   const snapshot = async (
     period: DailyOverviewPeriod,
     minimumObservedAtMs?: number,
+    signal?: AbortSignal,
   ): Promise<TreatmentSnapshot | undefined> => {
+    assertDailyReadActive(signal);
     const day = calendarEnvelope(period);
     const scope = dependencies.getScopeKey();
     if (activeScope !== scope) {
@@ -230,7 +242,9 @@ export const createRecordedInsulinDataSource = (
         snapshots.delete(snapshots.keys().next().value!);
       }
     }
+    // A different screen may still need this fetch. Cancel only our work.
     const records = await cached.promise;
+    assertDailyReadActive(signal);
     assertCurrent();
     if (
       records &&
@@ -242,7 +256,7 @@ export const createRecordedInsulinDataSource = (
       if (snapshots.get(key) === cached) {
         snapshots.delete(key);
       }
-      return snapshot(period);
+      return snapshot(period, undefined, signal);
     }
     return records;
   };
@@ -250,43 +264,71 @@ export const createRecordedInsulinDataSource = (
     result: TreatmentSnapshot | undefined,
     period: DailyOverviewPeriod,
     options?: DailyInsulinLoadOptions,
+    signal?: AbortSignal,
   ): Promise<DailyInsulinSourceSummary> => {
     if (!result) {
       return {quality: 'unavailable'};
     }
+    assertScope(result.scope);
+    assertDailyReadActive(signal);
     const summary = await summarizeInsulinWindow(
       result.records,
       period,
       result.observedAtMs,
       options?.includeEstimates && dependencies.fetchBasalProfile
-        ? (startMs, endMs) => profileAt(startMs, endMs, result.scope)
+        ? async (startMs, endMs) => {
+            const profile = await profileAt(startMs, endMs, result.scope);
+            assertDailyReadActive(signal);
+            return profile;
+          }
         : undefined,
     );
     assertScope(result.scope);
     return summary;
   };
+  const prepareDaily = async (
+    request: DailyInsulinComparisonRequest,
+    options?: DailyInsulinLoadOptions,
+  ) => {
+    const {signal} = request;
+    const windows = getDailyInsulinComparisonWindows(request);
+    const result = await snapshot(
+      request.period,
+      options?.includeEstimates
+        ? Math.min(windows.current.endMs, now())
+        : undefined,
+      signal,
+    );
+    const read = (period: DailyOverviewPeriod) =>
+      summarize(result, period, options, signal);
+    return {
+      current: () => read(windows.current),
+      comparison: () => loadDailyInsulinComparison(windows, read, signal),
+    };
+  };
   return {
-    async loadWindow(period, options) {
+    async loadWindow(period, options, signal) {
       const result = await snapshot(
         period,
         options?.includeEstimates ? Math.min(period.endMs, now()) : undefined,
+        signal,
       );
-      return summarize(result, period, options);
+      if (signal) {
+        await yieldForNavigation(signal);
+      }
+      return summarize(result, period, options, signal);
+    },
+    async loadDailyComparison(request, options) {
+      return (await prepareDaily(request, options)).comparison();
     },
     async loadDailyBundle(request, options) {
-      const windows = getDailyInsulinComparisonWindows(request);
-      const result = await snapshot(
-        request.period,
-        options?.includeEstimates
-          ? Math.min(windows.current.endMs, now())
-          : undefined,
-      );
-      const current = await summarize(result, windows.current, options);
+      const daily = await prepareDaily(request, options);
+      if (request.signal) {
+        await yieldForNavigation(request.signal);
+      }
       return {
-        current,
-        comparison: await loadDailyInsulinComparison(windows, period =>
-          summarize(result, period, options),
-        ),
+        current: await daily.current(),
+        comparison: await daily.comparison(),
       };
     },
   };

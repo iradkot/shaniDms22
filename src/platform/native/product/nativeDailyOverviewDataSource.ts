@@ -6,7 +6,10 @@ import {
   nightscoutCacheKey,
   withNightscoutCacheWrite,
 } from '../../../services/nightscoutCacheScope';
-import {loadDailyInsulinComparison} from '../../../services/insulin/loadDailyInsulinComparison';
+import {
+  assertDailyReadActive,
+  loadDailyInsulinComparison,
+} from '../../../services/insulin/loadDailyInsulinComparison';
 import type {
   DailyInsulinComparisonRequest,
   DailyInsulinSourceSummary,
@@ -38,7 +41,12 @@ export interface NativeDailyInsulinSummaryDependencies {
   readonly includeEstimates?: boolean;
 }
 export interface NativeDailyInsulinSummaryLoader {
-  (start: Date, end: Date): Promise<DailyInsulinSourceSummary>;
+  (
+    start: Date,
+    end: Date,
+    signal?: AbortSignal,
+  ): Promise<DailyInsulinSourceSummary>;
+  readonly loadComparison?: DailyOverviewDataSource['loadDailyInsulinComparison'];
   readonly loadDailyBundle?: (
     request: DailyInsulinComparisonRequest,
   ) => Promise<RecordedDailyInsulinBundle>;
@@ -65,7 +73,7 @@ export const createNativeDailyInsulinSummaryLoader = (
       dependencies.includeEstimates ??
       DAILY_INSULIN_DISPLAY_OPTIONS.includeEstimates,
   };
-  const load: NativeDailyInsulinSummaryLoader = async (start, end) => {
+  const load: NativeDailyInsulinSummaryLoader = async (start, end, signal) => {
     if (useFixtures || end.getTime() <= start.getTime()) {
       return {quality: 'unavailable'};
     }
@@ -76,12 +84,18 @@ export const createNativeDailyInsulinSummaryLoader = (
           endMs: end.getTime(),
         },
         options,
+        signal,
       );
     } catch {
+      assertDailyReadActive(signal);
       return {quality: 'unavailable'};
     }
   };
   return Object.assign(load, {
+    loadComparison: useFixtures
+      ? undefined
+      : (request: DailyInsulinComparisonRequest) =>
+          source.loadDailyComparison(request, options),
     loadDailyBundle: async (
       request: DailyInsulinComparisonRequest,
     ): Promise<RecordedDailyInsulinBundle> => {
@@ -89,6 +103,7 @@ export const createNativeDailyInsulinSummaryLoader = (
         try {
           return await source.loadDailyBundle(request, options);
         } catch {
+          assertDailyReadActive(request.signal);
           /* Preserve independent CGM data. */
         }
       }
@@ -120,13 +135,19 @@ export const createNativeDailyOverviewDataSource = (
   const loadSummary = async (
     startMs: number,
     endMs: number,
+    signal?: AbortSignal,
   ): Promise<DailyInsulinSourceSummary> => {
     if (endMs <= startMs) {
       return {quality: 'unavailable'};
     }
     try {
-      return await loadInsulinSummary(new Date(startMs), new Date(endMs));
+      const start = new Date(startMs);
+      const end = new Date(endMs);
+      return await (signal
+        ? loadInsulinSummary(start, end, signal)
+        : loadInsulinSummary(start, end));
     } catch {
+      assertDailyReadActive(signal);
       return {quality: 'unavailable'};
     }
   };
@@ -145,6 +166,7 @@ export const createNativeDailyOverviewDataSource = (
         }
       : {}),
     async loadDailyOverview(period, options) {
+      assertDailyReadActive(options?.signal);
       const cutoff = Math.min(period.endMs, options?.asOfMs ?? now());
       const glucosePeriod = {
         startMs: period.startMs - DEFAULT_DAILY_CGM_INTERVAL_MS,
@@ -164,8 +186,9 @@ export const createNativeDailyOverviewDataSource = (
       };
       const [glucose, insulinSummary] = await Promise.all([
         loadGlucose(),
-        loadSummary(period.startMs, cutoff),
+        loadSummary(period.startMs, cutoff, options?.signal),
       ]);
+      assertDailyReadActive(options?.signal);
       return {
         glucoseSamples: glucose.samples,
         glucoseFreshness: glucose.freshness,
@@ -173,13 +196,19 @@ export const createNativeDailyOverviewDataSource = (
       };
     },
     async loadDailyInsulinComparison(request) {
+      assertDailyReadActive(request.signal);
+      if (loadInsulinSummary.loadComparison) {
+        return loadInsulinSummary.loadComparison(request);
+      }
       if (loadInsulinSummary.loadDailyBundle) {
         return (await loadInsulinSummary.loadDailyBundle(request)).comparison;
       }
       // Keep explicitly injected callers compatible without changing the production transport.
       const windows = getDailyInsulinComparisonWindows(request);
-      return loadDailyInsulinComparison(windows, period =>
-        loadSummary(period.startMs, period.endMs),
+      return loadDailyInsulinComparison(
+        windows,
+        period => loadSummary(period.startMs, period.endMs, request.signal),
+        request.signal,
       );
     },
   };
