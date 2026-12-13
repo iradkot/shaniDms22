@@ -4,6 +4,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import type {
@@ -33,12 +34,12 @@ import {
   dailyCardLabel,
   dailyCardLayout,
 } from './DailyOverviewCards';
-import {RangeGraphic} from './DailyRangeGraphic';
+import {DailyRangeMotionContext, RangeGraphic} from './DailyRangeGraphic';
 import {DailyOverviewReorderList} from './DailyOverviewReorderList';
 
 import {DailyIcon} from './DailyIcon';
 import {DailyCardPlaceholder} from './DailyCardPlaceholder';
-import {DailyDayTransition} from './DailyDayTransition';
+import {DailyDayTransition, useDailyMotionEnabled} from './DailyDayTransition';
 import {useDailyOverview} from './useDailyOverview';
 import {dailyColors} from './dailyOverviewCardStyles';
 import {
@@ -103,6 +104,15 @@ const DailyOverviewSession = ({
 }: DailyOverviewSessionProps) => {
   const copy = DAILY_OVERVIEW_COPY[locale];
   const rtl = locale === 'he';
+  const motionEnabled = useDailyMotionEnabled();
+  // Keep the last drawn proportions across cold loads, scoped to this data source.
+  const rangeMotion = useMemo(
+    () =>
+      motionEnabled
+        ? {current: undefined, dataSource, thresholds, expectedSampleIntervalMs}
+        : undefined,
+    [motionEnabled, dataSource, thresholds, expectedSampleIntervalMs],
+  );
   const mounted = useRef(true);
   const savingRef = useRef(false);
   const [saved, setSaved] = useState(
@@ -179,9 +189,16 @@ const DailyOverviewSession = ({
       }
     }
   };
+  const {width, fontScale} = useWindowDimensions();
+  const compactDate = width / fontScale < 370;
   const formattedDay = new Date(selectedDayStartMs).toLocaleDateString(
     locale === 'he' ? 'he-IL' : 'en-US',
-    {weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'},
+    {
+      weekday: 'long',
+      year: 'numeric',
+      month: compactDate ? 'numeric' : 'long',
+      day: 'numeric',
+    },
   );
   const direction = rtl && styles.rowReverse;
   const textDirection = rtl && styles.rtlText;
@@ -301,17 +318,29 @@ const DailyOverviewSession = ({
               pressed && styles.pressed,
             ]}
             testID="daily-overview-today">
-            <Text
-              numberOfLines={1}
-              testID="daily-overview-today-label"
-              style={[styles.dayButtonText, isToday && styles.todaySelected]}>
-              {isToday ? copy.today : copy.returnToday}
-            </Text>
-            <Text
-              style={[styles.dayTitle, textDirection]}
-              testID="daily-overview-selected-day">
-              {formattedDay}
-            </Text>
+            <View style={styles.todaySlot}>
+              <Text
+                numberOfLines={1}
+                testID="daily-overview-today-label"
+                style={[styles.dayButtonText, isToday && styles.todaySelected]}>
+                {isToday ? copy.today : copy.returnToday}
+              </Text>
+            </View>
+            <View style={styles.dateViewport}>
+              <DailyDayTransition
+                dayStartMs={selectedDayStartMs}
+                locale={locale}
+                enabled={motionEnabled}>
+                <Text
+                  numberOfLines={2}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                  style={[styles.dayTitle, rtl && styles.dateRtl]}
+                  testID="daily-overview-selected-day">
+                  {formattedDay}
+                </Text>
+              </DailyDayTransition>
+            </View>
           </Pressable>
           <Pressable
             accessibilityRole="button"
@@ -562,12 +591,9 @@ const DailyOverviewSession = ({
             </Pressable>
           </View>
         ) : null}
-        <DailyDayTransition dayStartMs={selectedDayStartMs} locale={locale}>
+        <DailyRangeMotionContext.Provider value={rangeMotion}>
           {overview ? (
-            <View
-              testID="daily-overview-content"
-              style={styles.cards}
-              key={selectedDayStartMs}>
+            <View testID="daily-overview-content" style={styles.cards}>
               {draft ? (
                 <View style={[styles.liveHeading, direction]}>
                   <View style={styles.liveDot} />
@@ -601,7 +627,7 @@ const DailyOverviewSession = ({
               ))}
             </View>
           ) : null}
-        </DailyDayTransition>
+        </DailyRangeMotionContext.Provider>
       </View>
     </ProductPage>
   );
@@ -681,9 +707,14 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingVertical: 5,
   },
+  todaySlot: {minWidth: 82, alignItems: 'center'},
+  dateViewport: {flex: 1, overflow: 'hidden', justifyContent: 'center'},
+  dateRtl: {writingDirection: 'rtl'},
   todaySelected: {backgroundColor: dailyColors.subtle},
   dayTitle: {
     fontSize: 13,
+    lineHeight: 17,
+    includeFontPadding: false,
     fontWeight: '600',
     flexShrink: 1,
     color: dailyColors.ink,

@@ -31,6 +31,16 @@ const thresholds = {
 const now = () => new Date(2026, 8, 28, 10, 56).getTime();
 const scenarioName = () =>
   new URLSearchParams(window.location.search).get('scenario') ?? 'recorded';
+
+// Each 12-reading cycle keeps the mean at 100 + day, but changes every arc.
+// The 28th, 27th and 26th have roughly 83%, 67% and 50% time in range.
+const navigationGlucose = (day: number, index: number) => {
+  const pairs = 1 + ((31 - day) % 3);
+  const slot = index % 12;
+  const offset = slot < 2 * pairs ? (slot % 2 === 0 ? -70 : 70) : 0;
+  return 100 + day + offset;
+};
+
 const fixtureInsulin = (
   durationMs: number,
   historicalIndex?: number,
@@ -114,7 +124,7 @@ const source: DailyOverviewDataSource = {
                 timestampMs: period.startMs + index * DEFAULT_DAILY_CGM_INTERVAL_MS,
                 valueMgDl:
                   slowDay !== undefined
-                    ? 100 + slowDay
+                    ? navigationGlucose(slowDay, index)
                     : index < 6
                     ? 48
                     : index < 14

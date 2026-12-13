@@ -4,7 +4,6 @@ import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
 import type {DailyOverview} from '../../modules/dailyOverview';
 import type {DestinationLocale} from '../destinations';
 import type {StoredDailyOverviewPreferences} from '../personalization/types';
-import {GlucoseRangeRing} from '../ui/GlucoseRangeRing';
 import {glucoseRangeLabels} from '../ui/glucoseRangeBands';
 import {DAILY_OVERVIEW_COPY} from './copy';
 import {DailyDetailsSheet} from './DailyDetailsSheet';
@@ -160,7 +159,7 @@ export const DailyRangeCard = ({overview, locale, rangeStyle}: RangeProps) => {
             <View style={[row, styles.summary]}>
               {rangeStyle === 'ring' ? (
                 <View style={styles.ring}>
-                  <GlucoseRangeRing bands={summary} size="100%" separated />
+                  <RangeGraphic ranges={ranges} variant="ring" size="100%" />
                   <View style={styles.ringCenter}>
                     {hero}
                     <Text style={[shared.small, styles.pale]}>

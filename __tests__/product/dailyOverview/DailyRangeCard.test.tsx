@@ -1,12 +1,13 @@
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
-import {Text} from 'react-native';
+import {Animated, Text, View} from 'react-native';
 import {Circle} from 'react-native-svg';
 import {buildDailyOverview, getLocalDayPeriod} from 'app/modules/dailyOverview';
 import {
   buildTrendsRangeSummary,
   compactGlucoseRanges,
 } from 'app/modules/trends';
+import {DailyRangeMotionContext} from 'app/product/dailyOverview/DailyRangeGraphic';
 import {DailyRangeCard} from 'app/product/dailyOverview/DailyRangeCard';
 import {GlucoseRangeRing} from 'app/product/ui/GlucoseRangeRing';
 import {TrendsRangeCard} from 'app/product/trends/TrendsOverviewCards';
@@ -116,4 +117,79 @@ it('keeps a tiny slice visible and leaves a full ring unbroken', () => {
   const {r, strokeDasharray} = circles()[0]!.props;
   expect(parseFloat(strokeDasharray)).toBeCloseTo(2 * Math.PI * r);
   act(() => tree.unmount());
+});
+
+it('resizes only the chart, resuming interrupted and uncached transitions from the drawn frame', () => {
+  const motion = {current: undefined};
+  const stop = jest.fn();
+  const timing = jest.spyOn(Animated, 'timing').mockReturnValue({
+    start: jest.fn(),
+    stop,
+    reset: jest.fn(),
+  });
+  const view = (targetPercent: number, rangeStyle: 'ring' | 'bar' = 'ring') => (
+    <DailyRangeMotionContext.Provider value={motion}>
+      <DailyRangeCard
+        locale="he"
+        rangeStyle={rangeStyle}
+        overview={{
+          ...overview,
+          ranges: {
+            veryLowPercent: 0,
+            lowPercent: 0,
+            targetPercent,
+            highPercent: 100 - targetPercent,
+            veryHighPercent: 0,
+          },
+        }}
+      />
+    </DailyRangeMotionContext.Provider>
+  );
+  let tree!: renderer.ReactTestRenderer;
+  const advance = (index: number, fraction: number) =>
+    act(() =>
+      (timing.mock.calls[index]![0] as Animated.Value).setValue(fraction),
+    );
+  const ring = () =>
+    tree.root
+      .findByType(GlucoseRangeRing)
+      .props.bands.map((band: {percent: number}) => band.percent);
+  try {
+    act(() => {
+      tree = renderer.create(view(100));
+    });
+    expect(timing).not.toHaveBeenCalled();
+    act(() => tree.update(view(40)));
+    expect(timing.mock.calls[0]![1]).toMatchObject({duration: 500, toValue: 1});
+    expect(rendered(tree)).toContain('40%');
+    advance(0, 0.5);
+    expect(ring()).toEqual([0, 70, 30]);
+    act(() => tree.update(view(40)));
+    expect(timing).toHaveBeenCalledTimes(1);
+    act(() => tree.update(view(90)));
+    expect(stop).toHaveBeenCalledTimes(1);
+    advance(0, 1);
+    expect(ring()).toEqual([0, 70, 30]);
+    advance(1, 0.5);
+    expect(ring()).toEqual([0, 80, 20]);
+    act(() => tree.update(<View />));
+    act(() => tree.update(view(60, 'bar')));
+    const widths = () =>
+      tree.root
+        .findAllByType(View)
+        .filter(
+          node =>
+            node.props.style?.backgroundColor && node.props.style.flex > 1,
+        )
+        .map(node => node.props.style.flex);
+    expect(widths()).toEqual([80, 20]);
+    advance(2, 0.5);
+    expect(widths()).toEqual([70, 30]);
+    advance(2, 1);
+    expect(widths()).toEqual([60, 40]);
+    expect(rendered(tree)).toContain('60%');
+  } finally {
+    act(() => tree.unmount());
+    timing.mockRestore();
+  }
 });

@@ -8,53 +8,21 @@ import React, {
 import {AccessibilityInfo, Animated, Easing, Platform} from 'react-native';
 import type {DestinationLocale} from '../destinations';
 
-/** Move only the incoming day. Never retain outgoing values under a new date. */
-export function DailyDayTransition({
-  dayStartMs,
-  locale,
-  children,
-}: {
-  readonly dayStartMs: number;
-  readonly locale: DestinationLocale;
-  readonly children: React.ReactNode;
-}) {
-  const previous = useRef(dayStartMs);
-  const reduceMotion = useRef(true);
-  const [offset] = useState(() => new Animated.Value(0));
-  const motion = useMemo(
-    () => ({
-      transform: [
-        {
-          translateX: offset.interpolate({
-            inputRange: [-1, 1],
-            outputRange: [-14, 14],
-          }),
-        },
-      ],
-      opacity: offset.interpolate({
-        inputRange: [-1, 0, 1],
-        outputRange: [0.62, 1, 0.62],
-      }),
-    }),
-    [offset],
-  );
-
+export function useDailyMotionEnabled() {
+  const [motionEnabled, setMotionEnabled] = useState(false);
   useEffect(() => {
     let pending = true;
     const subscription = AccessibilityInfo.addEventListener(
       'reduceMotionChanged',
       enabled => {
         pending = false;
-        reduceMotion.current = enabled;
-        if (enabled) {
-          offset.setValue(0);
-        }
+        setMotionEnabled(!enabled);
       },
     );
     AccessibilityInfo.isReduceMotionEnabled()
       .then(enabled => {
         if (pending) {
-          reduceMotion.current = enabled;
+          setMotionEnabled(!enabled);
         }
       })
       .catch(() => undefined);
@@ -62,29 +30,64 @@ export function DailyDayTransition({
       pending = false;
       subscription?.remove();
     };
-  }, [offset]);
+  }, []);
+
+  return motionEnabled;
+}
+
+/** Only the date moves. The navigation controls and card layout stay put. */
+export function DailyDayTransition({
+  dayStartMs,
+  locale,
+  enabled,
+  children,
+}: {
+  readonly dayStartMs: number;
+  readonly locale: DestinationLocale;
+  readonly enabled: boolean;
+  readonly children: React.ReactNode;
+}) {
+  const previous = useRef(dayStartMs);
+  const [offset] = useState(() => new Animated.Value(0));
+  const motion = useMemo(
+    () => ({
+      transform: [
+        {
+          translateX: offset.interpolate({
+            inputRange: [-1, 1],
+            outputRange: [-32, 32],
+          }),
+        },
+      ],
+      opacity: offset.interpolate({
+        inputRange: [-1, 0, 1],
+        outputRange: [0, 1, 0],
+      }),
+    }),
+    [offset],
+  );
 
   useLayoutEffect(() => {
     const direction = Math.sign(dayStartMs - previous.current);
     previous.current = dayStartMs;
-    if (direction === 0 || reduceMotion.current) {
+    if (direction === 0 || !enabled) {
       offset.setValue(0);
       return;
     }
     offset.setValue(locale === 'he' ? -direction : direction);
     const animation = Animated.timing(offset, {
       toValue: 0,
-      duration: 190,
+      duration: 220,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: Platform.OS !== 'web',
       isInteraction: false,
     });
     animation.start();
     return () => animation.stop();
-  }, [dayStartMs, locale, offset]);
+  }, [dayStartMs, enabled, locale, offset]);
 
   return (
-    <Animated.View testID="daily-overview-transition" style={motion}>
+    <Animated.View testID="daily-overview-date-transition" style={motion}>
       {children}
     </Animated.View>
   );

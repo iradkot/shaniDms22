@@ -1,5 +1,11 @@
-import React from 'react';
-import {StyleSheet, View} from 'react-native';
+import React, {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from 'react';
+import {Animated, StyleSheet, View} from 'react-native';
 import {
   compactGlucoseRanges,
   type TrendsRangeDistribution,
@@ -22,14 +28,69 @@ const summaryColors = {
 } as const;
 const summaryLabels = ['low', 'target', 'high'] as const;
 
-export const dailyRangeBands = (ranges: TrendsRangeDistribution) => {
-  const compact = compactGlucoseRanges(ranges);
-  return summaryLabels.map(label => ({
+const summaryBands = (compact: ReturnType<typeof compactGlucoseRanges>) =>
+  summaryLabels.map(label => ({
     label,
     color: summaryColors[label],
     percent: compact[`${label}Percent`],
   }));
-};
+
+export const dailyRangeBands = (ranges: TrendsRangeDistribution) =>
+  summaryBands(compactGlucoseRanges(ranges));
+
+type Bands = ReturnType<typeof summaryBands>;
+export const DailyRangeMotionContext = createContext<
+  {current: Bands | undefined} | undefined
+>(undefined);
+
+// Only geometry is animated. The legend and the TIR number always use the
+// selected day's actual distribution, including while a transition is running.
+function useRangeBands(ranges: TrendsRangeDistribution) {
+  const motion = useContext(DailyRangeMotionContext);
+  const {lowPercent, targetPercent, highPercent} = compactGlucoseRanges(ranges);
+  const target = useMemo(
+    () => summaryBands({lowPercent, targetPercent, highPercent}),
+    [lowPercent, targetPercent, highPercent],
+  );
+  const [frame, setFrame] = useState(() => motion?.current ?? target);
+  useLayoutEffect(() => {
+    if (!motion) {
+      return;
+    }
+    const from = motion.current;
+    if (!from || from.every((band, i) => band.percent === target[i]?.percent)) {
+      motion.current = target;
+      setFrame(target);
+      return;
+    }
+    // One progress value keeps all boundaries in sync. A rapid second tap
+    // starts at the last rendered frame, even across a loading placeholder.
+    const progress = new Animated.Value(0);
+    const listener = progress.addListener(({value}) => {
+      const next =
+        value === 1
+          ? target
+          : target.map((band, i) => {
+              const start = from[i]?.percent ?? 0;
+              return {...band, percent: start + (band.percent - start) * value};
+            });
+      motion.current = next;
+      setFrame(next);
+    });
+    const animation = Animated.timing(progress, {
+      toValue: 1,
+      duration: 500,
+      useNativeDriver: false,
+      isInteraction: false,
+    });
+    animation.start();
+    return () => {
+      progress.removeListener(listener);
+      animation.stop();
+    };
+  }, [motion, target]);
+  return motion?.current ? frame : target;
+}
 
 export const detailedRangeBands = (ranges: TrendsRangeDistribution) =>
   glucoseBands(ranges, colors);
@@ -43,15 +104,12 @@ export const RangeGraphic = ({
   readonly ranges: TrendsRangeDistribution;
   readonly variant: StoredDailyOverviewPreferences['rangeStyle'];
   readonly miniature?: boolean;
-  readonly size?: number;
+  readonly size?: number | '100%';
 }) => {
+  const bands = useRangeBands(ranges);
   if (variant === 'ring') {
     return (
-      <GlucoseRangeRing
-        bands={dailyRangeBands(ranges)}
-        size={miniature ? 38 : size}
-        separated
-      />
+      <GlucoseRangeRing bands={bands} size={miniature ? 38 : size} separated />
     );
   }
   if (variant === 'bar') {
@@ -60,7 +118,7 @@ export const RangeGraphic = ({
         style={[styles.rangeBar, miniature && styles.miniBar]}
         accessibilityElementsHidden
         importantForAccessibility="no-hide-descendants">
-        {dailyRangeBands(ranges).map(band =>
+        {bands.map(band =>
           band.percent > 0 ? (
             <View
               key={band.label}

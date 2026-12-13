@@ -1,10 +1,30 @@
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
 import {AccessibilityInfo, Animated, Text} from 'react-native';
-import {DailyDayTransition} from 'app/product/dailyOverview/DailyDayTransition';
+import {
+  DailyDayTransition,
+  useDailyMotionEnabled,
+} from 'app/product/dailyOverview/DailyDayTransition';
 import {DailyCardPlaceholder} from 'app/product/dailyOverview/DailyCardPlaceholder';
 
 afterEach(() => jest.restoreAllMocks());
+
+function DateLabel({
+  day,
+  locale,
+  label,
+}: {
+  day: number;
+  locale: 'he' | 'en';
+  label: string;
+}) {
+  const enabled = useDailyMotionEnabled();
+  return (
+    <DailyDayTransition locale={locale} dayStartMs={day} enabled={enabled}>
+      <Text>{label}</Text>
+    </DailyDayTransition>
+  );
+}
 
 it.each(['he', 'en'] as const)(
   'animates only a change of day, in the %s reading direction',
@@ -19,9 +39,7 @@ it.each(['he', 'en'] as const)(
       .mockReturnValue({start, stop, reset: jest.fn()});
     const setOffset = jest.spyOn(Animated.Value.prototype, 'setValue');
     const view = (day: number, label: string) => (
-      <DailyDayTransition locale={locale} dayStartMs={day}>
-        <Text>{label}</Text>
-      </DailyDayTransition>
+      <DateLabel day={day} locale={locale} label={label} />
     );
     let tree!: renderer.ReactTestRenderer;
     await act(async () => {
@@ -49,12 +67,13 @@ it('honors reduced motion and never invents a number for an uncached date', asyn
     .mockResolvedValue(true);
   const timing = jest.spyOn(Animated, 'timing');
   const view = (day: number) => (
-    <DailyDayTransition locale="he" dayStartMs={day}>
+    <>
+      <DateLabel day={day} locale="he" label="יום ראשון" />
       <DailyCardPlaceholder locale="he" id="ranges" />
       <DailyCardPlaceholder locale="he" id="glucoseWithMean" />
       <DailyCardPlaceholder locale="he" id="insulin" />
       <DailyCardPlaceholder locale="he" id="coverage" />
-    </DailyDayTransition>
+    </>
   );
   let tree!: renderer.ReactTestRenderer;
   await act(async () => {

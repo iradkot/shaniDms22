@@ -19,37 +19,79 @@ async function checkTodayLabel(page) {
 }
 async function checkDayNavigation(page) {
   const byId = id => page.getByTestId(`daily-overview-${id}`);
+  const frames = () => page.getByTestId(/^daily-overview-(card|placeholder)-/).evaluateAll(cards =>
+    cards.map(card => {
+      const {x, y, width, height} = card.getBoundingClientRect();
+      return {x, y, width, height};
+    }));
+  const dateOffset = () => byId('date-transition').evaluate(node => {
+    const clip = node.parentElement;
+    if (getComputedStyle(clip).overflowX !== 'hidden' || clip.contains(document.querySelector('[data-testid="daily-overview-today-label"]'))) {
+      throw new Error('The moving date must have its own clipped viewport');
+    }
+    const transform = getComputedStyle(node).transform;
+    return transform === 'none' ? 0 : new DOMMatrixReadOnly(transform).m41;
+  });
+  const arcs = () => byId('range-visual-ring').locator('circle[stroke-dasharray]').evaluateAll(nodes =>
+    nodes.map(node => parseFloat(node.getAttribute('stroke-dasharray'))));
   // Freeze the synthetic network timers so UI assertions never race a response.
   await page.clock.install({time: new Date('2026-09-28T10:55:00Z')});
   await page.clock.pauseAt(new Date('2026-09-28T10:56:00Z'));
-  for (const locale of ['he', 'en']) {
+  await page.emulateMedia({reducedMotion: 'no-preference'});
+  for (const [locale, width] of [['he', 320], ['he', 390], ['en', 320], ['en', 390]]) {
+    await page.setViewportSize({width, height: 844});
     await page.goto(`${url}?scenario=slow-days&locale=${locale}`);
     await byId('placeholders').waitFor();
-    await page.clock.runFor(1100);
+    await page.clock.runFor(1700);
     assert.equal(await byId('mean').innerText(), '128');
+    const today = await arcs();
+    assert.equal(today.length, 3);
+    const fixed = await frames();
+    assert.equal(fixed.length, defaultOrder.length);
+    const previousDirection = locale === 'he' ? 1 : -1;
     for (const day of [27, 26]) {
       await byId('previous').click();
       assert.match(await byId('selected-day').innerText(), new RegExp(`\\b${day}\\b`));
       assert.equal(await byId('loading').count(), 0);
       assert.equal(await byId('placeholders').getByTestId(/^daily-overview-placeholder-/).count(), defaultOrder.length);
       assert.equal(await byId('mean').count(), 0, 'Do not show values from a different date');
-      const bounds = await byId('transition').boundingBox();
-      assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= page.viewportSize().width, 'Slide stays inside the viewport');
+      assert.equal(Math.sign(await dateOffset()), previousDirection, 'Only the date slides toward the previous day');
+      assert.deepEqual(await frames(), fixed, 'The placeholder cards stay in position');
       await page.clock.runFor(100);
     }
     await page.clock.runFor(1000);
     assert.equal(await byId('mean').innerText(), '126');
     await page.clock.runFor(1000);
     assert.equal(await byId('mean').innerText(), '126', 'The late response for the 27th is ignored');
+    const earlier = await arcs();
+    assert.equal(earlier.length, today.length);
+    assert.equal(await dateOffset(), 0);
+    assert(await byId('selected-day').evaluate(label => label.scrollWidth <= label.clientWidth + 1 &&
+      label.scrollHeight <= label.clientHeight + 1), 'The settled date must fit without truncation');
+    assert.deepEqual(await frames(), fixed);
     await byId('today').click();
     assert.match(await byId('selected-day').innerText(), /\b28\b/);
     assert(await byId('refreshing').isVisible());
     assert.equal(await byId('placeholders').count(), 0);
     assert.equal(await byId('mean').innerText(), '128', 'Cached values are visible before revalidation');
-    await page.clock.runFor(1100);
+    assert.equal(Math.sign(await dateOffset()), -previousDirection, 'Returning to today reverses the date slide');
+    await page.clock.runFor(100);
+    assert.deepEqual(await frames(), fixed, 'No card slides or jumps during the ring animation');
+    const intermediate = await arcs();
+    assert.equal(intermediate.length, today.length);
+    intermediate.forEach((length, i) => {
+      const progress = (length - earlier[i]) / (today[i] - earlier[i]);
+      assert(progress > 0 && progress < 1, 'Each arc interpolates between the two valid distributions');
+    });
+    await page.clock.runFor(700);
+    assert.equal(await dateOffset(), 0);
+    assert.deepEqual(await arcs(), today, 'Ring settles exactly on the saved percentages');
+    await page.clock.runFor(300);
     await byId('refreshing').waitFor({state: 'hidden'});
     assert.equal(await byId('mean').innerText(), '128');
+    assert.deepEqual(await arcs(), today, 'Identical live data does not restart the ring animation');
   }
+  await page.emulateMedia({reducedMotion: 'reduce'});
   await page.goto(`${url}?scenario=slow-days&restore`);
   await byId('placeholders').waitFor();
   await page.clock.runFor(1100);
@@ -59,6 +101,13 @@ async function checkDayNavigation(page) {
   assert.equal(await byId('mean').innerText(), '128', 'Restore the saved day before the network resolves after reload');
   await page.clock.runFor(1100);
   await byId('refreshing').waitFor({state: 'hidden'});
+  const today = await arcs();
+  await byId('previous').click();
+  await page.clock.runFor(2100);
+  assert.notDeepEqual(await arcs(), today);
+  await byId('today').click();
+  assert.equal(await dateOffset(), 0, 'Reduced motion keeps the date still');
+  assert.deepEqual(await arcs(), today, 'Reduced motion applies the new arcs immediately');
 }
 async function touchDrag(page, cdp, id, endY, {hold = 0, cancel = false} = {}) {
   const handle = page.getByTestId(`daily-overview-drag-${id}`);
@@ -100,8 +149,6 @@ async function touchDrag(page, cdp, id, endY, {hold = 0, cancel = false} = {}) {
         await ready(page);
         await checkTodayLabel(page);
         assert.equal(await page.getByTestId('daily-overview-today-label').innerText(), 'חזרה להיום');
-        // The horizontal transition briefly occupies the page's 16px gutter.
-        await page.waitForFunction(() => getComputedStyle(document.querySelector('[data-testid="daily-overview-transition"]')).opacity === '1');
         await noClipping(page, 'past date');
         await page.getByTestId('daily-overview-today').click();
         await ready(page);
@@ -198,7 +245,8 @@ async function touchDrag(page, cdp, id, endY, {hold = 0, cancel = false} = {}) {
     await ready(page);
     await page.screenshot({path: `${output}/estimated-ring.png`});
     await checkDayNavigation(page);
-    report.push('RTL and LTR day navigation keeps card placeholders, ignores late results and restores cached days on return and reload');
+    report.push('RTL and LTR day navigation keeps cards fixed, slides the date and animates TIR arcs');
+    report.push('Reduced motion, late responses and cached days on return and reload');
     assert.deepEqual(errors, [], 'No browser runtime errors');
     report.push('Empty/partial data, English, reset and no browser runtime errors');
     writeFileSync(`${output}/verification.json`, JSON.stringify({passed: true, checks: report, physicalDeviceFrameRateMeasured: false}, null, 2));
