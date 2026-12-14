@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   signing:
-    if: github.event.before == 'a7a086f8b781ca7abcf50dc0ff1d52852ba18cc4' && github.repository == 'iradkot/shaniDms22'
+    if: github.event.before == 'dfd1e8c0c1a53b61a29060369ee14d871119a36b' && github.repository == 'iradkot/shaniDms22'
     runs-on: macos-15
     timeout-minutes: 12
     steps:
