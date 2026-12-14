@@ -1,14 +1,16 @@
 import {useCallback, useState} from 'react';
 
+type Approval = {kind: 'search'; query: string} | {kind: 'profile'};
+
 /** The decision belongs to this exact run. Cancelling, signing out and
  * changing workspace all abort the same signal and invalidate old taps. */
-export function useSearchApproval() {
+export function useChatApproval() {
   const [pending, setPending] = useState<{
-    query: string;
+    request: Approval;
     decide: (allowed: boolean) => void;
   }>();
   const ask = useCallback(
-    (query: string, signal: AbortSignal) =>
+    (request: Approval, signal: AbortSignal) =>
       new Promise<boolean>(resolve => {
         if (signal.aborted) {
           resolve(false);
@@ -21,7 +23,7 @@ export function useSearchApproval() {
           resolve(allowed && !signal.aborted);
         };
         signal.addEventListener('abort', cancel, {once: true});
-        setPending({query, decide});
+        setPending({request, decide});
       }),
     [],
   );

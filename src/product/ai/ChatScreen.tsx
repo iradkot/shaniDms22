@@ -10,16 +10,37 @@ import {
 import {RecommendationLanding} from './RecommendationLanding';
 import type {AiAnalystModuleRuntime} from './runtime';
 
-function SearchApproval({
+function ChatApproval({
   locale,
   query,
   decide,
 }: {
   locale: AiLocale;
-  query: string;
+  query?: string;
   decide: (allow: boolean) => void;
 }) {
   const he = locale === 'he';
+  const search = query !== undefined;
+  const copy = search
+    ? {
+        title: he ? 'לחפש באינטרנט?' : 'Search the web?',
+        details: he
+          ? 'רק מילות החיפוש למטה יישלחו לחיפוש דרך OpenAI וספקי החיפוש שלה. כדאי לוודא שאין בהן פרטים אישיים.'
+          : 'Only these keywords will be submitted for web research through OpenAI and its search providers. Check that they contain no personal details.',
+        approve: he ? 'חיפוש' : 'Search',
+        skip: he ? 'להמשיך בלי חיפוש' : 'Continue without search',
+      }
+    : {
+        title: he ? 'לכלול את הפרופיל בניתוח?' : 'Include profile settings?',
+        details: he
+          ? 'באישור שלך, הצ׳אט יוכל לשלוח ל־OpenAI בשיחה הזו את הגדרות האינסולין שנרשמו ב־Nightscout ואת השינויים בהן. ייתכן שהן שונות מההגדרות הפעילות במשאבה. זהו דמו לניתוח נתוני עבר שעלול לטעות. אין להסתמך עליו לשינוי טיפול או מינון.'
+          : 'With your permission, this chat can send recorded Nightscout insulin settings and changes to OpenAI. They may differ from active pump settings. This demo analyzes past data and can make mistakes. Do not use it to change treatment or dosing.',
+        approve: he
+          ? 'הבנתי, לכלול בשיחה הזו'
+          : 'I understand, include in this chat',
+        skip: he ? 'להמשיך בלי הפרופיל' : 'Continue without profile',
+      };
+  const id = search ? 'ai-search' : 'ai-profile';
   return (
     <Modal
       visible
@@ -35,25 +56,23 @@ function SearchApproval({
             <Text
               accessibilityRole="header"
               style={[styles.title, he && styles.rtl]}>
-              {he ? 'לחפש באינטרנט?' : 'Search the web?'}
+              {copy.title}
             </Text>
-            <Text style={[styles.copy, he && styles.rtl]}>
-              {he
-                ? 'רק מילות החיפוש למטה יישלחו לחיפוש דרך OpenAI וספקי החיפוש שלה. כדאי לוודא שאין בהן פרטים אישיים.'
-                : 'Only these keywords will be submitted for web research through OpenAI and its search providers. Check that they contain no personal details.'}
-            </Text>
-            <Text selectable testID="ai-search-query" style={styles.query}>
-              {query}
-            </Text>
+            <Text style={[styles.copy, he && styles.rtl]}>{copy.details}</Text>
+            {search ? (
+              <Text selectable testID="ai-search-query" style={styles.query}>
+                {query}
+              </Text>
+            ) : null}
             <RecommendationButton
-              label={he ? 'חיפוש' : 'Search'}
-              testID="ai-search-approve"
+              label={copy.approve}
+              testID={id + '-approve'}
               onPress={() => decide(true)}
             />
             <RecommendationButton
               secondary
-              label={he ? 'להמשיך בלי חיפוש' : 'Continue without search'}
-              testID="ai-search-skip"
+              label={copy.skip}
+              testID={id + '-skip'}
               onPress={() => decide(false)}
             />
           </ScrollView>
@@ -107,8 +126,11 @@ export function ChatScreen({
           onClose={close}
         />
       ) : null}
+      {runtime.confirmProfile ? (
+        <ChatApproval locale={locale} decide={runtime.confirmProfile} />
+      ) : null}
       {searchQuery && runtime.confirmSearch ? (
-        <SearchApproval
+        <ChatApproval
           locale={locale}
           query={searchQuery}
           decide={runtime.confirmSearch}

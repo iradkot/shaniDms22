@@ -43,7 +43,7 @@ function insulinFacts(summary: DailyInsulinSummary) {
   };
 }
 
-function treatmentFacts(
+export function treatmentFacts(
   treatments: readonly Record<string, unknown>[],
   window: DailyOverviewPeriod,
   observedAtMs: number,
@@ -99,12 +99,22 @@ function hourlyGlucose(
       period: {startMs, endMs: Math.min(startMs + hour, window.endMs)},
     });
     if (summary.sampleSet.validSampleCount > 0) {
+      // Use the same deduplicated in-hour samples as the summary. Timestamps
+      // are observations, not the beginning or end of an episode.
+      const firstAt = (value: number | undefined) => {
+        const match = summary.sampleSet.validSamples.find(
+          s => s.valueMgDl === value,
+        );
+        return match && formatISO(match.timestampMs);
+      };
       hours.push({
         from: formatISO(startMs),
         count: summary.sampleSet.validSampleCount,
         mean: summary.meanGlucoseMgDl,
         min: summary.minimumGlucoseMgDl,
         max: summary.maximumGlucoseMgDl,
+        firstMinAt: firstAt(summary.minimumGlucoseMgDl),
+        firstMaxAt: firstAt(summary.maximumGlucoseMgDl),
       });
     }
   }

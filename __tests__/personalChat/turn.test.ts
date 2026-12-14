@@ -21,12 +21,10 @@ function fixture() {
     .fn()
     .mockResolvedValue({data: {value: 21}, partial: false});
   const confirmSearch = jest.fn().mockResolvedValue(true);
-  const search = jest
-    .fn()
-    .mockResolvedValue({
-      text: 'Public education [1]',
-      sources: [{title: 'Source', url: 'https://example.org/guide'}],
-    });
+  const search = jest.fn().mockResolvedValue({
+    text: 'Public education [1]',
+    sources: [{title: 'Source', url: 'https://example.org/guide'}],
+  });
   const input: Parameters<typeof runPersonalChat>[0] = {
     tools: {data, external, search},
     chat,
@@ -189,4 +187,95 @@ it('recalls patient-authored preferences and older relevant questions across unr
     'תזכור שאני עובדת בלילה',
     'מה קרה בארוחות בוקר?',
   ]);
+});
+
+describe('personal Loop review', () => {
+  const review = JSON.stringify({reads: [{kind: 'review', days: 7}]});
+  it('pairs the saved profile with complete days, then checks a specific timeline', async () => {
+    const {input, chat, data} = fixture();
+    const read = jest.fn(async () => ({source: 'recorded', changes: []}));
+    const confirmProfile = jest.fn(async () => true);
+    const reply = 'The same hours showed more recorded lows.';
+    const followUp = {...range, kind: 'events'};
+    chat
+      .mockReset()
+      .mockResolvedValueOnce(review)
+      .mockResolvedValueOnce(JSON.stringify({reads: [followUp]}))
+      .mockResolvedValueOnce(reply);
+    const result = await runPersonalChat({
+      ...input,
+      confirmProfile,
+      tools: {
+        data,
+        insights: {description: 'profile', read},
+      },
+    });
+    expect(confirmProfile).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith('profile', 15, input.signal);
+    expect(read.mock.invocationCallOrder[0]).toBeGreaterThan(
+      confirmProfile.mock.invocationCallOrder[0]!,
+    );
+    expect(data.mock.calls[0][0].kind).toBe('compare');
+    expect(data.mock.calls[1][0]).toEqual(followUp);
+    expect(userData(chat, 2).observations).toHaveLength(3);
+    expect(chat.mock.calls[1][0][0].content).toContain(
+      'percentage-point differences',
+    );
+    expect(result.answer).toBe(reply);
+  });
+
+  it('skips profile details on refusal even if the planner requests them again', async () => {
+    const {input, chat, data} = fixture();
+    const read = jest.fn();
+    const confirmProfile = jest.fn(async () => false);
+    chat
+      .mockReset()
+      .mockResolvedValueOnce(review)
+      .mockResolvedValueOnce(
+        '{"reads":[{"kind":"insight","name":"profile","days":5}]}',
+      )
+      .mockResolvedValueOnce('CGM only.');
+    await runPersonalChat({
+      ...input,
+      confirmProfile,
+      tools: {data, insights: {description: 'profile', read}},
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(confirmProfile).toHaveBeenCalledTimes(1);
+    expect(data).toHaveBeenCalledTimes(1);
+    expect(userData(chat, 2).observations[0].error).toContain('not authorized');
+  });
+
+  it('recomposes an overlong answer from original data without sending the first draft or reading twice', async () => {
+    const {input, chat, data} = fixture();
+    chat
+      .mockResolvedValueOnce('discarded '.repeat(130))
+      .mockResolvedValueOnce('One finding.');
+    expect((await runPersonalChat(input)).answer).toBe('One finding.');
+    expect(data).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(chat.mock.calls[2])).not.toContain('discarded');
+    expect(userData(chat, 2)).toEqual(userData(chat, 1));
+  });
+  it.each([
+    'I would recommend reducing your evening basal.',
+    'הייתי ממליץ להוריד ביחס אינסולין סוכר מהערב.',
+    'כדאי להעלות את יחס הפחמימות.',
+  ])('rejects directional setting changes with no amount', async answer => {
+    const {input, chat} = fixture();
+    chat.mockResolvedValueOnce(answer);
+    await expect(runPersonalChat(input)).rejects.toHaveProperty(
+      'name',
+      'UnsafeRecommendationError',
+    );
+  });
+  it('permits recorded past settings and rejects invalid review requests', async () => {
+    const {input, chat} = fixture();
+    const fact = 'The recorded basal changed from 0.8 to 0.7 U/h yesterday.';
+    chat.mockResolvedValueOnce(fact);
+    expect((await runPersonalChat(input)).answer).toBe(fact);
+    expect(parsePlan('{"reads":[{"kind":"review","days":0}]}')).toBeUndefined();
+    expect(
+      parsePlan('{"reads":[{"kind":"review","days":31}]}'),
+    ).toBeUndefined();
+  });
 });

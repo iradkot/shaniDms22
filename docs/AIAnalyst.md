@@ -268,3 +268,26 @@ the preview HTML URL without query parameters and run
 `node scripts/check-personal-chat-mobile.cjs` with Playwright and Chrome
 available. The preview does not use a patient account, live data or an API key.
 See [backend deployment](BACKEND_DEPLOYMENT.md) for optional network tools.
+
+### Profile and outcome review
+
+In personal chat, a `review` read pairs the most recent recorded Nightscout
+default profile and prior schedule changes with two matching periods of
+completed local days. By default these are the seven days ending yesterday
+and the preceding seven. Profile access requires an acknowledgement in this
+conversation. Skipping it allows a glucose-only comparison. The app never
+uses the acknowledgement as permission to suggest dosing or therapy changes.
+
+The comparison measures elapsed CGM coverage in the existing AGP time windows.
+A percentage-point difference requires at least 70% coverage and at least
+three adequately covered days in each window on each side. This is a display
+filter, not a test of clinical significance. Time below 54 is included in
+time below 70. The two dates with most observed low time can be inspected
+using the event timeline. Those dates are selected examples. A default
+profile, settings changes and a temporal association cannot establish
+an active pump configuration, causality or a predicted treatment effect.
+
+On Android the chat measures overlap with the soft keyboard relative to
+the chat frame, excluding any space already reclaimed by window resizing.
+On a device check both navigation modes, multiline input, changing keyboard
+height and dismissal while a conversation is open.

@@ -67,6 +67,20 @@ async function exercise(browser, locale, width) {
   await find('ai-source-0').waitFor();
   await find('ai-new-chat').tap();
   await find('ai-chat-starter-1').waitFor();
+  await input.fill('profile');
+  await find('ai-send').tap();
+  await find('ai-profile-skip').tap();
+  await find('ai-chat-copy-1').waitFor();
+  assert.match(await find('ai-chat-thread').innerText(), /בלבד|only/);
+  await input.fill('profile');
+  await find('ai-send').tap();
+  await find('ai-profile-approve').tap();
+  await find('ai-chat-copy-3').waitFor();
+  assert.match(
+    await find('ai-chat-thread').innerText(),
+    /הדוגמה|sample profile/,
+  );
+  await find('ai-new-chat').tap();
   await input.fill('error');
   await find('ai-send').tap();
   await find('ai-retry').waitFor();

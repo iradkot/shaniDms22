@@ -18,10 +18,11 @@ import {
   yieldForNavigation,
 } from '../insulin/loadDailyInsulinComparison';
 import {summarizeInsulinWindow} from '../insulin/summarizeInsulinWindow';
-import {chatDay, chatPeriod} from './dataSummary';
+import {createChatComparison} from './dataComparison';
+import {chatDay, chatPeriod, treatmentFacts} from './dataSummary';
 
 export interface ChatDataRequest {
-  readonly kind: 'summary' | 'events';
+  readonly kind: 'summary' | 'events' | 'compare';
   /** Both dates are inclusive, in the local calendar used by Daily Overview. */
   readonly startDate: string;
   readonly endDate: string;
@@ -88,7 +89,10 @@ export const createChatData =
     const startMs = parseDay(request.startDate);
     const lastDay = parseDay(request.endDate);
     if (
-      (request.kind !== 'summary' && request.kind !== 'events') ||
+      (request.kind !== 'summary' &&
+        request.kind !== 'events' &&
+        request.kind !== 'compare') ||
+      (request.kind === 'compare' && moveLocalDay(lastDay, 1) > asOfMs) ||
       lastDay < startMs ||
       lastDay >= asOfMs ||
       lastDay > moveLocalDay(startMs, request.kind === 'events' ? 0 : 30)
@@ -98,6 +102,10 @@ export const createChatData =
       );
     }
     const endMs = Math.min(moveLocalDay(lastDay, 1), asOfMs);
+    const comparison =
+      request.kind === 'compare'
+        ? createChatComparison({startMs, endMs}, ports.thresholds)
+        : undefined;
     const assertActive = () => {
       assertDailyReadActive(signal);
       ports.assertCurrentSource();
@@ -106,7 +114,8 @@ export const createChatData =
     const samples: TrendsGlucoseSample[] = [];
     const insulin: DailyInsulinSummary[] = [];
     let hasRead = false;
-    let cursor = startMs;
+    const firstDay = comparison?.startMs ?? startMs;
+    let cursor = firstDay;
     while (cursor < endMs) {
       assertActive();
       const until = Math.min(moveLocalDay(cursor, 7), endMs);
@@ -117,7 +126,11 @@ export const createChatData =
           .catch(() => undefined),
         // Carry-in matches the daily display, including basal spans crossing midnight.
         ports
-          .treatments(moveLocalDay(cursor, -8), until - 1, signal)
+          .treatments(
+            comparison ? cursor : moveLocalDay(cursor, -8),
+            until - 1,
+            signal,
+          )
           .then(fresh)
           .catch(() => undefined),
       ]);
@@ -127,14 +140,16 @@ export const createChatData =
         timestampMs: row.date,
         valueMgDl: row.sgv,
       }));
-      samples.push(
-        ...glucoseSamples.filter(
-          row =>
-            row.timestampMs >=
-              (cursor === startMs ? cursor - cadence : cursor) &&
-            row.timestampMs < until,
-        ),
-      );
+      if (!comparison) {
+        samples.push(
+          ...glucoseSamples.filter(
+            row =>
+              row.timestampMs >=
+                (cursor === startMs ? cursor - cadence : cursor) &&
+              row.timestampMs < until,
+          ),
+        );
+      }
       const observedAtMs = Math.min(
         asOfMs,
         treatments?.freshness.fetchedAtMs ?? asOfMs,
@@ -152,12 +167,25 @@ export const createChatData =
         return result;
       };
       while (cursor < until) {
-        if (days.length) {
+        if (cursor > firstDay) {
           await yieldForNavigation(signal);
           assertActive();
         }
         const period = getLocalDayPeriod(cursor);
         const window = {startMs: cursor, endMs: Math.min(period.endMs, until)};
+        if (comparison) {
+          comparison.addDay(
+            period,
+            glucose && glucose.freshness.fetchedAtMs >= period.endMs
+              ? glucoseSamples
+              : [],
+            treatments && observedAtMs >= period.endMs
+              ? treatmentFacts(treatments.records, period, observedAtMs)
+              : undefined,
+          );
+          cursor = period.endMs;
+          continue;
+        }
         const insulinSummary: DailyInsulinSourceSummary = treatments
           ? await summarizeInsulinWindow(
               treatments.records,
@@ -192,6 +220,9 @@ export const createChatData =
     assertActive();
     if (!hasRead) {
       throw new Error('Nightscout history unavailable.');
+    }
+    if (comparison) {
+      return comparison.finish();
     }
     return {
       source: 'Nightscout',

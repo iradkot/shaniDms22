@@ -1,12 +1,19 @@
 import {formatISO} from 'date-fns';
+import {getBasalProfileHistoryFromNightscout} from '../../../api/apiRequests';
 import {finiteNumberOrNull, isRecord} from '../../../modules/shared/values';
 import {runAiAnalystTool} from '../../../services/aiAnalyst/aiAnalystLocalTools';
 import type {AiWorkspaceScope} from '../../../services/aiMemory/aiWorkspaceScope';
+import {
+  createChatProfileInsight,
+  decodeChatProfile,
+  profileDescription,
+} from '../../../services/personalChat/profile';
 import {RequestAbortError} from '../../../utils/requestAbortScope';
 import {assertChatWorkspace} from './nativeChatData';
 
 const description = [
   'Rolling 24-hour periods ending now, days integer 1–30.',
+  profileDescription,
   'lows / highs: detected CGM episodes. settings: dates and categories of past profile changes.',
   'compare: glucose statistics vs preceding equal period. agp: time-of-day, meal and Loop comparisons vs preceding equal period.',
   'Minimum 7 days for patterns (hourly glucose), overnight (night glucose) and meals (post-meal responses).',
@@ -88,6 +95,26 @@ export const createNativeChatInsights = (workspace: AiWorkspaceScope, assertCurr
     };
 
     switch (name) {
+      case 'profile':
+        return createChatProfileInsight({
+          assertCurrentSource: () => {
+            assertCurrentSource();
+            assertChatWorkspace(workspace);
+          },
+          readProfiles: async (start, through) => {
+            const records = await getBasalProfileHistoryFromNightscout(
+              new Date(start),
+              new Date(through),
+            );
+            return records.map(record => {
+              const profile = decodeChatProfile(record);
+              if (!profile) {
+                throw unavailable();
+              }
+              return profile;
+            });
+          },
+        }).read(name, days, signal);
       case 'patterns':
       case 'overnight': {
         const result = await query('getGlucosePatterns', {

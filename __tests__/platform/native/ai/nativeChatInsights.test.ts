@@ -13,13 +13,13 @@ jest.mock('app/platform/native/ai/nativeChatData', () => ({
 }));
 
 jest.mock('app/api/apiRequests', () => ({
-  fetchBgDataForDateRangeUncached: jest.fn(async (_start: Date, end: Date) => {
+  fetchBgDataForDateRangeUncached: async (_start: Date, end: Date) => {
     const now = end.getTime();
     return Array.from({length: 12}, (_, index) => ({
       date: now - (12 - index) * 300000,
       sgv: index <= 1 ? 51 : 123,
     }));
-  }),
+  },
 }));
 
 const tool = jest.mocked(runAiAnalystTool);

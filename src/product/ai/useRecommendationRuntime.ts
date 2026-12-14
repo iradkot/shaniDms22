@@ -35,7 +35,7 @@ import {
   type ChatTools,
 } from '../../services/personalChat/runPersonalChat';
 import {sanitizeChatEndpoints} from '../../services/personalChat/external';
-import {useSearchApproval} from './useSearchApproval';
+import {useChatApproval} from './useChatApproval';
 import {
   aiConnectionErrorMessage,
   getAiConnectionErrorCode,
@@ -148,7 +148,9 @@ export function useRecommendationRuntime(
   base: AiAnalystModuleRuntime,
   ports: RecommendationRuntimePorts,
 ): AiAnalystModuleRuntime {
-  const searchApproval = useSearchApproval();
+  const approval = useChatApproval();
+  // Approval belongs to this conversation in this mounted workspace only.
+  const approvedProfile = useRef<string | undefined>(undefined);
   const currentRecommendations =
     getReleaseSafetyPolicy().currentRecommendations;
   const accountOwner = ports.accountScope?.productUserId;
@@ -233,6 +235,7 @@ export function useRecommendationRuntime(
       return;
     }
     previousScope.current = ports.scopeId;
+    approvedProfile.current = undefined;
     run.current += 1;
     controller.current?.abort();
     controller.current = undefined;
@@ -446,7 +449,22 @@ export function useRecommendationRuntime(
             tools: ports.chatTools ?? {},
             endpoints: patientMemory.endpoints ?? [],
             webEnabled: patientMemory.webEnabled !== false,
-            confirmSearch: query => searchApproval.ask(query, abort.signal),
+            confirmSearch: query =>
+              approval.ask({kind: 'search', query}, abort.signal),
+            confirmProfile: async () => {
+              if (approvedProfile.current === pending.id) {
+                return current();
+              }
+              const allowed = await approval.ask(
+                {kind: 'profile'},
+                abort.signal,
+              );
+              if (!allowed || !current()) {
+                return false;
+              }
+              approvedProfile.current = pending.id;
+              return true;
+            },
             signal: abort.signal,
             onProgress,
           }),
@@ -824,8 +842,8 @@ export function useRecommendationRuntime(
           }
         : {}),
       personalChat,
-      ...(searchApproval.pending
-        ? {searchQuery: searchApproval.pending.query}
+      ...(approval.pending?.request.kind === 'search'
+        ? {searchQuery: approval.pending.request.query}
         : {}),
       ...(memory
         ? {
@@ -892,8 +910,10 @@ export function useRecommendationRuntime(
     },
     sendQuestion,
     send: () => sendQuestion(draft),
-    ...(searchApproval.pending
-      ? {confirmSearch: searchApproval.pending.decide}
+    ...(approval.pending?.request.kind === 'search'
+      ? {confirmSearch: approval.pending.decide}
+      : approval.pending?.request.kind === 'profile'
+      ? {confirmProfile: approval.pending.decide}
       : {}),
     saveChatSources: async (endpoints, webEnabled) => {
       if (

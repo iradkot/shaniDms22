@@ -40,12 +40,27 @@ export function ChatPreview({
             webQuery: 'glucose monitoring terminology',
           });
         }
+        if (question === 'profile') {
+          return JSON.stringify({reads: [{kind: 'review', days: 7}]});
+        }
         if (question === 'error') {
           throw new Error('synthetic');
         }
         return JSON.stringify({
           reads: [{kind: 'summary', startDate: date, endDate: date}],
         });
+      }
+      const payload = JSON.parse(messages[1]!.content);
+      if (payload.question === 'profile') {
+        return payload.observations.some(
+          (row: {result?: {profileRead?: boolean}}) => row.result?.profileRead,
+        )
+          ? he
+            ? 'קראתי את פרופיל הדוגמה.'
+            : 'Read the sample profile.'
+          : he
+          ? 'המשכנו עם נתוני הסוכר בלבד.'
+          : 'Used glucose records only.';
       }
       if (messages[1]?.content.includes('citations')) {
         return he
@@ -60,6 +75,10 @@ export function ChatPreview({
         : '**32.4 units of insulin** were recorded yesterday.\n\n- Basal 18.2 units\n- Recorded bolus: 14.2 units\n\nBasal records cover the full day.';
     },
     chatTools: {
+      insights: {
+        description: 'profile',
+        read: async () => ({profileRead: true}),
+      },
       data: async () => ({
         recordedBasalUnits: 18.2,
         bolusUnits: 14.2,

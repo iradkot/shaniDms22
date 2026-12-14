@@ -78,6 +78,7 @@ export interface AiAnalystModuleRuntime {
   }): Promise<void>;
   send(): Promise<void>;
   sendQuestion?(question: string): Promise<void>;
+  confirmProfile?(approved: boolean): void;
   confirmSearch?(approved: boolean): void;
   saveChatSources?(
     endpoints: readonly ChatEndpoint[],

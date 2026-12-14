@@ -1,17 +1,26 @@
 import {isRecord} from '../../modules/shared/values';
 import type {ChatDataRequest} from './data';
 
-type Read =
+export type ChatRead =
+  | {kind: 'review'; days: number}
   | ChatDataRequest
   | {kind: 'insight'; name: string; days: number}
   | {kind: 'api'; id: string};
 
-const parseRead = (value: unknown): Read | undefined => {
+const parseRead = (value: unknown): ChatRead | undefined => {
   if (!isRecord(value)) {
     return;
   }
   const {kind, startDate, endDate, name, days, id} = value;
   switch (kind) {
+    case 'review':
+      return typeof days === 'number' &&
+        Number.isInteger(days) &&
+        days >= 1 &&
+        days <= 30
+        ? {kind, days}
+        : undefined;
+    case 'compare':
     case 'summary':
     case 'events':
       if (
@@ -67,7 +76,7 @@ export function parsePlan(text: string) {
   ) {
     return;
   }
-  const unique = new Map<string, Read>();
+  const unique = new Map<string, ChatRead>();
   for (const item of value.reads) {
     const read = parseRead(item);
     if (!read) {

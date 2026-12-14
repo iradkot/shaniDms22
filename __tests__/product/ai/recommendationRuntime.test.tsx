@@ -1255,6 +1255,34 @@ describe('personal chat across platforms', () => {
     expect(h.runtime.snapshot.messages).toHaveLength(2);
   });
 
+  it('binds permission for recorded settings to the active conversation and workspace', async () => {
+    const {ports, chat} = fixtures();
+    const read = jest.fn(async () => ({changes: []}));
+    const input = {...ports, chatTools: {insights: {description: 'profile', read}}};
+    const h = await mount(input);
+    const ask = () => {
+      chat.mockResolvedValueOnce('{"reads":[{"kind":"insight","name":"profile","days":7}]}')
+        .mockResolvedValueOnce('Recorded history.');
+      return h.runtime.sendQuestion!('Compare my Loop profile.');
+    };
+    let pending!: Promise<void>;
+    await act(async () => {pending = ask();});
+    expect(h.runtime.confirmProfile).toBeDefined();
+    expect(h.runtime.confirmSearch).toBeUndefined();
+    expect(read).not.toHaveBeenCalled();
+    await act(async () => {h.runtime.confirmProfile!(true); await pending;});
+    await act(async () => ask());
+    expect(read).toHaveBeenCalledTimes(2);
+    act(() => h.runtime.openLanding());
+    await act(async () => {pending = ask();});
+    const stale = h.runtime;
+    expect(stale.confirmProfile).toBeDefined();
+    await h.update({...input, scopeId: 'patient-b/workspace-a'});
+    await act(async () => {stale.confirmProfile!(true); await pending;});
+    expect(h.runtime.confirmProfile).toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it('requires the exact pending approval and restores source links from history',async()=>{
     const {ports,chat}=fixtures();
     const search=jest.fn(async()=>({text:'Web evidence',sources}));

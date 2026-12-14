@@ -1,3 +1,4 @@
+import {formatISO} from 'date-fns';
 import {createBrowserChatData} from '../../src/platform/web/ai/browserChatData';
 import {createNativeChatData} from '../../src/platform/native/ai/nativeChatData';
 import {
@@ -98,7 +99,15 @@ it('uses daily elapsed ranges, own thresholds, deduplicated actual units, and on
         loggedCarbsGrams: 30,
         loggedEventsCount: 1,
         loggedEvents: [{carbsGrams: 30, bolusUnits: 2.4}],
-        hourlyGlucoseMgDl: [{mean: 150, min: 149, max: 151}],
+        hourlyGlucoseMgDl: [
+          {
+            mean: 150,
+            min: 149,
+            max: 151,
+            firstMinAt: formatISO(start + 3 * minute),
+            firstMaxAt: formatISO(start + 8 * minute),
+          },
+        ],
       },
     ],
   });

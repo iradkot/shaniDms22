@@ -2,7 +2,6 @@ import React, {useId, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -11,7 +10,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Svg, {Circle, Defs, LinearGradient, Path, Stop} from 'react-native-svg';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import {
@@ -22,6 +20,7 @@ import {
   RecommendationButton,
   recommendationColors as colors,
 } from './RecommendationControls';
+import {ChatKeyboardFrame} from './ChatKeyboardFrame';
 import {PersonalChatHeader, type PersonalChatProps} from './PersonalChatHeader';
 import {PersonalChatMessage} from './PersonalChatMessage';
 
@@ -59,24 +58,6 @@ const COPY = {
     caution: 'Do not use these answers for treatment or dosing decisions.',
   },
 };
-
-const Frame =
-  Platform.OS === 'ios'
-    ? function AppleKeyboardFrame({children}: React.PropsWithChildren) {
-        const {top} = useSafeAreaInsets();
-        return (
-          <KeyboardAvoidingView
-            behavior="padding"
-            keyboardVerticalOffset={top}
-            style={s.frame}>
-            {children}
-          </KeyboardAvoidingView>
-        );
-      }
-    : function FrameView({children}: React.PropsWithChildren) {
-        // Android's activity already uses adjustResize. Applying padding again hides the thread.
-        return <View style={s.frame}>{children}</View>;
-      };
 
 function ChatMark({compact}: {compact: boolean}) {
   const id = `chat-${useId().replace(/[^a-z0-9]/gi, '')}`;
@@ -213,7 +194,10 @@ function Composer({locale, runtime}: ChatBodyProps) {
     <View style={s.dock}>
       {availability === 'ready' ? (
         <View style={[s.composer, rtl && s.reverse, focused && s.focused]}>
+          {/* Chromium can lose the caret when a multiline read-only field
+              becomes editable. Never remount the native editor on IME events. */}
           <TextInput
+            key={Platform.OS === 'web' && busy ? 'waiting' : 'editable'}
             testID="ai-composer-input"
             accessibilityLabel={copy.placeholder}
             multiline
@@ -251,7 +235,8 @@ function Composer({locale, runtime}: ChatBodyProps) {
         </View>
       ) : null}
       <Text style={[s.notice, rtl && s.rtlCentered]}>
-        {getReleaseSafetyPolicy().currentRecommendations
+        {(Platform.OS === 'android' && focused) ||
+        getReleaseSafetyPolicy().currentRecommendations
           ? copy.caution
           : pilotAiNotice(locale)}
       </Text>
@@ -274,7 +259,7 @@ export function PersonalChat(props: PersonalChatProps) {
     !ready || (!snapshot.messages.length && !snapshot.busy && !snapshot.error);
   const last = snapshot.messages[snapshot.messages.length - 1];
   return (
-    <Frame>
+    <ChatKeyboardFrame>
       <View style={s.column} testID="ai-personal-chat">
         <PersonalChatHeader
           key={snapshot.recommendationContextKey}
@@ -389,12 +374,11 @@ export function PersonalChat(props: PersonalChatProps) {
         </View>
         <Composer locale={locale} runtime={runtime} />
       </View>
-    </Frame>
+    </ChatKeyboardFrame>
   );
 }
 
 const s = StyleSheet.create({
-  frame: {flex: 1, backgroundColor: colors.page},
   column: {flex: 1, width: '100%', maxWidth: 780, alignSelf: 'center'},
   grow: {flex: 1},
   reverse: {flexDirection: 'row-reverse'},
