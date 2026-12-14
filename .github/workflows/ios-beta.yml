@@ -1,29 +1,22 @@
-name: iOS Beta Deployment
-
+name: Check iOS signing compatibility
 on:
   push:
     branches: ['release/testflight-5ffa5b4cd8']
-
 jobs:
   signing-preflight:
-    if: github.event.before == '5ffa5b4cd899e5fb0b6394645eb1ae7c726c1b41' && github.repository == 'iradkot/shaniDms22'
+    if: github.event.before == '006fd8530710329d0478291a6fb54a80053bef66'
     runs-on: ubuntu-latest
     permissions: {}
     timeout-minutes: 4
     steps:
-      - name: Check only ShaniDMS signing capabilities and distribution profile availability
+      - name: Verify existing signing profile supports sharing with the extension
         env:
           APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
-          APPLE_WIDGET_PROVISIONING_PROFILE: ${{ secrets.APPLE_WIDGET_PROVISIONING_PROFILE }}
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-          APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64: ${{ secrets.APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64 }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import base64,os,plistlib,subprocess
-          for key in ['APPLE_PROVISIONING_PROFILE','APPLE_WIDGET_PROVISIONING_PROFILE']:
+          for key in ['APPLE_PROVISIONING_PROFILE']:
               env = os.environ.get(key)
               if not env:
                   print(key, 'absent')
@@ -31,284 +24,11 @@ jobs:
               try:
                   profile = plistlib.loads(subprocess.run(['openssl','cms','-verify','-noverify','-inform','DER'],input=base64.b64decode(env),capture_output=True,check=True).stdout)
                   ent = profile['Entitlements']
-                  groups = ent.get('com.apple.security.application-groups',[])
-                  print(key,'App Groups enabled:',bool(groups),'matching widget group:', 'group.com.shanidms22.widgets' in groups,'production push:', ent.get('aps-environment') == 'production')
+                  grants=ent.get('keychain-access-groups',[])
+                  prefix=profile['ApplicationIdentifierPrefix'][0]+'.'
+                  print("Authorized widget keychain:", any(x in grants for x in [prefix+'*',prefix+'com.shanidms22.widgetdata']))
+                  print("One distribution certificate:",len(profile.get('DeveloperCertificates',[])) == 1)
+                  print("Correct app id:",ent.get("application-identifier") == prefix+'com.shanidms22')
               except Exception:
                   print(key,'could not validate CMS')
           PY
-          node <<'NODE'
-          const crypto = require('node:crypto')
-          const env = process.env
-          const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
-          async function check() {
-            const secret = env.APP_STORE_CONNECT_PRIVATE_KEY
-              ? Buffer.from(env.APP_STORE_CONNECT_PRIVATE_KEY,'base64')
-              : env.APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64
-            const now = Math.floor(Date.now()/1000)
-            const payload = encode({alg:'ES256',kid:env.APP_STORE_CONNECT_KEY_ID,typ:'JWT'}) + '.' +
-              encode({iss:env.APP_STORE_CONNECT_ISSUER_ID,iat:now-5,exp:now+180,aud:'appstoreconnect-v1'})
-            const sig = crypto.sign('sha256',Buffer.from(payload),{key:secret,dsaEncoding:'ieee-p1363'}).toString('base64url')
-            const headers = {Authorization:'Bearer '+payload+'.'+sig}
-            for (const id of ['com.shanidms22','com.shanidms22.widgets']) {
-              const address = new URL('https://api.appstoreconnect.apple.com/v1/bundleIds')
-              address.searchParams.set('filter[identifier]',id)
-              address.searchParams.set('include','bundleIdCapabilities')
-              const res = await fetch(address,{headers,redirect:'error'})
-              if(!res.ok){console.log(id,'Apple capabilities check HTTP',res.status); continue}
-              const data = await res.json()
-              const item = data.data.find(v=>v.attributes.identifier===id)
-              if(!item){console.log(id,'not registered'); continue}
-              console.log(id,'registered; App Groups enabled:',(data.included||[]).some(c=>c.attributes.capabilityType==='APP_GROUPS'))
-              const profiles = new URL('https://api.appstoreconnect.apple.com/v1/bundleIds/'+encodeURIComponent(item.id)+'/profiles')
-              profiles.searchParams.set('fields[profiles]','profileType,profileState')
-              const r=await fetch(profiles,{headers,redirect:'error'})
-              if(!r.ok){console.log(id,'profiles check HTTP',r.status);continue}
-              const p=await r.json()
-              console.log(id,'has active App Store profile:',p.data.some(v=>v.attributes.profileType==='IOS_APP_STORE'&&v.attributes.profileState==='ACTIVE'))
-            }
-          }
-          check().catch(()=>{console.error('No signing metadata available');process.exitCode=1})
-          NODE
-
-  verify:
-    if: github.event.before == '5ffa5b4cd899e5fb0b6394645eb1ae7c726c1b41' && github.repository == 'iradkot/shaniDms22'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: 5ffa5b4cd899e5fb0b6394645eb1ae7c726c1b41
-          persist-credentials: false
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'yarn'
-
-      - name: Setup Java for Firebase emulators
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Enable Corepack
-        run: corepack enable
-
-      - name: Install JavaScript dependencies
-        run: yarn install --immutable
-
-      - name: Install backend dependencies
-        run: npm ci --prefix functions
-
-      - name: Verify app, web, backend, rules, and credential policy
-        run: yarn verify:all
-
-  beta:
-    needs: verify
-    runs-on: macos-15
-    timeout-minutes: 90
-    env:
-      NODE_OPTIONS: --max_old_space_size=4096
-      TOOLCHAINS: com.apple.dt.toolchain.XcodeDefault
-      APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
-      APPLE_WIDGET_PROVISIONING_PROFILE: ${{ secrets.APPLE_WIDGET_PROVISIONING_PROFILE }}
-      APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      CI_KEYCHAIN_NAME: ci-signing
-      CI_KEYCHAIN_PASSWORD: ${{ secrets.CI_KEYCHAIN_PASSWORD }}
-      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-      APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64: ${{ secrets.APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64 }}
-      SHANI_BACKEND_BASE_URL: ${{ vars.SHANI_BACKEND_BASE_URL }}
-      FIRESTORE_RULES_SCHEMA_VERSION: ${{ vars.FIRESTORE_RULES_SCHEMA_VERSION || '0' }}
-      SHANI_RELEASE_CHANNEL: production
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: 5ffa5b4cd899e5fb0b6394645eb1ae7c726c1b41
-          persist-credentials: false
-
-      - name: Validate required GitHub Secrets
-        shell: bash
-        run: |
-          set -euo pipefail
-          missing=0
-          required=(
-            APPLE_PROVISIONING_PROFILE
-            APPLE_WIDGET_PROVISIONING_PROFILE
-            APPLE_CERTIFICATE_P12
-            APPLE_CERTIFICATE_PASSWORD
-            CI_KEYCHAIN_PASSWORD
-            APP_STORE_CONNECT_KEY_ID
-            APP_STORE_CONNECT_ISSUER_ID
-          )
-
-          for name in "${required[@]}"; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::Missing required GitHub Secret: ${name}"
-              missing=1
-            fi
-          done
-
-          if [[ -z "${APP_STORE_CONNECT_PRIVATE_KEY:-}" && -z "${APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64:-}" ]]; then
-            echo "::error::Missing required GitHub Secret: APP_STORE_CONNECT_PRIVATE_KEY (or APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64)"
-            missing=1
-          fi
-
-          if (( missing != 0 )); then
-            exit 1
-          fi
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'yarn'
-
-      - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: '26.3'
-
-      - name: Enable Corepack (Yarn)
-        run: corepack enable
-
-      - name: Install JavaScript dependencies
-        run: yarn install --immutable
-
-      - name: Setup Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: '3.2'
-          bundler-cache: true
-          working-directory: ios
-
-      - name: Use Xcode default toolchain
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "TOOLCHAINS=com.apple.dt.toolchain.XcodeDefault" >> "$GITHUB_ENV"
-          xcodebuild -version
-          xcrun --find clang
-
-      - name: Preflight App Store Connect token
-        working-directory: ios
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # Normalize key input: prefer base64 APP_STORE_CONNECT_PRIVATE_KEY, otherwise base64-encode PEM.
-          if [[ -n "${APP_STORE_CONNECT_PRIVATE_KEY:-}" ]]; then
-            SELECTED_KEY="${APP_STORE_CONNECT_PRIVATE_KEY}"
-            echo "Using APP_STORE_CONNECT_PRIVATE_KEY (base64)."
-          elif [[ -n "${APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64:-}" ]]; then
-            echo "Base64-encoding APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64 for App Store Connect token."
-            SELECTED_KEY="$(printf "%s" "${APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64}" | base64)"
-          else
-            echo "::error::Missing App Store Connect private key (provide APP_STORE_CONNECT_PRIVATE_KEY or APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64)."
-            exit 1
-          fi
-
-          # Mask and export a single line for this step and later steps.
-          SELECTED_KEY="$(printf "%s" "${SELECTED_KEY}" | tr -d '[:space:]')"
-          echo "::add-mask::${SELECTED_KEY}"
-          export APP_STORE_CONNECT_PRIVATE_KEY="${SELECTED_KEY}"
-          echo "APP_STORE_CONNECT_PRIVATE_KEY=${SELECTED_KEY}" >> "$GITHUB_ENV"
-
-          echo "Generating JWT via fastlane/spaceship..."
-          JWT="$(bundle exec ruby -e '
-          require "spaceship"
-          key_b64 = ENV.fetch("APP_STORE_CONNECT_PRIVATE_KEY").gsub(/\s+/, "")
-          t = Spaceship::ConnectAPI::Token.create(
-            key_id: ENV.fetch("APP_STORE_CONNECT_KEY_ID"),
-            issuer_id: ENV.fetch("APP_STORE_CONNECT_ISSUER_ID"),
-            key: key_b64,
-            is_key_content_base64: true,
-            duration: 600
-          )
-          puts t.text
-          ')" 
-
-          echo "Calling App Store Connect API..."
-          RESP_FILE="$(mktemp)"
-          STATUS="$(curl -s -o "${RESP_FILE}" -w "%{http_code}" \
-            -H "Authorization: Bearer ${JWT}" \
-            "https://api.appstoreconnect.apple.com/v1/apps?limit=1")"
-
-          if [[ "${STATUS}" == "200" ]]; then
-            echo "ASC token OK"
-          else
-            echo "ASC token FAILED (HTTP ${STATUS}). Apple response body:"
-            cat "${RESP_FILE}"
-            echo "::error::ASC token FAILED (HTTP ${STATUS}). See Apple response body above for exact reason."
-            exit 1
-          fi
-
-      - name: Cache the locked podspecs from the official CocoaPods Specs repository
-        working-directory: ios
-        run: |
-          bundle exec ruby <<'RUBY'
-          require 'cocoapods'
-          require 'digest'
-          require 'open3'
-          lock = Pod::Lockfile.from_file(Pathname.new('Podfile.lock'))
-          root = Pod::Config.instance.repos_dir.join('trunk')
-          root.mkpath
-          index = 'https://raw.githubusercontent.com/CocoaPods/Specs/af9844056036df213f8f6acdb1f7a265f250fbfc'
-          download = lambda do |path, hash, expected|
-            data, status = Open3.capture2('curl', '--fail', '--silent', '--show-error', '--retry', '3',
-                                           '--max-time', '60', '--proto', '=https', "#{index}/#{path}")
-            abort "Missing or changed CocoaPods metadata: #{path}" unless status.success? && hash.hexdigest(data) == expected
-            target = root.join(path)
-            target.dirname.mkpath
-            target.binwrite(data)
-          end
-          download.call('CocoaPods-version.yml', Digest::SHA256, 'fd6f0d369653bdceec04e540369f4026b00cc3193ccc7caaf76b1cf5e40625b1')
-          pods = lock.pods_by_spec_repo.fetch('trunk')
-          index_rows = Hash.new { |h, k| h[k] = [] }
-          pods.each do |name|
-            version = lock.version(name).to_s
-            shard = Digest::MD5.hexdigest(name).chars.take(3)
-            download.call("Specs/#{shard.join('/')}/#{name}/#{version}/#{name}.podspec.json", Digest::SHA1, lock.checksum(name))
-            index_rows[shard.join('_')] << "#{name}/#{version}"
-          end
-          index_rows.each { |shard, rows| root.join("all_pods_versions_#{shard}.txt").write(rows.join("\n") + "\n") }
-          root.join('.url').write('https://cdn.cocoapods.org/')
-          puts "Verified #{pods.length} podspecs against Podfile.lock"
-          RUBY
-
-      - name: Install locked CocoaPods dependencies
-        working-directory: ios
-        run: bundle exec pod install --deployment
-
-      - name: Run fastlane
-        working-directory: ios
-        run: bundle exec fastlane ios beta
-
-      - name: Preserve IPA and archive
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: shaniDms22-ios-beta-${{ github.run_number }}
-          path: |
-            ios/builds/**/*.ipa
-            ios/builds/**/*.xcarchive/**
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Dump gym log on failure
-        if: failure()
-        shell: bash
-        run: |
-          set -euo pipefail
-          LOG=$(ls -t /Users/runner/Library/Logs/gym/*.log 2>/dev/null | head -n 1 || true)
-          if [ -z "$LOG" ]; then
-            echo "No gym logs found"
-            exit 0
-          fi
-          echo "Gym log: $LOG"
-          tail -n 200 "$LOG"
