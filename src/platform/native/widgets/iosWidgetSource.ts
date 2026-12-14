@@ -20,7 +20,7 @@ interface SourceBridge {
 const bridge = (): SourceBridge | undefined =>
   Platform.OS === 'ios' ? NativeModules.ShaniWidgets : undefined;
 
-// All sources share one app-group slot. Never allow a signed-out profile,
+// All sources share one widget Keychain item. Never allow a signed-out profile,
 // a different transport or an uncredentialed public endpoint to take it.
 export function configureIOSWidgetSource(config: NightscoutAxiosConfig): void {
   const widgets = bridge();

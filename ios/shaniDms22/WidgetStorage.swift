@@ -22,98 +22,129 @@ struct WidgetRecord: Codable {
         current?.id == id && current?.session == session && session == activeSession
     }
 
-    init(session: String, payload: Data) {
+    init(session: String, payload: Data, id: UUID = UUID()) {
         self.session = session
-        self.id = UUID()
+        self.id = id
         self.payload = payload
     }
 }
 
-// The containing app and the timeline provider are separate processes. Keep
-// the network request outside the lock and compare the record again on return.
+// A single device-only item makes the source and its data inseparable.
+// Labels contain random versions only. No health data goes in attributes.
+struct WidgetEnvelope: Codable {
+    let source: WidgetSource
+    let id: UUID
+    let snapshot: WidgetSnapshot
+    // Both executables live inside the same installed .app. An update or
+    // reinstall can change its container before the host next runs.
+    var installation: String = WidgetEnvelope.container(of: Bundle.main.bundleURL)
+
+    static func container(of bundle: URL) -> String {
+        var app = bundle
+        if bundle.pathExtension == "appex" {
+            app = bundle.deletingLastPathComponent().deletingLastPathComponent()
+        }
+        return app.deletingLastPathComponent().lastPathComponent
+    }
+
+    func serialized() throws -> Data {
+        let data = try JSONEncoder().encode(self)
+        return try (data as NSData).compressed(using: .zlib) as Data
+    }
+
+    static func decode(_ data: Data) -> Self? {
+        guard !data.isEmpty, data.count <= 16_384,
+              let raw = try? (data as NSData).decompressed(using: .zlib) as Data,
+              raw.count <= 80 * 1024,
+              let value = try? JSONDecoder().decode(Self.self, from: raw),
+              value.installation == container(of: Bundle.main.bundleURL),
+              value.snapshot.version == 1 else { return nil }
+        return value
+    }
+
+    var record: WidgetRecord? {
+        guard let payload = try? JSONEncoder().encode(snapshot),
+              WidgetSnapshot.decode(payload) != nil else { return nil }
+        return WidgetRecord(session: source.session, payload: payload, id: id)
+    }
+}
+
 @objc(WidgetStorage)
 public final class WidgetStorage: NSObject {
-    private static let group = "group.com.shanidms22.widgets"
-    private static let files = FileManager.default
+    private static let hostLock = NSLock()
     private static var active: (source: WidgetSource, revision: Double)?
-    private static let key: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "com.shanidms22.widgets.source",
-        kSecAttrAccount as String: "current",
-        kSecAttrAccessGroup as String: group
-    ]
-
-    private static func locked<T>(_ body: (URL) -> T) -> T? {
-        guard let root = files.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
-        let fd = open(root.appendingPathComponent("widget.lock").path, O_CREAT | O_RDWR | O_EXLOCK, 0o600)
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
-        return body(root.appendingPathComponent("widget-v1.json"))
+    private static var key: [String: Any]? {
+        guard let group = Bundle.main.object(forInfoDictionaryKey: "ShaniWidgetKeychainGroup") as? String,
+              group.hasSuffix(".com.shanidms22.widgetdata"), !group.contains("$") else { return nil }
+        return [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.shanidms22.widgets.snapshot",
+            kSecAttrAccount as String: "current",
+            kSecAttrAccessGroup as String: group,
+            kSecAttrSynchronizable as String: false
+        ]
     }
 
-    private static func read(_ url: URL) -> WidgetRecord? {
-        guard let data = try? Data(contentsOf: url), data.count < 128 * 1024 else { return nil }
-        return try? JSONDecoder().decode(WidgetRecord.self, from: data)
+    private static func locked<T>(_ body: () -> T) -> T {
+        hostLock.lock()
+        defer { hostLock.unlock() }
+        return body()
     }
 
-    private static func save(_ record: WidgetRecord, to url: URL) -> Bool {
-        guard record.payload.count <= 80 * 1024 else { return false }
-        do {
-            var location = url
-            try JSONEncoder().encode(record).write(to: location, options: [.atomic, .completeFileProtection])
-            var flags = URLResourceValues()
-            flags.isExcludedFromBackup = true
-            try location.setResourceValues(flags)
-            return true
-        } catch {
-            try? files.removeItem(at: url)
-            return false
-        }
-    }
-
-    private static func storedSource() -> WidgetSource? {
-        var query = key
+    private static func read() -> WidgetEnvelope? {
+        guard var query = key else { return nil }
         query[kSecReturnData as String] = true
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data else { return nil }
-        return try? JSONDecoder().decode(WidgetSource.self, from: data)
+        return WidgetEnvelope.decode(data)
     }
 
-    private static func store(_ source: WidgetSource) -> Bool {
-        guard let data = try? JSONEncoder().encode(source) else { return false }
-        var item = key
-        item[kSecValueData as String] = data
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
-    }
-
-    private static func erase(_ url: URL) -> Bool {
-        let status = SecItemDelete(key as CFDictionary)
-        do {
-            try files.removeItem(at: url)
-        } catch CocoaError.fileNoSuchFile {
-            // An absent snapshot is already clear.
-        } catch {
-            return false
+    private static func save(_ envelope: WidgetEnvelope, replacing id: UUID?) -> Bool {
+        guard var query = key, let bytes = try? envelope.serialized(), bytes.count <= 16_384 else { return false }
+        let fields: [String: Any] = [
+            kSecAttrLabel as String: envelope.id.uuidString,
+            kSecValueData as String: bytes,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        if let id {
+            // Match the version as part of the atomic update. An in-flight
+            // extension request must never recreate a deleted item.
+            query[kSecAttrLabel as String] = id.uuidString
+            return SecItemUpdate(query as CFDictionary, fields as CFDictionary) == errSecSuccess
         }
+        query.merge(fields) { _, value in value }
+        return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
+    }
+
+    private static func erase() -> Bool {
+        guard let key else { return false }
+        let status = SecItemDelete(key as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
+    }
+
+    // Keychain items may outlive an installation. The host's private marker
+    // disappears with its sandbox. Never resume an earlier installation's session.
+    private static func sameInstall(_ session: String) -> Bool {
+        UserDefaults.standard.string(forKey: "widgetSession") == session
     }
 
     @objc(configure:credential:scope:revision:)
     public static func configure(_ baseUrl: String, credential: String, scope: String, revision: Double) {
         let proposed = WidgetSource(baseUrl: baseUrl, credential: credential, scope: scope, session: UUID().uuidString)
-        let changed = locked { url -> Bool in
-            if let existing = storedSource(), existing.matches(proposed) {
-                active = (existing, revision)
+        let changed = locked {
+            let previous = read()
+            if let source = previous?.source, sameInstall(source.session), source.matches(proposed) {
+                active = (source, revision)
                 return false
             }
+            active = nil
+            guard erase() else { return true }
             active = (proposed, revision)
-            let hadData = files.fileExists(atPath: url.path)
-            _ = erase(url)
-            return hadData
+            UserDefaults.standard.set(proposed.session, forKey: "widgetSession")
+            return previous != nil
         }
-        if changed == true { WidgetCenter.shared.reloadAllTimelines() }
+        if changed { WidgetCenter.shared.reloadAllTimelines() }
     }
 
     @objc(hasWidgets:)
@@ -121,7 +152,7 @@ public final class WidgetStorage: NSObject {
         guard #available(iOS 17, *) else { reply(false); return }
         WidgetCenter.shared.getCurrentConfigurations { result in
             guard case .success(let widgets) = result else { reply(false); return }
-            if widgets.isEmpty { _ = locked { erase($0) } }
+            if widgets.isEmpty { _ = locked { erase() } }
             reply(!widgets.isEmpty)
         }
     }
@@ -129,46 +160,46 @@ public final class WidgetStorage: NSObject {
     @objc(publish:revision:)
     public static func publish(_ json: String, revision: Double) {
         let payload = Data(json.utf8)
-        guard payload.count <= 80 * 1024, var snapshot = WidgetSnapshot.decode(payload) else { return }
-        let updated = locked { url -> Bool in
+        guard payload.count <= 80 * 1024, let value = WidgetSnapshot.decode(payload) else { return }
+        let updated = locked {
             guard let current = active, current.revision == revision else { return false }
-            let source = current.source
-            // Don't provision the extension until a widget is actually installed.
-            if storedSource()?.session != source.session {
-                guard erase(url), store(source) else { return false }
+            // Retry if WidgetKit completed a refresh between the host read and write.
+            for _ in 0..<2 {
+                let existing = read()
+                var snapshot = value
+                if let existing {
+                    guard existing.source.session == current.source.session,
+                          existing.snapshot.generatedAtMs <= snapshot.generatedAtMs else { return false }
+                    snapshot.retainHistory(from: existing.snapshot)
+                }
+                let item = WidgetEnvelope(source: current.source, id: UUID(), snapshot: snapshot)
+                if save(item, replacing: existing?.id) { return true }
             }
-            if let record = read(url), record.session == source.session,
-               let previous = WidgetSnapshot.decode(record.payload) {
-                guard previous.generatedAtMs <= snapshot.generatedAtMs else { return false }
-                snapshot.retainHistory(from: previous)
-            }
-            guard let merged = try? JSONEncoder().encode(snapshot) else { return false }
-            return save(WidgetRecord(session: source.session, payload: merged), to: url)
+            return false
         }
-        if updated == true { WidgetCenter.shared.reloadAllTimelines() }
+        if updated { WidgetCenter.shared.reloadAllTimelines() }
     }
 
     @objc public static func clear() -> Bool {
-        let result = locked { url -> Bool in
+        let result = locked {
             active = nil
-            return erase(url)
+            UserDefaults.standard.removeObject(forKey: "widgetSession")
+            return erase()
         }
         WidgetCenter.shared.reloadAllTimelines()
-        return result == true
+        return result
     }
 
     static func load() -> (WidgetRecord, WidgetSource)? {
-        locked { url in
-            guard let record = read(url), let source = storedSource(),
-                  source.session == record.session else { return nil }
-            return (record, source)
-        } ?? nil
+        guard let stored = read(), let record = stored.record else { return nil }
+        return (record, stored.source)
     }
 
     static func replace(_ expected: WidgetRecord, with payload: Data) -> Bool {
-        locked { url in
-            guard expected.canReplace(read(url), activeSession: storedSource()?.session) else { return false }
-            return save(WidgetRecord(session: expected.session, payload: payload), to: url)
-        } == true
+        guard let current = read(),
+              expected.canReplace(current.record, activeSession: current.source.session),
+              let snapshot = WidgetSnapshot.decode(payload) else { return false }
+        let replacement = WidgetEnvelope(source: current.source, id: UUID(), snapshot: snapshot)
+        return save(replacement, replacing: expected.id)
     }
 }

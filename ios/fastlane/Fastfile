@@ -6,12 +6,13 @@ require "shellwords"
 require "tmpdir"
 require "uri"
 require "xcodeproj"
+require File.expand_path("widget_profile.rb", __dir__)
 
 PROJECT_ROOT = File.expand_path("..", __dir__)
 XCODEPROJ_PATH = File.join(PROJECT_ROOT, "shaniDms22.xcodeproj")
 XCWORKSPACE_PATH = File.join(PROJECT_ROOT, "shaniDms22.xcworkspace")
 DEFAULT_TEAM_ID = "8KHU9V3DTQ"
-WIDGET_GROUP = "group.com.shanidms22.widgets"
+WIDGET_KEYCHAIN = "com.shanidms22.widgetdata"
 SIGNING_TARGETS = {
   "shaniDms22" => "APPLE_PROVISIONING_PROFILE",
   "ShaniWidgets" => "APPLE_WIDGET_PROVISIONING_PROFILE"
@@ -66,13 +67,18 @@ def security_command!(action, *args)
   output
 end
 
-def verify_entitlements!(entitlements, label, app:)
-  unless Array(entitlements["com.apple.security.application-groups"]).include?(WIDGET_GROUP)
-    UI.user_error!("#{label} requires App Group #{WIDGET_GROUP}")
-  end
+def verify_entitlements!(entitlements, label, app:, signed: false)
+  identifier = entitlements.fetch("application-identifier", "")
+  prefix = identifier.split(".").first
+  group = "#{prefix}.#{WIDGET_KEYCHAIN}"
+  grants = Array(entitlements["keychain-access-groups"])
+  allowed = signed ? grants.first == identifier && grants.include?(group) :
+    (grants.include?(group) || grants.include?("#{prefix}.*"))
+  UI.user_error!("#{label} does not authorize the shared widget keychain") unless prefix && allowed
   if app && entitlements["aps-environment"] != "production"
     UI.user_error!("#{label} requires production APNs")
   end
+  group
 end
 
 def profile_for_target(path, target, bundle_id, team_id)
@@ -100,11 +106,15 @@ def verify_signed_ipa!(ipa_path)
     widget = File.join(app, "PlugIns", "ShaniWidgets.appex")
     UI.user_error!("The IPA is missing ShaniWidgets.appex") unless File.directory?(widget)
 
-    [app, widget].each do |bundle|
+    signed_groups = [app, widget].map do |bundle|
       xml, _, status = Open3.capture3("codesign", "-d", "--entitlements", ":-", bundle)
       UI.user_error!("Could not inspect #{File.basename(bundle)}") unless status.success?
-      verify_entitlements!(Plist.parse_xml(xml) || {}, File.basename(bundle), app: bundle == app)
+      group = verify_entitlements!(Plist.parse_xml(xml) || {}, File.basename(bundle), app: bundle == app, signed: true)
+      declared, _, read_status = Open3.capture3("plutil", "-extract", "ShaniWidgetKeychainGroup", "raw", File.join(bundle, "Info.plist"))
+      UI.user_error!("Invalid keychain group in #{File.basename(bundle)}") unless read_status.success? && declared.strip == group
+      group
     end
+    UI.user_error!("Widget keychain groups differ") unless signed_groups.uniq.length == 1
   end
 end
 
@@ -204,6 +214,7 @@ def provisioning_profile_setup
   team_id = appfile_team_id
   project = Xcodeproj::Project.open(XCODEPROJ_PATH)
   profiles = {}
+  app_profile = nil
 
   SIGNING_TARGETS.each do |target_name, secret|
     target = project.targets.find { |item| item.name == target_name }
@@ -212,7 +223,9 @@ def provisioning_profile_setup
     bundle_id = settings.fetch("PRODUCT_BUNDLE_IDENTIFIER")
     path = File.join(builds_directory, "#{target_name}.mobileprovision")
 
-    if ENV["CI"]
+    if ENV["CI"] && target_name == "ShaniWidgets" && ENV[secret].to_s.strip.empty?
+      WidgetProfile.install!(app_profile: app_profile, path: path, api_key: app_store_api_key)
+    elsif ENV["CI"]
       decode_secret_to(path: path, variable: secret)
     else
       get_provisioning_profile(
@@ -223,6 +236,11 @@ def provisioning_profile_setup
     end
 
     profile = profile_for_target(path, target_name, bundle_id, team_id)
+    if target_name == "shaniDms22"
+      app_profile = profile
+    elsif profile["ApplicationIdentifierPrefix"] != app_profile["ApplicationIdentifierPrefix"]
+      UI.user_error!("Widget and app require matching application identifier prefixes")
+    end
     install_provisioning_profile(path: path) if ENV["CI"]
     settings["DEVELOPMENT_TEAM"] = settings["DEVELOPMENT_TEAM[sdk=iphoneos*]"] = team_id
     settings["PROVISIONING_PROFILE"] = profile["UUID"]

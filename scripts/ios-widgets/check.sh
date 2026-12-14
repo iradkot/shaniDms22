@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compile the production views into a standalone, local-only simulator app.
-# No React Native, Apple account, App Group, or external data source is needed.
+# No React Native, Apple account, distribution profile, or external data source is needed.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 out="${1:-build/widget-previews}"
@@ -49,6 +49,7 @@ xcrun --sdk iphonesimulator swiftc -swift-version 5 -whole-module-optimization -
 cat > "$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
+  <key>ShaniWidgetKeychainGroup</key><string>SIMULATOR1.com.shanidms22.widgetdata</string>
   <key>CFBundleIdentifier</key><string>$bundle</string>
   <key>CFBundleExecutable</key><string>WidgetChecks</string>
   <key>CFBundleName</key><string>WidgetChecks</string>
@@ -65,7 +66,17 @@ cat > "$app/Info.plist" <<PLIST
   </dict>
 </dict></plist>
 PLIST
-codesign --force --sign - --timestamp=none "$app"
+cat > "$work/checks.entitlements" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>application-identifier</key><string>SIMULATOR1.$bundle</string>
+  <key>keychain-access-groups</key><array>
+    <string>SIMULATOR1.$bundle</string>
+    <string>SIMULATOR1.com.shanidms22.widgetdata</string>
+  </array>
+</dict></plist>
+PLIST
+codesign --force --sign - --timestamp=none --entitlements "$work/checks.entitlements" "$app"
 wait "$boot_pid"
 echo "Installing widget checks"
 xcrun simctl install "$device" "$app"

@@ -1,4 +1,4 @@
-name: Prepare iOS widget distribution profile
+name: Validate iOS widget signing before the full archive
 on:
   push:
     branches: ['release/testflight-5ffa5b4cd8']
@@ -6,58 +6,59 @@ permissions:
   contents: read
 jobs:
   signing:
-    if: github.event.before == '7be94b5d135348cf623f2178997e4bcccc3f7356' && github.repository == 'iradkot/shaniDms22'
+    if: github.event.before == 'f9c7535244c5fd2018fce053a32888955d7e920f' && github.repository == 'iradkot/shaniDms22'
     runs-on: macos-15
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: bcaa9c3e4c92c2d2d3d828f2d4bb74d51145dbcd
           persist-credentials: false
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.2'
           bundler-cache: true
           working-directory: ios
-      - name: Prepare the matching widget distribution profile for this release
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.3'
+
+      - name: Verify the signed standalone extension without uploading
         working-directory: ios
+        shell: bash
         env:
           APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+          APPLE_WIDGET_PROVISIONING_PROFILE: ${{ secrets.APPLE_WIDGET_PROVISIONING_PROFILE }}
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          CI_KEYCHAIN_NAME: ci-signing
+          CI_KEYCHAIN_PASSWORD: ${{ secrets.CI_KEYCHAIN_PASSWORD }}
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
           APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64: ${{ secrets.APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64 }}
         run: |
-          bundle exec ruby <<'RUBY'
-          require 'tmpdir'
-          require 'plist'
-          require 'open3'
-          require_relative 'fastlane/widget_profile'
-          def inspect_profile(path, id)
-            xml, _, result = Open3.capture3('security','cms','-D','-i',path)
-            abort "Invalid profile format" unless result.success?
-            profile = Plist.parse_xml(xml)
-            ent = profile.fetch("Entitlements")
-            abort "Wrong team" unless Array(profile['TeamIdentifier']).include?("8KHU9V3DTQ")
-            prefix = profile.fetch('ApplicationIdentifierPrefix').first
-            abort "Mismatched target" unless ent['application-identifier'] == prefix+'.'+id
-            abort "Keychain sharing entitlement missing" unless Array(ent['keychain-access-groups']).any?{|g| [prefix+'.*',prefix+'.com.shanidms22.widgetdata'].include?(g)}
-            profile
-          end
-          Dir.mktmpdir do |dir|
-            app_path = File.join(dir,'app.mobileprovision')
-            File.binwrite(app_path, Base64.decode64(ENV.fetch('APPLE_PROVISIONING_PROFILE')))
-            app = inspect_profile(app_path, 'com.shanidms22')
-            raw = ENV.fetch('APP_STORE_CONNECT_PRIVATE_KEY').strip
-            raw = Base64.strict_encode64(ENV.fetch('APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64').strip) if raw.empty?
-            token = Spaceship::ConnectAPI::Token.create(
-              key_id: ENV.fetch('APP_STORE_CONNECT_KEY_ID'), issuer_id: ENV.fetch('APP_STORE_CONNECT_ISSUER_ID'),
-              key: raw.gsub(/\s+/,''), is_key_content_base64: true, duration: 600)
-            path = File.join(dir,'widget.mobileprovision')
-            2.times do |attempt|
-              WidgetProfile.install!(app_profile: app, path: path, api_key: token)
-              widget = inspect_profile(path, 'com.shanidms22.widgets')
-              abort "Mismatched prefixes" unless widget['ApplicationIdentifierPrefix']==app['ApplicationIdentifierPrefix']
-              puts "Validated matching app and widget profiles, attempt #{attempt+1}"
+          set -euo pipefail
+          cat >> fastlane/Fastfile <<'RUBY'
+
+          platform :ios do
+            lane :check_extension do
+              configure_signing_for_ci
+              provisioning_profile_setup
+              UI.success("Matched both provisioning profiles")
             end
           end
           RUBY
+          bundle exec fastlane ios check_extension
+          xcodebuild -quiet -project shaniDms22.xcodeproj -target ShaniWidgets -configuration Release -sdk iphoneos SYMROOT="$RUNNER_TEMP/output" build
+          widget="$RUNNER_TEMP/output/Release-iphoneos/ShaniWidgets.appex"
+          codesign --verify --strict "$widget"
+          codesign -d --entitlements :- "$widget" > "$RUNNER_TEMP/entitlements.plist"
+          appid="$(plutil -extract application-identifier raw "$RUNNER_TEMP/entitlements.plist")"
+          runtime="$(plutil -extract ShaniWidgetKeychainGroup raw "$widget/Info.plist")"
+          first="$(plutil -extract keychain-access-groups.0 raw "$RUNNER_TEMP/entitlements.plist")"
+          second="$(plutil -extract keychain-access-groups.1 raw "$RUNNER_TEMP/entitlements.plist")"
+          [[ "$first" == "$appid" ]] || { echo '::error::Private group mismatch'; exit 1; }
+          [[ "$second" == "$runtime" && "$runtime" == *.com.shanidms22.widgetdata ]] || { echo '::error::Widget group mismatch'; exit 1; }
+          echo 'Verified signed standalone release widget and matching runtime group'

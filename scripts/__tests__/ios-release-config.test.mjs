@@ -49,10 +49,16 @@ test('iOS embeds the WidgetKit extension and shares storage and snapshot types',
 
   assert.match(appInfo, /<string>shanidms22<\/string>/);
   assert.match(widgetInfo, /<string>com\.apple\.widgetkit-extension<\/string>/);
+  for (const info of [appInfo, widgetInfo]) {
+    assert.match(
+      info,
+      /<key>ShaniWidgetKeychainGroup<\/key>\s*<string>\$\(AppIdentifierPrefix\)com\.shanidms22\.widgetdata<\/string>/,
+    );
+  }
   for (const file of entitlements) {
     assert.match(
       file,
-      /<key>com\.apple\.security\.application-groups<\/key>\s*<array>\s*<string>group\.com\.shanidms22\.widgets<\/string>/,
+      /<key>keychain-access-groups<\/key>\s*<array>\s*<string>\$\(AppIdentifierPrefix\)\$\(PRODUCT_BUNDLE_IDENTIFIER\)<\/string>\s*<string>\$\(AppIdentifierPrefix\)com\.shanidms22\.widgetdata<\/string>\s*<\/array>/,
     );
   }
   assert.doesNotMatch(entitlements.at(-1), /aps-environment/);
@@ -94,9 +100,15 @@ test('iOS requires independent app and widget distribution profiles', async () =
     'APPLE_WIDGET_PROVISIONING_PROFILE',
   ]) {
     assert.ok(workflow.includes(`${name}: \${{ secrets.${name} }}`));
-    assert.ok(workflow.split('required=(')[1].split(')')[0].includes(name));
     assert.ok(fastfile.includes(`"${name}"`));
   }
+  const required = workflow.split('required=(')[1].split(')')[0];
+  assert.match(required, /\bAPPLE_PROVISIONING_PROFILE\b/);
+  assert.doesNotMatch(required, /APPLE_WIDGET_PROVISIONING_PROFILE/);
+  assert.match(fastfile, /target_name == "ShaniWidgets" && ENV\[secret\]\.to_s\.strip\.empty\?\s+WidgetProfile\.install!/);
+  const helper = await read('ios/fastlane/widget_profile.rb');
+  assert.match(helper, /matching_profile\(bundle, certificate\) \|\| create_profile/);
+  assert.doesNotMatch(helper, /Net::HTTP::(?:Delete|Patch|Put)/);
   assert.match(fastfile, /profiles\[bundle_id\] = profile\["Name"\]/);
   assert.match(fastfile, /provisioningProfiles: profiles/);
   assert.doesNotMatch(fastfile, /FL_EXPECTED_PROFILE_NAME|sh\("security cms/);
@@ -105,7 +117,10 @@ test('iOS requires independent app and widget distribution profiles', async () =
 test('the beta lane checks the exported app and widget before uploading that IPA', async () => {
   const fastfile = await read('ios/fastlane/Fastfile');
   assert.match(fastfile, /File\.join\(app, "PlugIns", "ShaniWidgets\.appex"\)/);
-  assert.match(fastfile, /entitlements\["com\.apple\.security\.application-groups"\]/);
+  assert.match(fastfile, /entitlements\["keychain-access-groups"\]/);
+  assert.match(fastfile, /grants\.first == identifier && grants\.include\?\(group\)/);
+  assert.match(fastfile, /declared\.strip == group/);
+  assert.match(fastfile, /signed_groups\.uniq\.length == 1/);
   assert.match(fastfile, /entitlements\["aps-environment"\] != "production"/);
   assert.match(
     fastfile,
