@@ -206,14 +206,14 @@ After adding or upgrading a native dependency, regenerate and commit
 `ios/Podfile.lock` on macOS. CI uses `pod install --deployment` so an unreviewed
 dependency resolution cannot silently change a signed build.
 
-The app and embedded widget require separate profiles for the same App Group.
-See [widget signing](FastlaneCI.md#widget-signing) before the first widget build.
+The app and widget use separate profiles with the same App ID prefix and distribution certificate.
+Fastlane obtains the widget profile through App Store Connect unless the optional
+`APPLE_WIDGET_PROVISIONING_PROFILE` secret is set. See [widget signing](FastlaneCI.md#widget-signing).
 
 Required CI Secrets:
 
 ```text
 APPLE_PROVISIONING_PROFILE
-APPLE_WIDGET_PROVISIONING_PROFILE
 APPLE_CERTIFICATE_P12
 APPLE_CERTIFICATE_PASSWORD
 CI_KEYCHAIN_PASSWORD

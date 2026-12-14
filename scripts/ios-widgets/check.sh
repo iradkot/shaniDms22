@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compile the production views into a standalone, local-only simulator app.
-# No React Native, Apple account, App Group, or external data source is needed.
+# No React Native, Apple account, distribution profile, or external data source is needed.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 out="${1:-build/widget-previews}"
@@ -42,13 +42,27 @@ void checkBridge(void) {
   BOOL cleared = [WidgetStorage clear];
 }
 OBJC
+# The simulator reads entitlements from the Mach-O section. Do not request
+# iPhone entitlements from the macOS ad-hoc signature.
+cat > "$work/checks.entitlements" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>application-identifier</key><string>SIMULATOR1.$bundle</string>
+  <key>keychain-access-groups</key><array>
+    <string>SIMULATOR1.$bundle</string>
+    <string>SIMULATOR1.com.shanidms22.widgetdata</string>
+  </array>
+</dict></plist>
+PLIST
 xcrun --sdk iphonesimulator swiftc -swift-version 5 -whole-module-optimization -parse-as-library -sdk "$sdk" \
   -target "$(uname -m)-apple-ios17.0-simulator" -D WIDGET_TEST_HARNESS \
   ios/shaniDms22/WidgetStorage.swift ios/ShaniWidgets/*.swift \
+  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$work/checks.entitlements" \
   scripts/ios-widgets/WidgetChecks.swift -o "$app/WidgetChecks"
 cat > "$app/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
+  <key>ShaniWidgetKeychainGroup</key><string>SIMULATOR1.com.shanidms22.widgetdata</string>
   <key>CFBundleIdentifier</key><string>$bundle</string>
   <key>CFBundleExecutable</key><string>WidgetChecks</string>
   <key>CFBundleName</key><string>WidgetChecks</string>
@@ -72,7 +86,13 @@ xcrun simctl install "$device" "$app"
 # A unique run directory prevents an earlier local run from masking a failure.
 run_id=$(uuidgen)
 results="$(xcrun simctl get_app_container "$device" "$bundle" data)/Documents/$run_id"
-SIMCTL_CHILD_RUN_ID="$run_id" xcrun simctl launch --terminate-running-process "$device" "$bundle"
+for attempt in 1 2 3; do
+  if SIMCTL_CHILD_RUN_ID="$run_id" xcrun simctl launch --terminate-running-process "$device" "$bundle"; then
+    break
+  fi
+  if [[ "$attempt" == 3 ]]; then exit 1; fi
+  sleep 5
+done
 for ((i=0; i<60; i++)); do
   if [[ -f "$results/status" ]]; then
     cat "$results/status"
