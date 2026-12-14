@@ -20,6 +20,19 @@
 		E48C3CB028DE854600C08AA8 /* libRNGoogleSignin.a in Frameworks */ = {isa = PBXBuildFile; fileRef = E48C3CAF28DE854600C08AA8 /* libRNGoogleSignin.a */; };
 		E48C3CB228DE859E00C08AA8 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = E48C3CB128DE859E00C08AA8 /* GoogleService-Info.plist */; };
 		F781C5250A79263D29BB5DC4 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C1E89B013D80D86C23028BC3 /* PrivacyInfo.xcprivacy */; };
+		F490D147195AA2550C22FA9C /* WidgetBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = 814B95814F39C59C6D366C94 /* WidgetBridge.m */; };
+		0E2D44CF6DE759946644D32A /* WidgetStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEDB5D6BFEF2A024B3BFD5BE /* WidgetStorage.swift */; };
+		552F1C784DC96F943D239152 /* WidgetData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 139BF787BE792233653EEEC9 /* WidgetData.swift */; };
+		A57BCA593F0DCC14F14A87E1 /* ShaniWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27C233B0274DC4A995205805 /* ShaniWidgets.swift */; };
+		BCEE186C094053CB1E27BC78 /* WidgetData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 139BF787BE792233653EEEC9 /* WidgetData.swift */; };
+		1FD2B45313D33227EE7517E6 /* WidgetRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 986EBB494CA1BFFA98B7DC11 /* WidgetRefresh.swift */; };
+		D16F94934925F715F3236BB9 /* WidgetStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18689BABAB4E7675CD2B7488 /* WidgetStyle.swift */; };
+		0520A0FAB84B83C8092E8B35 /* GraphWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80FD359C7A8B19282DAF7E89 /* GraphWidget.swift */; };
+		CFE95428086A2FA126489E46 /* SummaryWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30650CC0AB883CEA97EB060 /* SummaryWidget.swift */; };
+		414A51FFE2DEDF4EAECA4DEF /* MealWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08D9271975E68C02883418B /* MealWidget.swift */; };
+		F4F789C86735511CB5E87ADA /* WidgetStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEDB5D6BFEF2A024B3BFD5BE /* WidgetStorage.swift */; };
+		46CA671689E41205B9F28540 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 9DC12E78C68721CD48AC4272 /* PrivacyInfo.xcprivacy */; };
+		AB3FA3EEAA4FD70EA86DDCD7 /* ShaniWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 78AB377208A65ABAEC07C97F /* ShaniWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -30,7 +43,28 @@
 			remoteGlobalIDString = 13B07F861A680F5B00A75B9A;
 			remoteInfo = shaniDms22;
 		};
+		D047D054DBFCF9700BE15995 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 83CBB9F71A601CBA00E9B192 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2011B397EEC537BE406D6774;
+			remoteInfo = ShaniWidgets;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		18E1D182D35C2D2349AA2721 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				AB3FA3EEAA4FD70EA86DDCD7 /* ShaniWidgets.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		00E356EE1AD99517003FC87E /* shaniDms22Tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = shaniDms22Tests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -58,6 +92,20 @@
 		E48C3CB128DE859E00C08AA8 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = "GoogleService-Info.plist"; path = "shaniDms22/GoogleService-Info.plist"; sourceTree = "<group>"; };
 		E4C299A5296B61CF007B4952 /* Ionicons.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = Ionicons.ttf; path = "../node_modules/react-native-vector-icons/Fonts/Ionicons.ttf"; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
+		8C7998B08E17A0C8AD8728FD /* WidgetBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = WidgetBridge.h; path = shaniDms22/WidgetBridge.h; sourceTree = "<group>"; };
+		814B95814F39C59C6D366C94 /* WidgetBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = WidgetBridge.m; path = shaniDms22/WidgetBridge.m; sourceTree = "<group>"; };
+		DEDB5D6BFEF2A024B3BFD5BE /* WidgetStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WidgetStorage.swift; path = shaniDms22/WidgetStorage.swift; sourceTree = "<group>"; };
+		CD4998A4D429F04C157EF026 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		4801C2609EE290C368E4364B /* ShaniWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShaniWidgets.entitlements; sourceTree = "<group>"; };
+		9DC12E78C68721CD48AC4272 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		27C233B0274DC4A995205805 /* ShaniWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShaniWidgets.swift; sourceTree = "<group>"; };
+		139BF787BE792233653EEEC9 /* WidgetData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetData.swift; sourceTree = "<group>"; };
+		986EBB494CA1BFFA98B7DC11 /* WidgetRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetRefresh.swift; sourceTree = "<group>"; };
+		18689BABAB4E7675CD2B7488 /* WidgetStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetStyle.swift; sourceTree = "<group>"; };
+		80FD359C7A8B19282DAF7E89 /* GraphWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GraphWidget.swift; sourceTree = "<group>"; };
+		A30650CC0AB883CEA97EB060 /* SummaryWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryWidget.swift; sourceTree = "<group>"; };
+		C08D9271975E68C02883418B /* MealWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MealWidget.swift; sourceTree = "<group>"; };
+		78AB377208A65ABAEC07C97F /* ShaniWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShaniWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -75,6 +123,13 @@
 				E48C3CAE28DE854600C08AA8 /* libGoogleSignIn.a in Frameworks */,
 				E48C3CB028DE854600C08AA8 /* libRNGoogleSignin.a in Frameworks */,
 				DC77947769F89E097CA9AC3A /* libPods-shaniDms22.a in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3AAE6D8B6CF3FB6817B4495D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -109,6 +164,9 @@
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
+				8C7998B08E17A0C8AD8728FD /* WidgetBridge.h */,
+				814B95814F39C59C6D366C94 /* WidgetBridge.m */,
+				DEDB5D6BFEF2A024B3BFD5BE /* WidgetStorage.swift */,
 				13B07FB71A68108700A75B9A /* main.m */,
 				C1E89B013D80D86C23028BC3 /* PrivacyInfo.xcprivacy */,
 			);
@@ -142,6 +200,7 @@
 				431D2B87292D75CA003F7C05 /* Fonts */,
 				E48C3CB128DE859E00C08AA8 /* GoogleService-Info.plist */,
 				13B07FAE1A68108700A75B9A /* shaniDms22 */,
+				CC5417FA30DFB772694AB0A6 /* ShaniWidgets */,
 				832341AE1AAA6A7D00B99B32 /* Libraries */,
 				00E356EF1AD99517003FC87E /* shaniDms22Tests */,
 				83CBBA001A601CBA00E9B192 /* Products */,
@@ -157,6 +216,7 @@
 			isa = PBXGroup;
 			children = (
 				13B07F961A680F5B00A75B9A /* shaniDms22.app */,
+				78AB377208A65ABAEC07C97F /* ShaniWidgets.appex */,
 				00E356EE1AD99517003FC87E /* shaniDms22Tests.xctest */,
 			);
 			name = Products;
@@ -169,6 +229,23 @@
 				C2FC1A2A4AC2EC6260FAED6F /* Pods-shaniDms22.release.xcconfig */,
 			);
 			path = Pods;
+			sourceTree = "<group>";
+		};
+		CC5417FA30DFB772694AB0A6 /* ShaniWidgets */ = {
+			isa = PBXGroup;
+			children = (
+				CD4998A4D429F04C157EF026 /* Info.plist */,
+				4801C2609EE290C368E4364B /* ShaniWidgets.entitlements */,
+				9DC12E78C68721CD48AC4272 /* PrivacyInfo.xcprivacy */,
+				27C233B0274DC4A995205805 /* ShaniWidgets.swift */,
+				139BF787BE792233653EEEC9 /* WidgetData.swift */,
+				986EBB494CA1BFFA98B7DC11 /* WidgetRefresh.swift */,
+				18689BABAB4E7675CD2B7488 /* WidgetStyle.swift */,
+				80FD359C7A8B19282DAF7E89 /* GraphWidget.swift */,
+				A30650CC0AB883CEA97EB060 /* SummaryWidget.swift */,
+				C08D9271975E68C02883418B /* MealWidget.swift */,
+			);
+			path = ShaniWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -201,6 +278,7 @@
 				13B07F871A680F5B00A75B9A /* Sources */,
 				13B07F8C1A680F5B00A75B9A /* Frameworks */,
 				13B07F8E1A680F5B00A75B9A /* Resources */,
+				18E1D182D35C2D2349AA2721 /* Embed App Extensions */,
 				00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */,
 				DB6908A4D4B4835D2AAB85FD /* [CP] Embed Pods Frameworks */,
 				DF059E745B434A0E0423A9FA /* [CP] Copy Pods Resources */,
@@ -210,11 +288,29 @@
 			buildRules = (
 			);
 			dependencies = (
+				363DEBCF7C9A27E4DA68B6B8 /* PBXTargetDependency */,
 			);
 			name = shaniDms22;
 			productName = shaniDms22;
 			productReference = 13B07F961A680F5B00A75B9A /* shaniDms22.app */;
 			productType = "com.apple.product-type.application";
+		};
+		2011B397EEC537BE406D6774 /* ShaniWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F32501669E48314A39AF24AC /* Build configuration list for PBXNativeTarget "ShaniWidgets" */;
+			buildPhases = (
+				18B1999A8B6A3F8564DBD2A4 /* Sources */,
+				3AAE6D8B6CF3FB6817B4495D /* Frameworks */,
+				C1EA35906A5617B3FFF1DE22 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = ShaniWidgets;
+			productName = ShaniWidgets;
+			productReference = 78AB377208A65ABAEC07C97F /* ShaniWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -224,6 +320,9 @@
 			attributes = {
 				LastUpgradeCheck = 1210;
 				TargetAttributes = {
+					2011B397EEC537BE406D6774 = {
+						CreatedOnToolsVersion = 26.3;
+					};
 					00E356ED1AD99517003FC87E = {
 						CreatedOnToolsVersion = 6.2;
 						TestTargetID = 13B07F861A680F5B00A75B9A;
@@ -247,6 +346,7 @@
 			projectRoot = "";
 			targets = (
 				13B07F861A680F5B00A75B9A /* shaniDms22 */,
+				2011B397EEC537BE406D6774 /* ShaniWidgets */,
 				00E356ED1AD99517003FC87E /* shaniDms22Tests */,
 			);
 		};
@@ -271,6 +371,14 @@
 				431D2B88292D75CA003F7C05 /* Fonts in Resources */,
 				E438BF9029840A89007101E6 /* Assets.xcassets in Resources */,
 				F781C5250A79263D29BB5DC4 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C1EA35906A5617B3FFF1DE22 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				46CA671689E41205B9F28540 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -410,7 +518,25 @@
 			buildActionMask = 2147483647;
 			files = (
 				13B07FBC1A68108700A75B9A /* AppDelegate.mm in Sources */,
+				F490D147195AA2550C22FA9C /* WidgetBridge.m in Sources */,
+				0E2D44CF6DE759946644D32A /* WidgetStorage.swift in Sources */,
+				552F1C784DC96F943D239152 /* WidgetData.swift in Sources */,
 				13B07FC11A68108700A75B9A /* main.m in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		18B1999A8B6A3F8564DBD2A4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A57BCA593F0DCC14F14A87E1 /* ShaniWidgets.swift in Sources */,
+				BCEE186C094053CB1E27BC78 /* WidgetData.swift in Sources */,
+				1FD2B45313D33227EE7517E6 /* WidgetRefresh.swift in Sources */,
+				D16F94934925F715F3236BB9 /* WidgetStyle.swift in Sources */,
+				0520A0FAB84B83C8092E8B35 /* GraphWidget.swift in Sources */,
+				CFE95428086A2FA126489E46 /* SummaryWidget.swift in Sources */,
+				414A51FFE2DEDF4EAECA4DEF /* MealWidget.swift in Sources */,
+				F4F789C86735511CB5E87ADA /* WidgetStorage.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -421,6 +547,11 @@
 			isa = PBXTargetDependency;
 			target = 13B07F861A680F5B00A75B9A /* shaniDms22 */;
 			targetProxy = 00E356F41AD99517003FC87E /* PBXContainerItemProxy */;
+		};
+		363DEBCF7C9A27E4DA68B6B8 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2011B397EEC537BE406D6774 /* ShaniWidgets */;
+			targetProxy = D047D054DBFCF9700BE15995 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -739,6 +870,57 @@
 			};
 			name = Release;
 		};
+		0D2DE5B9DB6336E766ED7548 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ShaniWidgets/ShaniWidgets.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 62;
+				DEVELOPMENT_TEAM = 8KHU9V3DTQ;
+				INFOPLIST_FILE = ShaniWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shanidms22.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				VERSIONING_SYSTEM = "apple-generic";
+			};
+			name = Debug;
+		};
+		332A09AC9636D0B822E989C7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = ShaniWidgets/ShaniWidgets.entitlements;
+				CODE_SIGN_IDENTITY = "Apple Distribution";
+				CODE_SIGN_STYLE = Manual;
+				CURRENT_PROJECT_VERSION = 62;
+				DEVELOPMENT_TEAM = 8KHU9V3DTQ;
+				INFOPLIST_FILE = ShaniWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.shanidms22.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				VERSIONING_SYSTEM = "apple-generic";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -765,6 +947,15 @@
 			buildConfigurations = (
 				83CBBA201A601CBA00E9B192 /* Debug */,
 				83CBBA211A601CBA00E9B192 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		F32501669E48314A39AF24AC /* Build configuration list for PBXNativeTarget "ShaniWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0D2DE5B9DB6336E766ED7548 /* Debug */,
+				332A09AC9636D0B822E989C7 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

@@ -1,3 +1,4 @@
+import {clearIOSWidgetSource, configureIOSWidgetSource} from '../platform/native/widgets/iosWidgetSource';
 import {normalizeNightscoutAccessToken} from 'app/services/nightscoutTokenPermissions';
 import React, {
   createContext,
@@ -43,9 +44,11 @@ const configureNightscoutInstance = (config: NightscoutAxiosConfig) => {
   if (!config.accessToken && !config.apiSecretSha1) {
     // A missing secure credential must not fall back to a publicly readable source.
     clearNightscoutInstance();
+    clearIOSWidgetSource();
     return;
   }
   configureNightscoutTransport(config);
+  configureIOSWidgetSource(config);
 };
 
 export type NightscoutConfigContextValue = {
@@ -159,6 +162,8 @@ export const NightscoutConfigProvider = ({
     ownerUserIdRef.current = ownerUserId;
   }, [ownerUserId]);
 
+  useEffect(() => clearIOSWidgetSource, []);
+
   useEffect(() => {
     const unsubscribe = authSession.subscribe(userId => {
       const nextOwnerUserId = userId?.trim() || null;
@@ -175,6 +180,7 @@ export const NightscoutConfigProvider = ({
       setIsLoaded(false);
       setPendingLegacyProfileCount(0);
       clearNightscoutInstance();
+      clearIOSWidgetSource();
       configureAndroidWidgetBackgroundSync({enabled: false});
       setOwnerUserId(nextOwnerUserId);
     });
@@ -189,6 +195,7 @@ export const NightscoutConfigProvider = ({
       ownerSessionRevisionRef.current === ownerSessionRevision;
 
     const load = async () => {
+      let sourceResolved = false;
       try {
         const {profiles: storedProfiles, activeProfileId: storedActiveId} =
           await loadNightscoutProfiles(ownerUserId);
@@ -225,8 +232,11 @@ export const NightscoutConfigProvider = ({
             });
           }
         } else {
+          clearIOSWidgetSource();
           configureAndroidWidgetBackgroundSync({enabled: false});
         }
+
+        sourceResolved = true;
 
         // Persist repaired active ID if needed.
         if (storedProfiles.length > 0 && resolvedActiveId !== storedActiveId) {
@@ -246,7 +256,9 @@ export const NightscoutConfigProvider = ({
         // no local profile may still have a valid vault connection created by
         // another device. `activate()` retries only a durable explicit intent.
       } catch {
-        // Best-effort: keep empty.
+        if (!sourceResolved && isCurrentSession()) {
+          clearIOSWidgetSource();
+        }
       } finally {
         if (isCurrentSession()) {
           setIsLoaded(true);
@@ -552,6 +564,7 @@ export const NightscoutConfigProvider = ({
           }
         } else {
           clearNightscoutInstance();
+          clearIOSWidgetSource();
           configureAndroidWidgetBackgroundSync({enabled: false});
         }
 

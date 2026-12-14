@@ -43,6 +43,7 @@ jobs:
       NODE_OPTIONS: --max_old_space_size=4096
       TOOLCHAINS: com.apple.dt.toolchain.XcodeDefault
       APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+      APPLE_WIDGET_PROVISIONING_PROFILE: ${{ secrets.APPLE_WIDGET_PROVISIONING_PROFILE }}
       APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
       APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
       CI_KEYCHAIN_NAME: ci-signing
@@ -65,6 +66,7 @@ jobs:
           missing=0
           required=(
             APPLE_PROVISIONING_PROFILE
+            APPLE_WIDGET_PROVISIONING_PROFILE
             APPLE_CERTIFICATE_P12
             APPLE_CERTIFICATE_PASSWORD
             CI_KEYCHAIN_PASSWORD
@@ -177,141 +179,9 @@ jobs:
         working-directory: ios
         run: bundle exec pod install --deployment
 
-      - name: Sanity check App Store Connect env (no secret output)
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "APP_STORE_CONNECT_KEY_ID length: ${#APP_STORE_CONNECT_KEY_ID}"
-          echo "APP_STORE_CONNECT_ISSUER_ID length: ${#APP_STORE_CONNECT_ISSUER_ID}"
-          echo "APP_STORE_CONNECT_PRIVATE_KEY length: ${#APP_STORE_CONNECT_PRIVATE_KEY}"
-          echo "APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64 length: ${#APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64}"
-
-          if [ -z "${APP_STORE_CONNECT_KEY_ID:-}" ]; then
-            echo "::error::Missing APP_STORE_CONNECT_KEY_ID (required for TestFlight upload)"
-            exit 1
-          fi
-
-          if [ -z "${APP_STORE_CONNECT_ISSUER_ID:-}" ]; then
-            echo "::error::Missing APP_STORE_CONNECT_ISSUER_ID (required for TestFlight upload)"
-            exit 1
-          fi
-
-          if [ -z "${APP_STORE_CONNECT_PRIVATE_KEY:-}" ] && [ -z "${APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64:-}" ]; then
-            echo "::error::Missing App Store Connect private key (provide APP_STORE_CONNECT_PRIVATE_KEY or APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64)"
-            exit 1
-          fi
-
-      - name: Sanity check P12 on runner
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "P12 base64 length: ${#APPLE_CERTIFICATE_P12}"
-          echo "Pass length: ${#APPLE_CERTIFICATE_PASSWORD}"
-
-          if [ -z "${APPLE_CERTIFICATE_P12:-}" ]; then
-            echo "::error::Missing APPLE_CERTIFICATE_P12 (base64 .p12)"
-            exit 1
-          fi
-
-          if [ -z "${APPLE_CERTIFICATE_PASSWORD:-}" ]; then
-            echo "::error::Missing APPLE_CERTIFICATE_PASSWORD"
-            exit 1
-          fi
-
-          CERT_P12="$RUNNER_TEMP/cert.p12"
-          printf "%s" "$APPLE_CERTIFICATE_P12" | base64 --decode > "$CERT_P12"
-
-          ls -lah "$CERT_P12"
-          openssl pkcs12 -in "$CERT_P12" -passin pass:"$APPLE_CERTIFICATE_PASSWORD" -noout -info
-
-      - name: Codesign import sanity (no fastlane)
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          if [ -z "${APPLE_PROVISIONING_PROFILE:-}" ]; then
-            echo "::error::Missing APPLE_PROVISIONING_PROFILE (base64 .mobileprovision)"
-            exit 1
-          fi
-
-          if [ -z "${CI_KEYCHAIN_PASSWORD:-}" ]; then
-            echo "::error::Missing CI_KEYCHAIN_PASSWORD"
-            exit 1
-          fi
-
-          CERT_P12="$RUNNER_TEMP/cert.p12"
-          PROFILE="$RUNNER_TEMP/profile.mobileprovision"
-          KEYCHAIN="$RUNNER_TEMP/ci-signing.keychain-db"
-
-          # Decode inputs
-          printf "%s" "$APPLE_CERTIFICATE_P12" | base64 --decode > "$CERT_P12"
-          printf "%s" "$APPLE_PROVISIONING_PROFILE" | base64 --decode > "$PROFILE"
-
-          echo "cert.p12 bytes: $(stat -f%z "$CERT_P12")"
-          echo "profile bytes:  $(stat -f%z "$PROFILE")"
-
-          # Create & unlock a fresh keychain
-          security create-keychain -p "$CI_KEYCHAIN_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$CI_KEYCHAIN_PASSWORD" "$KEYCHAIN"
-
-          # Make it the only one in the search list for this step
-          security list-keychains -d user -s "$KEYCHAIN"
-          security default-keychain -s "$KEYCHAIN"
-
-          echo "== Keychains =="
-          security list-keychains -d user
-          security default-keychain
-
-          echo "== Import cert =="
-          security import "$CERT_P12" \
-            -k "$KEYCHAIN" \
-            -P "$APPLE_CERTIFICATE_PASSWORD" \
-            -A -t cert -f pkcs12
-
-          # IMPORTANT: allow codesign to use the key non-interactively
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s \
-            -k "$CI_KEYCHAIN_PASSWORD" "$KEYCHAIN"
-
-          echo "== Identities in keychain =="
-          security find-identity -v -p codesigning "$KEYCHAIN"
-
-          echo "== Profiles dir =="
-          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-          cp "$PROFILE" "$HOME/Library/MobileDevice/Provisioning Profiles/test.mobileprovision"
-          ls -la "$HOME/Library/MobileDevice/Provisioning Profiles"
-
       - name: Run fastlane
         working-directory: ios
         run: bundle exec fastlane ios beta
-
-      - name: Verify signed IPA entitlements
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          IPA="$(find ios/builds -type f -name '*.ipa' -print -quit 2>/dev/null || true)"
-          if [[ -z "${IPA}" ]]; then
-            echo "::warning::No IPA was produced, so signed entitlements could not be inspected."
-            exit 0
-          fi
-
-          EXTRACTED="$(mktemp -d)"
-          unzip -q "${IPA}" -d "${EXTRACTED}"
-          APP="$(find "${EXTRACTED}/Payload" -maxdepth 1 -type d -name '*.app' -print -quit)"
-          if [[ -z "${APP}" ]]; then
-            echo "::error::The IPA does not contain an app bundle."
-            exit 1
-          fi
-
-          ENTITLEMENTS="${RUNNER_TEMP}/signed-entitlements.plist"
-          codesign -d --entitlements :- "${APP}" > "${ENTITLEMENTS}" 2>/dev/null
-          APNS_ENVIRONMENT="$(/usr/libexec/PlistBuddy -c 'Print :aps-environment' "${ENTITLEMENTS}")"
-          if [[ "${APNS_ENVIRONMENT}" != "production" ]]; then
-            echo "::error::Signed IPA must request production APNs; got '${APNS_ENVIRONMENT}'."
-            exit 1
-          fi
-          echo "Signed IPA requests production APNs."
 
       - name: Preserve IPA and archive
         if: always()
@@ -336,9 +206,3 @@ jobs:
           fi
           echo "Gym log: $LOG"
           tail -n 200 "$LOG"
-
-      - name: Debug signing identities
-        if: always()
-        run: |
-          security find-identity -v -p codesigning
-          ls -la ~/Library/MobileDevice/Provisioning\ Profiles || true

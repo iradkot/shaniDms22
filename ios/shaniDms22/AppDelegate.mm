@@ -1,4 +1,5 @@
 #import "AppDelegate.h"
+#import "WidgetBridge.h"
 
 #import <FirebaseCore/FirebaseCore.h>
 #import <React/RCTBundleURLProvider.h>
@@ -44,7 +45,19 @@ RCT_EXPORT_MODULE();
   self.moduleName = @"shaniDms22";
   self.initialProps = @{};
 
+  NSURL *launchURL = launchOptions[UIApplicationLaunchOptionsURLKey];
+  if (launchURL) {
+    [ShaniWidgetLinks handleURL:launchURL];
+  }
+
   return [super application:application didFinishLaunchingWithOptions:launchOptions];
+}
+
+- (BOOL)application:(UIApplication *)application
+            openURL:(NSURL *)url
+            options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options
+{
+  return [ShaniWidgetLinks handleURL:url];
 }
 
 - (NSURL *)sourceURLForBridge:(RCTBridge *)bridge

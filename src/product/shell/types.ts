@@ -4,6 +4,7 @@ import type {
   ResolvedDestinationTarget,
   StoredDestinationTarget,
 } from '../destinations';
+import type {MealShortcut} from '../meals/mealShortcut';
 
 /**
  * The complete persisted Product Shell preference shape.
@@ -82,6 +83,8 @@ export interface DestinationRequest {
 export interface ProductNavigationIntent {
   readonly id: string;
   readonly request: DestinationRequest;
+  /** A one-shot editable draft. Kept out of shell history and preferences. */
+  readonly mealShortcut?: MealShortcut;
 }
 
 export interface ShellDestinationRoute {

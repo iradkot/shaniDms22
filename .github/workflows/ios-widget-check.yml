@@ -1,0 +1,51 @@
+name: iPhone widgets
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ios-widget-check.yml'
+      - 'ios/ShaniWidgets/**'
+      - 'ios/shaniDms22/Widget*'
+      - 'ios/shaniDms22.xcodeproj/**'
+      - 'ios/fastlane/Fastfile'
+      - 'scripts/ios-widgets/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-widgets-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.3'
+      - name: Check signing script syntax
+        run: ruby -c ios/fastlane/Fastfile
+      - name: Compile WidgetKit extension for iPhone Simulator
+        run: |
+          # Xcode resolves the containing app's base configurations even when
+          # building only the extension. The widget target itself has no Pods.
+          config="ios/Pods/Target Support Files/Pods-shaniDms22"
+          mkdir -p "$config"
+          touch "$config"/Pods-shaniDms22.{debug,release}.xcconfig
+          xcodebuild -quiet -project ios/shaniDms22.xcodeproj -target ShaniWidgets \
+            -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO \
+            ARCHS="$(uname -m)" SYMROOT="$RUNNER_TEMP/widget-build" build
+      - name: Verify widget data and render SwiftUI previews with synthetic data
+        run: bash scripts/ios-widgets/check.sh "$RUNNER_TEMP/widget-previews"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: widget-previews
+          path: ${{ runner.temp }}/widget-previews/*.png
+          if-no-files-found: error
+          retention-days: 7

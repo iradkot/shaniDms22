@@ -450,7 +450,18 @@ export const ProductExperience = ({
     );
   };
 
+  const [mealShortcut, setMealShortcut] =
+    useState<ProductNavigationIntent['mealShortcut']>();
+  // A cold launch can reach Meals before its journal opens. Offer the draft
+  // once to the ready view, or discard it if the user navigates elsewhere.
+  useEffect(() => {
+    if (mealShortcut && journalWorkspace) {
+      setMealShortcut(undefined);
+    }
+  }, [journalWorkspace, mealShortcut]);
+
   const dispatchProductAction = (action: ProductShellAction) => {
+    setMealShortcut(undefined);
     // Customisation is rendered in the Hub slot rather than as a Shell route.
     // Every Shell control must still leave it, especially the always-available
     // Hub control promised by the navigation model.
@@ -507,6 +518,7 @@ export const ProductExperience = ({
       setDayIntentId(navigationIntent.id);
     }
     openDestinationRequestRef.current(navigationIntent.request);
+    setMealShortcut(navigationIntent.mealShortcut);
     onNavigationIntentConsumed?.(navigationIntent.id);
   }, [navigationIntent, onNavigationIntentConsumed]);
 
@@ -602,6 +614,7 @@ export const ProductExperience = ({
                   setCustomizingStage('relationship'),
               }),
           ...(journalWorkspace === undefined ? {} : {journalWorkspace}),
+          ...(mealShortcut === undefined ? {} : {mealShortcut}),
           ...(mealImagesRuntime === undefined ? {} : {mealImagesRuntime}),
           ...(onOpenLegacy === undefined
             ? {}

@@ -37,6 +37,82 @@ test('debug and release builds request the correct APNs environment', async () =
   assert.match(releaseEntitlements, /<string>production<\/string>/);
 });
 
+test('iOS embeds the WidgetKit extension and shares storage and snapshot types', async () => {
+  const [project, appInfo, widgetInfo, ...entitlements] = await Promise.all([
+    read('ios/shaniDms22.xcodeproj/project.pbxproj'),
+    read('ios/shaniDms22/Info.plist'),
+    read('ios/ShaniWidgets/Info.plist'),
+    read('ios/shaniDms22/shaniDms22Debug.entitlements'),
+    read('ios/shaniDms22/shaniDms22Release.entitlements'),
+    read('ios/ShaniWidgets/ShaniWidgets.entitlements'),
+  ]);
+
+  assert.match(appInfo, /<string>shanidms22<\/string>/);
+  assert.match(widgetInfo, /<string>com\.apple\.widgetkit-extension<\/string>/);
+  for (const file of entitlements) {
+    assert.match(
+      file,
+      /<key>com\.apple\.security\.application-groups<\/key>\s*<array>\s*<string>group\.com\.shanidms22\.widgets<\/string>/,
+    );
+  }
+  assert.doesNotMatch(entitlements.at(-1), /aps-environment/);
+  assert.equal(
+    project.match(/IPHONEOS_DEPLOYMENT_TARGET = 17\.0;/g)?.length,
+    2,
+  );
+  assert.equal(
+    project.match(/PRODUCT_BUNDLE_IDENTIFIER = com\.shanidms22\.widgets;/g)
+      ?.length,
+    2,
+  );
+  assert.match(project, /ShaniWidgets\.appex in Embed App Extensions \*\//);
+  assert.match(project, /target = \w+ \/\* ShaniWidgets \*\/;/);
+
+  const sources = Array.from(
+    project.matchAll(/isa = PBXSourcesBuildPhase;[^}]*files = \(([^)]*)\);/g),
+    match => match[1],
+  );
+  const app = sources.find(files => files.includes('AppDelegate.mm'));
+  const extension = sources.find(files => files.includes('ShaniWidgets.swift'));
+  assert.match(app, /WidgetBridge\.m in Sources/);
+  for (const target of [app, extension]) {
+    assert.match(target, /WidgetStorage\.swift in Sources/);
+    assert.match(target, /WidgetData\.swift in Sources/);
+  }
+  assert.doesNotMatch(extension, /WidgetBridge\.m|AppDelegate\.mm/);
+  for (const file of ['GraphWidget', 'SummaryWidget', 'MealWidget']) {
+    assert.ok(extension.includes(`${file}.swift in Sources`));
+  }
+});
+
+test('iOS requires independent app and widget distribution profiles', async () => {
+  const workflow = await read('.github/workflows/ios-beta.yml');
+  const fastfile = await read('ios/fastlane/Fastfile');
+
+  for (const name of [
+    'APPLE_PROVISIONING_PROFILE',
+    'APPLE_WIDGET_PROVISIONING_PROFILE',
+  ]) {
+    assert.ok(workflow.includes(`${name}: \${{ secrets.${name} }}`));
+    assert.ok(workflow.split('required=(')[1].split(')')[0].includes(name));
+    assert.ok(fastfile.includes(`"${name}"`));
+  }
+  assert.match(fastfile, /profiles\[bundle_id\] = profile\["Name"\]/);
+  assert.match(fastfile, /provisioningProfiles: profiles/);
+  assert.doesNotMatch(fastfile, /FL_EXPECTED_PROFILE_NAME|sh\("security cms/);
+});
+
+test('the beta lane checks the exported app and widget before uploading that IPA', async () => {
+  const fastfile = await read('ios/fastlane/Fastfile');
+  assert.match(fastfile, /File\.join\(app, "PlugIns", "ShaniWidgets\.appex"\)/);
+  assert.match(fastfile, /entitlements\["com\.apple\.security\.application-groups"\]/);
+  assert.match(fastfile, /entitlements\["aps-environment"\] != "production"/);
+  assert.match(
+    fastfile,
+    /ipa_path = build_app\([\s\S]*verify_signed_ipa!\(ipa_path\)[\s\S]*upload_to_testflight\(\s*ipa: ipa_path,/,
+  );
+});
+
 test('iOS CI verifies cheaply first, uses a fixed lane, and preserves build output', async () => {
   const workflow = await read('.github/workflows/ios-beta.yml');
 
@@ -46,7 +122,6 @@ test('iOS CI verifies cheaply first, uses a fixed lane, and preserves build outp
   assert.doesNotMatch(workflow, /github\.event\.inputs\.lane/);
   assert.match(workflow, /uses: actions\/upload-artifact@v4/);
   assert.match(workflow, /if: always\(\)/);
-  assert.match(workflow, /Verify signed IPA entitlements/);
   assert.match(workflow, /Missing required GitHub Secret/);
   assert.match(workflow, /bundle exec pod install --deployment/);
   assert.match(
