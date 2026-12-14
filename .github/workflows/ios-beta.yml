@@ -1,15 +1,85 @@
 name: iOS Beta Deployment
 
 on:
-  workflow_dispatch:
+  push:
+    branches: ['release/testflight-5ffa5b4cd8']
 
 jobs:
+  signing-preflight:
+    if: github.event.before == '5ffa5b4cd899e5fb0b6394645eb1ae7c726c1b41' && github.repository == 'iradkot/shaniDms22'
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 4
+    steps:
+      - name: Check only ShaniDMS signing capabilities and distribution profile availability
+        env:
+          APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+          APPLE_WIDGET_PROVISIONING_PROFILE: ${{ secrets.APPLE_WIDGET_PROVISIONING_PROFILE }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64: ${{ secrets.APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64 }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64,os,plistlib,subprocess
+          for key in ['APPLE_PROVISIONING_PROFILE','APPLE_WIDGET_PROVISIONING_PROFILE']:
+              env = os.environ.get(key)
+              if not env:
+                  print(key, 'absent')
+                  continue
+              try:
+                  profile = plistlib.loads(subprocess.run(['openssl','cms','-verify','-noverify','-inform','DER'],input=base64.b64decode(env),capture_output=True,check=True).stdout)
+                  ent = profile['Entitlements']
+                  groups = ent.get('com.apple.security.application-groups',[])
+                  print(key,'App Groups enabled:',bool(groups),'matching widget group:', 'group.com.shanidms22.widgets' in groups,'production push:', ent.get('aps-environment') == 'production')
+              except Exception:
+                  print(key,'could not validate CMS')
+          PY
+          node <<'NODE'
+          const crypto = require('node:crypto')
+          const env = process.env
+          const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+          async function check() {
+            const secret = env.APP_STORE_CONNECT_PRIVATE_KEY
+              ? Buffer.from(env.APP_STORE_CONNECT_PRIVATE_KEY,'base64')
+              : env.APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64
+            const now = Math.floor(Date.now()/1000)
+            const payload = encode({alg:'ES256',kid:env.APP_STORE_CONNECT_KEY_ID,typ:'JWT'}) + '.' +
+              encode({iss:env.APP_STORE_CONNECT_ISSUER_ID,iat:now-5,exp:now+180,aud:'appstoreconnect-v1'})
+            const sig = crypto.sign('sha256',Buffer.from(payload),{key:secret,dsaEncoding:'ieee-p1363'}).toString('base64url')
+            const headers = {Authorization:'Bearer '+payload+'.'+sig}
+            for (const id of ['com.shanidms22','com.shanidms22.widgets']) {
+              const address = new URL('https://api.appstoreconnect.apple.com/v1/bundleIds')
+              address.searchParams.set('filter[identifier]',id)
+              address.searchParams.set('include','bundleIdCapabilities')
+              const res = await fetch(address,{headers,redirect:'error'})
+              if(!res.ok){console.log(id,'Apple capabilities check HTTP',res.status); continue}
+              const data = await res.json()
+              const item = data.data.find(v=>v.attributes.identifier===id)
+              if(!item){console.log(id,'not registered'); continue}
+              console.log(id,'registered; App Groups enabled:',(data.included||[]).some(c=>c.attributes.capabilityType==='APP_GROUPS'))
+              const profiles = new URL('https://api.appstoreconnect.apple.com/v1/bundleIds/'+encodeURIComponent(item.id)+'/profiles')
+              profiles.searchParams.set('fields[profiles]','profileType,profileState')
+              const r=await fetch(profiles,{headers,redirect:'error'})
+              if(!r.ok){console.log(id,'profiles check HTTP',r.status);continue}
+              const p=await r.json()
+              console.log(id,'has active App Store profile:',p.data.some(v=>v.attributes.profileType==='IOS_APP_STORE'&&v.attributes.profileState==='ACTIVE'))
+            }
+          }
+          check().catch(()=>{console.error('No signing metadata available');process.exitCode=1})
+          NODE
+
   verify:
+    if: github.event.before == '5ffa5b4cd899e5fb0b6394645eb1ae7c726c1b41' && github.repository == 'iradkot/shaniDms22'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: 5ffa5b4cd899e5fb0b6394645eb1ae7c726c1b41
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -58,6 +128,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: 5ffa5b4cd899e5fb0b6394645eb1ae7c726c1b41
+          persist-credentials: false
 
       - name: Validate required GitHub Secrets
         shell: bash
@@ -174,6 +247,39 @@ jobs:
             echo "::error::ASC token FAILED (HTTP ${STATUS}). See Apple response body above for exact reason."
             exit 1
           fi
+
+      - name: Cache the locked podspecs from the official CocoaPods Specs repository
+        working-directory: ios
+        run: |
+          bundle exec ruby <<'RUBY'
+          require 'cocoapods'
+          require 'digest'
+          require 'open3'
+          lock = Pod::Lockfile.from_file(Pathname.new('Podfile.lock'))
+          root = Pod::Config.instance.repos_dir.join('trunk')
+          root.mkpath
+          index = 'https://raw.githubusercontent.com/CocoaPods/Specs/af9844056036df213f8f6acdb1f7a265f250fbfc'
+          download = lambda do |path, hash, expected|
+            data, status = Open3.capture2('curl', '--fail', '--silent', '--show-error', '--retry', '3',
+                                           '--max-time', '60', '--proto', '=https', "#{index}/#{path}")
+            abort "Missing or changed CocoaPods metadata: #{path}" unless status.success? && hash.hexdigest(data) == expected
+            target = root.join(path)
+            target.dirname.mkpath
+            target.binwrite(data)
+          end
+          download.call('CocoaPods-version.yml', Digest::SHA256, 'fd6f0d369653bdceec04e540369f4026b00cc3193ccc7caaf76b1cf5e40625b1')
+          pods = lock.pods_by_spec_repo.fetch('trunk')
+          index_rows = Hash.new { |h, k| h[k] = [] }
+          pods.each do |name|
+            version = lock.version(name).to_s
+            shard = Digest::MD5.hexdigest(name).chars.take(3)
+            download.call("Specs/#{shard.join('/')}/#{name}/#{version}/#{name}.podspec.json", Digest::SHA1, lock.checksum(name))
+            index_rows[shard.join('_')] << "#{name}/#{version}"
+          end
+          index_rows.each { |shard, rows| root.join("all_pods_versions_#{shard}.txt").write(rows.join("\n") + "\n") }
+          root.join('.url').write('https://cdn.cocoapods.org/')
+          puts "Verified #{pods.length} podspecs against Podfile.lock"
+          RUBY
 
       - name: Install locked CocoaPods dependencies
         working-directory: ios
