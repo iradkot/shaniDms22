@@ -1,57 +1,207 @@
-name: Check TestFlight processing status
+name: iOS Beta Deployment
+
 on:
-  push:
-    branches: ['release/testflight-5ffa5b4cd8']
-permissions:
-  contents: read
+  workflow_dispatch:
+
 jobs:
-  signing:
-    if: github.event.before == 'dfd1e8c0c1a53b61a29060369ee14d871119a36b' && github.repository == 'iradkot/shaniDms22'
-    runs-on: macos-15
-    timeout-minutes: 12
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          ref: c5ee04aa049aaa60a9dea03ce18142fc763726ac
-          persist-credentials: false
-      - uses: ruby/setup-ruby@v1
+          node-version: '22'
+          cache: 'yarn'
+
+      - name: Setup Java for Firebase emulators
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install JavaScript dependencies
+        run: yarn install --immutable
+
+      - name: Install backend dependencies
+        run: npm ci --prefix functions
+
+      - name: Verify app, web, backend, rules, and credential policy
+        run: yarn verify:all
+
+  beta:
+    needs: verify
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      NODE_OPTIONS: --max_old_space_size=4096
+      TOOLCHAINS: com.apple.dt.toolchain.XcodeDefault
+      APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+      APPLE_WIDGET_PROVISIONING_PROFILE: ${{ secrets.APPLE_WIDGET_PROVISIONING_PROFILE }}
+      APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      CI_KEYCHAIN_NAME: ci-signing
+      CI_KEYCHAIN_PASSWORD: ${{ secrets.CI_KEYCHAIN_PASSWORD }}
+      APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+      APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+      APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64: ${{ secrets.APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64 }}
+      SHANI_BACKEND_BASE_URL: ${{ vars.SHANI_BACKEND_BASE_URL }}
+      FIRESTORE_RULES_SCHEMA_VERSION: ${{ vars.FIRESTORE_RULES_SCHEMA_VERSION || '0' }}
+      SHANI_RELEASE_CHANNEL: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate required GitHub Secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          required=(
+            APPLE_PROVISIONING_PROFILE
+            APPLE_CERTIFICATE_P12
+            APPLE_CERTIFICATE_PASSWORD
+            CI_KEYCHAIN_PASSWORD
+            APP_STORE_CONNECT_KEY_ID
+            APP_STORE_CONNECT_ISSUER_ID
+          )
+
+          for name in "${required[@]}"; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing required GitHub Secret: ${name}"
+              missing=1
+            fi
+          done
+
+          if [[ -z "${APP_STORE_CONNECT_PRIVATE_KEY:-}" && -z "${APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64:-}" ]]; then
+            echo "::error::Missing required GitHub Secret: APP_STORE_CONNECT_PRIVATE_KEY (or APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64)"
+            missing=1
+          fi
+
+          if (( missing != 0 )); then
+            exit 1
+          fi
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'yarn'
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: '26.3'
+
+      - name: Enable Corepack (Yarn)
+        run: corepack enable
+
+      - name: Install JavaScript dependencies
+        run: yarn install --immutable
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.2'
           bundler-cache: true
           working-directory: ios
-      - name: Check latest ShaniDMS build metadata (read only)
-        working-directory: ios
-        env:
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
-          APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64: ${{ secrets.APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64 }}
+
+      - name: Use Xcode default toolchain
+        shell: bash
         run: |
-          bundle exec ruby <<'RUBY'
-          require 'spaceship'
-          require 'base64'
-          require 'net/http'
-          require 'json'
-          require 'uri'
-          raw = ENV.fetch('APP_STORE_CONNECT_PRIVATE_KEY').strip
-          raw = Base64.strict_encode64(ENV.fetch('APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64').strip) if raw.empty?
-          token = Spaceship::ConnectAPI::Token.create(
-            key_id: ENV.fetch('APP_STORE_CONNECT_KEY_ID'), issuer_id: ENV.fetch('APP_STORE_CONNECT_ISSUER_ID'),
-            key: raw.gsub(/\s+/,''), is_key_content_base64: true, duration: 600)
-          read = lambda do |path, query={}|
-            uri = URI("https://api.appstoreconnect.apple.com/v1/#{path}")
-            uri.query = URI.encode_www_form(query) unless query.empty?
-            reply = Net::HTTP.get_response(uri, {"Authorization"=>"Bearer #{token.text}"})
-            abort "Apple build status failed (HTTP #{reply.code})" unless reply.is_a?(Net::HTTPSuccess)
-            JSON.parse(reply.body).fetch("data")
-          end
-          builds = read.call("builds", {"filter[app]"=>"1672842012", "sort"=>"-uploadedDate", "limit"=>2})
-          builds.each do |build|
-            attrs = build.fetch("attributes")
-            id = build.fetch("id")
-            abort "Invalid build" unless id.match?(/\A[A-Fa-f0-9-]+\z/)
-            puts "Apple build number=#{attrs['version']} uploaded=#{attrs['uploadedDate']} processing=#{attrs['processingState']} expired=#{attrs['expired']}"
-            details = read.call("builds/#{id}/buildBetaDetail")
-            puts "TestFlight build #{attrs['version']} internal=#{details.dig('attributes','internalBuildState')} external=#{details.dig('attributes','externalBuildState')}" if details
-          end
-          RUBY
+          set -euo pipefail
+          echo "TOOLCHAINS=com.apple.dt.toolchain.XcodeDefault" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --find clang
+
+      - name: Preflight App Store Connect token
+        working-directory: ios
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Normalize key input: prefer base64 APP_STORE_CONNECT_PRIVATE_KEY, otherwise base64-encode PEM.
+          if [[ -n "${APP_STORE_CONNECT_PRIVATE_KEY:-}" ]]; then
+            SELECTED_KEY="${APP_STORE_CONNECT_PRIVATE_KEY}"
+            echo "Using APP_STORE_CONNECT_PRIVATE_KEY (base64)."
+          elif [[ -n "${APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64:-}" ]]; then
+            echo "Base64-encoding APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64 for App Store Connect token."
+            SELECTED_KEY="$(printf "%s" "${APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64}" | base64)"
+          else
+            echo "::error::Missing App Store Connect private key (provide APP_STORE_CONNECT_PRIVATE_KEY or APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64)."
+            exit 1
+          fi
+
+          # Mask and export a single line for this step and later steps.
+          SELECTED_KEY="$(printf "%s" "${SELECTED_KEY}" | tr -d '[:space:]')"
+          echo "::add-mask::${SELECTED_KEY}"
+          export APP_STORE_CONNECT_PRIVATE_KEY="${SELECTED_KEY}"
+          echo "APP_STORE_CONNECT_PRIVATE_KEY=${SELECTED_KEY}" >> "$GITHUB_ENV"
+
+          echo "Generating JWT via fastlane/spaceship..."
+          JWT="$(bundle exec ruby -e '
+          require "spaceship"
+          key_b64 = ENV.fetch("APP_STORE_CONNECT_PRIVATE_KEY").gsub(/\s+/, "")
+          t = Spaceship::ConnectAPI::Token.create(
+            key_id: ENV.fetch("APP_STORE_CONNECT_KEY_ID"),
+            issuer_id: ENV.fetch("APP_STORE_CONNECT_ISSUER_ID"),
+            key: key_b64,
+            is_key_content_base64: true,
+            duration: 600
+          )
+          puts t.text
+          ')" 
+
+          echo "Calling App Store Connect API..."
+          RESP_FILE="$(mktemp)"
+          STATUS="$(curl -s -o "${RESP_FILE}" -w "%{http_code}" \
+            -H "Authorization: Bearer ${JWT}" \
+            "https://api.appstoreconnect.apple.com/v1/apps?limit=1")"
+
+          if [[ "${STATUS}" == "200" ]]; then
+            echo "ASC token OK"
+          else
+            echo "ASC token FAILED (HTTP ${STATUS}). Apple response body:"
+            cat "${RESP_FILE}"
+            echo "::error::ASC token FAILED (HTTP ${STATUS}). See Apple response body above for exact reason."
+            exit 1
+          fi
+
+      - name: Install locked CocoaPods dependencies
+        working-directory: ios
+        run: bundle exec pod install --deployment
+
+      - name: Run fastlane
+        working-directory: ios
+        run: bundle exec fastlane ios beta
+
+      - name: Preserve IPA and archive
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shaniDms22-ios-beta-${{ github.run_number }}
+          path: |
+            ios/builds/**/*.ipa
+            ios/builds/**/*.xcarchive/**
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Dump gym log on failure
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          LOG=$(ls -t /Users/runner/Library/Logs/gym/*.log 2>/dev/null | head -n 1 || true)
+          if [ -z "$LOG" ]; then
+            echo "No gym logs found"
+            exit 0
+          fi
+          echo "Gym log: $LOG"
+          tail -n 200 "$LOG"
