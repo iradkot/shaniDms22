@@ -90,7 +90,73 @@ struct WidgetChecks: App {
         try check(SelectHoursIntent.selected == 2, "ignore invalid graph windows")
     }
 
+    private static func verifyEnvelope() throws {
+        let source = WidgetSource(baseUrl: "https://example.invalid/nightscout",
+                                  credential: "synthetic-widget-credential-for-simulator",
+                                  scope: "synthetic-widget-scope-for-simulator",
+                                  session: UUID().uuidString)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        var sample = try fixture("he", at: now)
+        for count in [37, 196, 240] {
+            // Exercise the full retention bound with reproducible clock jitter
+            // and non-constant glucose values, including the last reading.
+            let interval = 10_800_000 / (count - 1)
+            sample.history = (0..<count).map { index in
+                let distance = count - index - 1
+                let jitter = (distance * distance * 137) % 12_001
+                let ts = reading - Double(distance * interval + jitter)
+                let value = distance == 0 ? 149 : 40 + (distance * 79) % 360
+                return GlucosePoint(ts: ts, sgv: Double(value))
+            }
+            let envelope = WidgetEnvelope(source: source, id: UUID(), snapshot: sample)
+            let bytes = try envelope.serialized()
+            try check(!bytes.isEmpty && bytes.count <= 4096, "widget envelope size budget")
+            guard let decoded = WidgetEnvelope.decode(bytes) else { throw Failure.check("widget envelope decode") }
+            try check(decoded.id == envelope.id && decoded.source.matches(source) &&
+                      decoded.source.session == source.session, "widget source and record identity")
+            let expected = try encoder.encode(sample)
+            let actual = try encoder.encode(decoded.snapshot)
+            try check(expected == actual, "lossless widget snapshot including all measured points")
+            var otherInstall = envelope
+            otherInstall.installation = "prior-installation"
+            let old = try otherInstall.serialized()
+            try check(WidgetEnvelope.decode(old) == nil, "ignore previous installation")
+            let incomplete = Data(bytes.prefix(bytes.count / 2))
+            try check(WidgetEnvelope.decode(incomplete) == nil, "truncated widget envelope")
+        }
+        try check(WidgetEnvelope.decode(Data()) == nil &&
+                  WidgetEnvelope.decode(Data("invalid".utf8)) == nil, "malformed widget envelope")
+    }
+
+    private static func verifyKeychain() throws {
+        try check(WidgetStorage.clear(), "simulator Keychain entitlement")
+        defer { _ = WidgetStorage.clear() }
+        let sample = try fixture("en", at: now)
+        let data = try JSONEncoder().encode(sample)
+        let json = String(decoding: data, as: UTF8.self)
+        let site = "https://example.invalid/nightscout"
+        WidgetStorage.configure(site, credential: "synthetic", scope: "one", revision: 1)
+        WidgetStorage.publish(json, revision: 1)
+        guard let (first, source) = WidgetStorage.load(), source.scope == "one" else {
+            throw Failure.check("Keychain publish and read")
+        }
+        try check(WidgetStorage.replace(first, with: data), "extension update")
+        try check(!WidgetStorage.replace(first, with: data), "concurrent stale update")
+        WidgetStorage.configure(site, credential: "synthetic", scope: "two", revision: 2)
+        WidgetStorage.publish(json, revision: 1)
+        try check(WidgetStorage.load() == nil, "ignore previous account publisher")
+        WidgetStorage.publish(json, revision: 2)
+        guard let (second, newSource) = WidgetStorage.load(), newSource.scope == "two" else {
+            throw Failure.check("publish after profile change")
+        }
+        try check(WidgetStorage.clear() && !WidgetStorage.replace(second, with: data) &&
+                  WidgetStorage.load() == nil, "logout during refresh")
+    }
+
     private static func verify() throws {
+        try verifyEnvelope()
+        try verifyKeychain()
         let original = WidgetRecord(session: "first", payload: Data())
         let newer = WidgetRecord(session: "first", payload: Data())
         try check(original.canReplace(original, activeSession: "first"), "active refresh")

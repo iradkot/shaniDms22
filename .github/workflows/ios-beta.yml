@@ -66,7 +66,6 @@ jobs:
           missing=0
           required=(
             APPLE_PROVISIONING_PROFILE
-            APPLE_WIDGET_PROVISIONING_PROFILE
             APPLE_CERTIFICATE_P12
             APPLE_CERTIFICATE_PASSWORD
             CI_KEYCHAIN_PASSWORD
