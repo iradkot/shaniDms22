@@ -1,34 +1,63 @@
-name: Check iOS signing compatibility
+name: Prepare iOS widget distribution profile
 on:
   push:
     branches: ['release/testflight-5ffa5b4cd8']
+permissions:
+  contents: read
 jobs:
-  signing-preflight:
-    if: github.event.before == '006fd8530710329d0478291a6fb54a80053bef66'
-    runs-on: ubuntu-latest
-    permissions: {}
-    timeout-minutes: 4
+  signing:
+    if: github.event.before == '7be94b5d135348cf623f2178997e4bcccc3f7356' && github.repository == 'iradkot/shaniDms22'
+    runs-on: macos-15
+    timeout-minutes: 12
     steps:
-      - name: Verify existing signing profile supports sharing with the extension
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+          bundler-cache: true
+          working-directory: ios
+      - name: Prepare the matching widget distribution profile for this release
+        working-directory: ios
         env:
           APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64: ${{ secrets.APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64 }}
         run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import base64,os,plistlib,subprocess
-          for key in ['APPLE_PROVISIONING_PROFILE']:
-              env = os.environ.get(key)
-              if not env:
-                  print(key, 'absent')
-                  continue
-              try:
-                  profile = plistlib.loads(subprocess.run(['openssl','cms','-verify','-noverify','-inform','DER'],input=base64.b64decode(env),capture_output=True,check=True).stdout)
-                  ent = profile['Entitlements']
-                  grants=ent.get('keychain-access-groups',[])
-                  prefix=profile['ApplicationIdentifierPrefix'][0]+'.'
-                  print("Authorized widget keychain:", any(x in grants for x in [prefix+'*',prefix+'com.shanidms22.widgetdata']))
-                  print("One distribution certificate:",len(profile.get('DeveloperCertificates',[])) == 1)
-                  print("Correct app id:",ent.get("application-identifier") == prefix+'com.shanidms22')
-              except Exception:
-                  print(key,'could not validate CMS')
-          PY
+          bundle exec ruby <<'RUBY'
+          require 'tmpdir'
+          require 'plist'
+          require 'open3'
+          require_relative 'fastlane/widget_profile'
+          def inspect_profile(path, id)
+            xml, _, result = Open3.capture3('security','cms','-D','-i',path)
+            abort "Invalid profile format" unless result.success?
+            profile = Plist.parse_xml(xml)
+            ent = profile.fetch("Entitlements")
+            abort "Wrong team" unless Array(profile['TeamIdentifier']).include?("8KHU9V3DTQ")
+            prefix = profile.fetch('ApplicationIdentifierPrefix').first
+            abort "Mismatched target" unless ent['application-identifier'] == prefix+'.'+id
+            abort "Keychain sharing entitlement missing" unless Array(ent['keychain-access-groups']).any?{|g| [prefix+'.*',prefix+'.com.shanidms22.widgetdata'].include?(g)}
+            profile
+          end
+          Dir.mktmpdir do |dir|
+            app_path = File.join(dir,'app.mobileprovision')
+            File.binwrite(app_path, Base64.decode64(ENV.fetch('APPLE_PROVISIONING_PROFILE')))
+            app = inspect_profile(app_path, 'com.shanidms22')
+            raw = ENV.fetch('APP_STORE_CONNECT_PRIVATE_KEY').strip
+            raw = Base64.strict_encode64(ENV.fetch('APP_STORE_CONNECT_PRIVATE_NOT_ENCODED_TO_64').strip) if raw.empty?
+            token = Spaceship::ConnectAPI::Token.create(
+              key_id: ENV.fetch('APP_STORE_CONNECT_KEY_ID'), issuer_id: ENV.fetch('APP_STORE_CONNECT_ISSUER_ID'),
+              key: raw.gsub(/\s+/,''), is_key_content_base64: true, duration: 600)
+            path = File.join(dir,'widget.mobileprovision')
+            2.times do |attempt|
+              WidgetProfile.install!(app_profile: app, path: path, api_key: token)
+              widget = inspect_profile(path, 'com.shanidms22.widgets')
+              abort "Mismatched prefixes" unless widget['ApplicationIdentifierPrefix']==app['ApplicationIdentifierPrefix']
+              puts "Validated matching app and widget profiles, attempt #{attempt+1}"
+            end
+          end
+          RUBY
