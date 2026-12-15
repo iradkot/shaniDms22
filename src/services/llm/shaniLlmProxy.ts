@@ -413,6 +413,7 @@ export class ShaniLlmProxyProvider implements LlmProvider {
     if (
       decoded.version !== 1 ||
       decoded.provider !== this.provider ||
+      decoded.model !== request.model.trim() ||
       typeof decoded.content !== 'string' ||
       decoded.content.trim().length === 0
     ) {
@@ -618,8 +619,11 @@ export const testLlmConnection = async (
 };
 
 export const searchViaProxy = (model: string, expectedUserId?: string) =>
-  createChatSearch(model, (path, body, signal) =>
-    proxyRequest(path, body, {signal, timeoutMs: 85_000, expectedUserId}),
+  createChatSearch(
+    model,
+    (path, body, signal) =>
+      proxyRequest(path, body, {signal, timeoutMs: 85_000, expectedUserId}),
+    expectedUserId,
   );
 
 export const analyzeMealImageViaProxy = async (input: {

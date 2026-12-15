@@ -1212,7 +1212,92 @@ describe('personal chat across platforms', () => {
   const sources = [{title:'Example',url:'https://example.org/public'}];
   const question='What does this term mean?';
 
-  it('waits for a message, resumes a chat and removes its learned questions on deletion',async()=>{
+  it('does not learn a dismissed answer, and approved notes reach only the writer after a restart', async () => {
+    const {ports, chat, storage} = fixtures();
+    const workout = 'אני עושה פילאטיס בימי ראשון בערב';
+    const h = await mount({...ports, locale: 'he'});
+    const ask = async (target: typeof h, text: string, memoryQuote?: string) => {
+      chat.mockResolvedValueOnce(JSON.stringify({reads: [], memoryQuote})).mockResolvedValueOnce('הבנתי.');
+      await act(async () => target.runtime.sendQuestion!(text));
+    };
+    await ask(h, workout, 'User always swims');
+    expect(h.runtime.snapshot.memorySuggestion).toEqual({text: workout, category: 'routine'});
+    act(() => h.runtime.dismissMemorySuggestion!());
+    expect(h.runtime.snapshot.memorySuggestion).toBeUndefined();
+    act(() => h.runtime.openLanding());
+    await ask(h, 'מה זכור לך עליי?');
+    expect(userPayload(chat, 3).patientContext).toBe('');
+    expect(userPayload(chat, 3).conversation).toEqual([]);
+    await ask(h, workout + '. תבדוק את השבוע', workout);
+    const savedText = 'פילאטיס בערב בימי ראשון';
+    await act(async () => h.runtime.saveMemoryNote!({text: savedText, category: 'routine'}));
+    expect(h.runtime.snapshot.memorySuggestion).toBeUndefined();
+    expect(chat).toHaveBeenCalledTimes(6);
+    h.unmount();
+    const next = await mount({...ports, locale: 'he'});
+    expect(next.runtime.snapshot.patientMemory?.notes?.[0]?.text).toBe(savedText);
+    await ask(next, 'מה זכור לך עליי?');
+    expect(JSON.stringify(userPayload(chat, 6))).not.toContain('פילאטיס');
+    const writer = userPayload(chat, 7);
+    expect(JSON.parse(writer.patientContext).notes[0]).toMatchObject({text: savedText, needsConfirmation: false});
+    expect(writer.patientContext).not.toContain(workout);
+    expect(next.runtime.snapshot.visibleContext).not.toContain(savedText);
+    expect(JSON.stringify(next.runtime.snapshot.transcript)).not.toContain(savedText);
+    expect([...storage.values.entries()].filter(([key]) => key.startsWith('shani.ai.recommendations')).every(([,raw]) => !raw.includes(savedText))).toBe(true);
+    await ask(next, 'אני כבר לא עושה פילאטיס');
+    const id = next.runtime.snapshot.patientMemory!.notes![0]!.id;
+    expect(next.runtime.snapshot.memorySuggestion?.replacesId).toBe(id);
+    expect(next.runtime.snapshot.patientMemory?.notes?.[0]?.text).toBe(savedText);
+    await act(async () => next.runtime.saveMemoryNote!({id, text:'אני כבר לא עושה פילאטיס', category:'routine'}));
+    expect(next.runtime.snapshot.patientMemory?.notes).toHaveLength(1);
+    await act(async () => next.runtime.clearHistory());
+    expect(next.runtime.snapshot.patientMemory?.notes?.[0]?.text).toBe('אני כבר לא עושה פילאטיס');
+    await act(async () => next.runtime.deleteMemoryNote!(id));
+    expect(next.runtime.snapshot.patientMemory?.notes ?? []).toEqual([]);
+  });
+
+  it('honors opt-out, restores notes only when enabled and rejects stale memory actions across accounts', async () => {
+    const {ports, chat} = fixtures();
+    const h = await mount(ports);
+    const note = {text:'I work night shifts', category:'routine' as const};
+    await act(async () => h.runtime.saveMemoryNote!(note));
+    const stale = h.runtime;
+    await h.update({...ports,scopeId:'other'});
+    expect(h.runtime.snapshot.patientMemory?.notes).toBeUndefined();
+    await expect(stale.saveMemoryNote!(note)).rejects.toThrow();
+    await h.update(ports);
+    await expect(stale.clearPatientMemory!()).rejects.toThrow();
+    expect(h.runtime.snapshot.patientMemory?.notes?.[0]?.text).toBe(note.text);
+    await act(async () => h.runtime.savePatientMemory!({enabled:false,instructions:''}));
+    chat.mockResolvedValueOnce(JSON.stringify({reads:[],memoryQuote:'I do Pilates'})).mockResolvedValueOnce('Okay.');
+    await act(async () => h.runtime.sendQuestion!('I do Pilates'));
+    expect(h.runtime.snapshot.memorySuggestion).toBeUndefined();
+    expect(userPayload(chat,1).patientContext).toBe('');
+    await expect(h.runtime.saveMemoryNote!(note)).rejects.toThrow();
+    await act(async () => h.runtime.savePatientMemory!({enabled:true,instructions:''}));
+    expect(h.runtime.snapshot.patientMemory?.notes?.[0]?.text).toBe(note.text);
+    await act(async () => h.runtime.clearPatientMemory!());
+    expect(h.runtime.snapshot.history).toHaveLength(1);
+    const second = await mount(ports);
+    expect(second.runtime.snapshot.patientMemory?.notes ?? []).toEqual([]);
+  });
+
+  it('keeps chats usable if native notes cannot be read or written and exposes no vault errors', async () => {
+    const {ports, chat} = fixtures();
+    const noteVault = {read: jest.fn().mockRejectedValue(new Error('sensitive device error')), write:jest.fn()};
+    const h = await mount({...ports,noteVault,accountScope:{productUserId:'user-a',workspaceId:'space-a'}});
+    chat.mockResolvedValueOnce(plan).mockResolvedValueOnce('Hello.');
+    await act(async () => h.runtime.sendQuestion!('Hello'));
+    expect(userPayload(chat,1).patientContext).toBe('');
+    expect(h.runtime.snapshot.messages[1]?.content).toBe('Hello.');
+    expect(h.runtime.snapshot.memoryError).toMatch(/Memory/);
+    expect(h.runtime.snapshot.memoryError).not.toContain('sensitive');
+    await act(async () => h.runtime.clearPatientMemory!());
+    expect(noteVault.write).toHaveBeenCalledWith(expect.anything(), []);
+    expect(h.runtime.snapshot.memoryError).toBeUndefined();
+  });
+
+  it('resumes and deletes chat history without indexing personal questions for cross-thread reuse',async()=>{
     const {ports,chat,loadEvidence}=fixtures();
     const h=await mount(ports);
     expect(h.runtime.snapshot.personalChat).toBe(true);
@@ -1222,7 +1307,7 @@ describe('personal chat across platforms', () => {
     await act(async()=>h.runtime.send());
     const id=h.runtime.snapshot.history[0]!.id;
     expect(h.runtime.snapshot.messages[0]?.content).toBe(question);
-    expect(h.runtime.snapshot.patientMemory?.questionCount).toBe(1);
+    expect(h.runtime.snapshot.patientMemory?.questionCount).toBe(0);
     act(()=>h.runtime.openLanding());
     await act(async()=>h.runtime.resumeConversation(id));
     expect(h.runtime.snapshot.personalChat).toBe(true);

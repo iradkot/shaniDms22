@@ -14,6 +14,7 @@ import {
   type AiRecommendationFeedback,
   type AiRecommendationRequest,
   type AiLocale,
+  type AiMemorySuggestion,
 } from '../../modules/ai';
 import {guardAssistantOutput} from '../../services/aiAnalyst/assistantOutputGuard';
 import {
@@ -36,6 +37,12 @@ import {
   type ChatTools,
 } from '../../services/personalChat/runPersonalChat';
 import {sanitizeChatEndpoints} from '../../services/personalChat/external';
+import {useMemoryNotes} from './useMemoryNotes';
+import type {NoteVault} from '../../services/personalChat/noteStore';
+import {
+  chatMemoryContext,
+  suggestNote,
+} from '../../services/personalChat/memoryNotes';
 import {useChatApproval} from './useChatApproval';
 import {
   aiConnectionErrorMessage,
@@ -45,6 +52,7 @@ import type {LocalAccountWorkspaceScope} from '../../modules/privacy/localAccoun
 
 type ActiveConversation = AiConversationSummary & {
   readonly transcript?: ChatTranscript;
+  readonly suggestion?: AiMemorySuggestion;
 };
 
 type Chat = Parameters<typeof runRecommendation>[0]['chat'];
@@ -67,6 +75,7 @@ export interface RecommendationRuntimePorts {
   };
   readonly chat: Chat;
   readonly chatTools?: ChatTools;
+  readonly noteVault?: NoteVault;
   readonly loadEvidence: (
     input: AiRecommendationStart,
     signal: AbortSignal,
@@ -188,6 +197,7 @@ export function useRecommendationRuntime(
     ],
   );
   const [memory, setMemory] = useState<RecommendationMemory>();
+  const approvedNotes = useMemoryNotes(ports, !!memory?.enabled);
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [memoryError, setMemoryError] = useState<string>();
   const [surface, setSurface] = useState<AiAnalystSurface>();
@@ -395,6 +405,7 @@ export function useRecommendationRuntime(
         return;
       }
       if (
+        !isChat &&
         patientMemory.enabled &&
         !patientMemory.historyImported &&
         ports.loadLegacyHistory
@@ -433,11 +444,25 @@ export function useRecommendationRuntime(
         return;
       }
       setMemory(patientMemory);
-      const patientContext = buildRecommendationPatientContext(
-        patientMemory,
-        start.locale,
-        isChat ? question : undefined,
-      );
+      const notes =
+        isChat && patientMemory.enabled
+          ? await abortable(approvedNotes.load(), abort.signal)
+          : [];
+      if (!current()) {
+        return;
+      }
+      const patientContext = isChat
+        ? chatMemoryContext(
+            patientMemory,
+            notes,
+            question,
+            previous?.messages
+              .slice(-2)
+              .map(m => m.content.slice(-500))
+              .join(' ') ?? '',
+          )
+        : buildRecommendationPatientContext(patientMemory, start.locale);
+      let suggestion: AiMemorySuggestion | undefined;
       const onProgress = (value: string) => {
         if (current()) {
           setProgress(value);
@@ -454,6 +479,7 @@ export function useRecommendationRuntime(
             messages: pending.messages,
             chat: ports.chat,
             tools: ports.chatTools ?? {},
+            suggestMemory: patientMemory.enabled,
             endpoints: patientMemory.endpoints ?? [],
             webEnabled: patientMemory.webEnabled !== false,
             confirmSearch: query =>
@@ -479,6 +505,9 @@ export function useRecommendationRuntime(
         );
         if (!current()) {
           return;
+        }
+        if (patientMemory.enabled) {
+          suggestion = suggestNote(question, notes, reply.memoryQuote);
         }
         answer = reply.answer;
         checks = reply.checks;
@@ -520,9 +549,7 @@ export function useRecommendationRuntime(
           ...(start.focus ? {focus: start.focus} : {}),
         }).visibleContext;
         const factualContext = [focus, evidence].filter(Boolean).join('\n\n');
-        setVisibleContext(
-          [factualContext, patientContext].filter(Boolean).join('\n\n'),
-        );
+        setVisibleContext(factualContext);
         answer = await runRecommendation({
           request: start.request,
           locale: start.locale,
@@ -586,22 +613,28 @@ export function useRecommendationRuntime(
               complete,
               ...value.conversations.filter(item => item.id !== complete.id),
             ],
-            questions: value.enabled
-              ? [
-                  ...value.questions,
-                  {text: question, at: Date.now(), conversationId: complete.id},
-                ]
-              : value.questions,
+            questions:
+              value.enabled && !isChat
+                ? [
+                    ...value.questions,
+                    {
+                      text: question,
+                      at: Date.now(),
+                      conversationId: complete.id,
+                    },
+                  ]
+                : value.questions,
           })),
           abort.signal,
         );
         if (current()) {
           setMemory(saved);
+          const written = active(
+            saved.conversations.find(item => item.id === complete.id) ??
+              complete,
+          );
           setSession(
-            active(
-              saved.conversations.find(item => item.id === complete.id) ??
-                complete,
-            ),
+            suggestion && saved.enabled ? {...written, suggestion} : written,
           );
           setMemoryError(undefined);
         }
@@ -825,6 +858,29 @@ export function useRecommendationRuntime(
       await execute(request.current, question, session);
     }
   };
+  const ensureMemoryOwner = () => {
+    if (
+      !store ||
+      scope.current !== ports.scopeId ||
+      scopeEpoch.current !== selectionAtRender.epoch ||
+      currentSelection.current.navigation !== selectionAtRender.navigation ||
+      currentSelection.current.session !== session
+    ) {
+      throw new Error('The active conversation changed');
+    }
+  };
+  const dismissMemorySuggestion = () => {
+    if (session?.suggestion) {
+      setSession(current => {
+        if (current !== session) {
+          return current;
+        }
+        const next = {...current};
+        delete next.suggestion;
+        return next;
+      });
+    }
+  };
   const ownSnapshot = surface
     ? {
         surface,
@@ -833,6 +889,9 @@ export function useRecommendationRuntime(
               activeSpecialist: session.specialist,
               messages: session.messages,
               transcript: session.transcript ?? session,
+              ...(session.suggestion && memory?.enabled && !busy && !error
+                ? {memorySuggestion: session.suggestion}
+                : {}),
               visibleContext,
               draft,
               busy,
@@ -896,14 +955,19 @@ export function useRecommendationRuntime(
         ? {
             patientMemory: {
               enabled: memory.enabled,
+              ...(approvedNotes.notes.length
+                ? {notes: approvedNotes.notes}
+                : {}),
               instructions: memory.instructions,
               feedbackCount: memory.feedback.length,
               questionCount: memory.questions.length,
             },
           }
         : {}),
-      memoryBusy,
-      ...(memoryError ? {memoryError} : {}),
+      memoryBusy: memoryBusy || approvedNotes.busy,
+      ...(memoryError || approvedNotes.failed
+        ? {memoryError: memoryError || storageError(ports.locale)}
+        : {}),
     },
     startRecommendation: async start => {
       if (start.request.kind !== 'chat') {
@@ -1202,12 +1266,52 @@ export function useRecommendationRuntime(
           }));
         }
       : undefined,
+    dismissMemorySuggestion,
+    saveMemoryNote: async note => {
+      ensureMemoryOwner();
+      if (!memory?.enabled || controller.current) {
+        throw new Error('Memory unavailable');
+      }
+      await approvedNotes.save(
+        {
+          id: note.id ?? newId(),
+          text: note.text.trim(),
+          category: note.category,
+          updatedAt: Date.now(),
+        },
+        note.id !== undefined,
+      );
+      dismissMemorySuggestion();
+    },
+    deleteMemoryNote: async id => {
+      ensureMemoryOwner();
+      if (controller.current) {
+        throw new Error('Conversation busy');
+      }
+      await approvedNotes.remove(id);
+      if (session?.suggestion?.replacesId === id) {
+        dismissMemorySuggestion();
+      }
+    },
     savePatientMemory: async value => {
+      ensureMemoryOwner();
+      if (!value.enabled) {
+        dismissMemorySuggestion();
+      }
       cancel();
       await mutateMemory(current => ({...current, ...value}));
     },
     clearPatientMemory: async () => {
+      ensureMemoryOwner();
+      dismissMemorySuggestion();
       cancel();
+      await approvedNotes.clear();
+      if (
+        scope.current !== ports.scopeId ||
+        scopeEpoch.current !== selectionAtRender.epoch
+      ) {
+        return;
+      }
       await mutateMemory(current => ({
         ...current,
         instructions: '',

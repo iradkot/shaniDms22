@@ -584,7 +584,16 @@ export const buildRecommendationPatientContext = (
       }: ${JSON.stringify(safe.instructions)}`,
     );
   }
-  for (const item of safe.feedback.slice(0, 8)) {
+  // A personal chat is history only. Its raw exchanges must not re-enter
+  // a separate guided report through the older feedback or question index.
+  const personalChats = new Set(
+    safe.conversations
+      .filter(item => item.recommendation?.kind === 'chat')
+      .map(item => item.id),
+  );
+  for (const item of safe.feedback
+    .filter(entry => !personalChats.has(entry.conversationId))
+    .slice(0, 8)) {
     const line = `${
       he ? 'משוב שהמטופל נתן' : 'Patient feedback'
     }: ${JSON.stringify({
@@ -600,9 +609,12 @@ export const buildRecommendationPatientContext = (
     }
     parts.push(line);
   }
+  const questions = safe.questions.filter(
+    entry => !entry.conversationId || !personalChats.has(entry.conversationId),
+  );
   const selected = question
-    ? selectQuestions(safe.questions, question)
-    : safe.questions.slice(0, 10);
+    ? selectQuestions(questions, question)
+    : questions.slice(0, 10);
   for (const item of selected) {
     const line = `${
       he ? 'שאלה קודמת מהמטופל' : 'Previous patient question'

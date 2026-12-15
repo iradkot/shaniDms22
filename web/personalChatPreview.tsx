@@ -31,6 +31,9 @@ export function ChatPreview({
       await new Promise<void>(resolve => setTimeout(resolve, 160));
       if (messages[0]?.content.startsWith('Select only reads')) {
         const {question} = JSON.parse(messages[1]!.content);
+        if (/פילאטיס|pilates|מה זכור לך|what do you remember/i.test(question)) {
+          return JSON.stringify({reads: []});
+        }
         const date = formatISO(subDays(new Date(), 1), {
           representation: 'date',
         });
@@ -51,6 +54,18 @@ export function ChatPreview({
         });
       }
       const payload = JSON.parse(messages[1]!.content);
+      if (/פילאטיס|pilates/i.test(payload.question)) {
+        return he
+          ? 'הבנתי, זה עוזר לי להבין איך נראה ערב רגיל אצלך.'
+          : 'Thanks, that helps me understand what your evenings are like.';
+      }
+      if (/מה זכור לך|what do you remember/i.test(payload.question)) {
+        const context = JSON.parse(payload.patientContext || '{}');
+        return (
+          context.notes?.[0]?.text ||
+          (he ? 'אין פרטים שמורים.' : 'No saved details.')
+        );
+      }
       if (payload.question === 'profile') {
         return payload.observations.some(
           (row: {result?: {profileRead?: boolean}}) => row.result?.profileRead,

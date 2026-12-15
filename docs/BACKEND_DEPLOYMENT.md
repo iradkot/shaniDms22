@@ -21,7 +21,7 @@ needs. Configure:
 
 ```text
 KMS_KEY_NAME=projects/PROJECT/locations/LOCATION/keyRings/RING/cryptoKeys/KEY
-ALLOWED_LLM_MODELS=gpt-5.5
+ALLOWED_LLM_MODELS=gpt-5.5,gpt-6.2-sol,gpt-6.3-astra
 ALLOWED_CORS_ORIGINS=https://app.example.com
 STORAGE_BUCKET_NAME=EXISTING_BUCKET_NAME
 ```
@@ -178,6 +178,29 @@ errors. A failed connection check does not delete or replace the saved key.
 
 References: [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
 and [OpenAI error codes](https://developers.openai.com/api/docs/guides/error-codes).
+
+## Personal chat model routing
+
+Deploy the function and review the model allowlist above for an existing
+installation. Client installation alone cannot change the server allowlist
+or the user's OpenAI project entitlements. The personal chat requests
+[GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol)
+for planning and everyday conversation and
+[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+for investigations and approved public searches. Investigations can cost
+more. Unrelated features keep their configured model.
+
+For the default configuration, a definitive server or provider model rejection
+allows a single fallback to GPT-5.5. Only the server allowlist rejection is
+cached per owner for five minutes. A timeout, quota error, incomplete answer
+or unrecognized failure does not trigger that fallback. The per-answer checks
+show the model used for the answer and any different public search model.
+
+After deployment test using a consenting test account and synthetic data.
+Confirm an ordinary greeting reports Sol, a period comparison reports Astra
+and a public keyword search requires an explicit approval. Check the model
+in the conversation menu. A successful key test alone does not verify access
+to every model.
 
 ## Optional public web search in chat
 

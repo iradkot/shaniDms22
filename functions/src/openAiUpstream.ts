@@ -1,3 +1,4 @@
+import {CHAT_MODEL, INVESTIGATION_MODEL, chatOutputLimit} from './shared/chatModels';
 import type {ChatRequest, MealImageRequest, SearchRequest} from './contracts';
 import type {PublicSearchResult} from './shared/publicSearch';
 import {searchCitations} from './searchCitations';
@@ -118,7 +119,10 @@ const providerFailure = (
   if (status === 401 || code === 'invalid_api_key') {
     return new UpstreamError(401, 'invalid_credential', 'The API key was rejected');
   }
-  if (status === 404 || code === 'model_not_found' || error.param === 'model') {
+  if (
+    (status === 404 || status === 400) &&
+    (code === 'model_not_found' || code === 'model_not_available' || error.param === 'model')
+  ) {
     return new UpstreamError(400, 'provider_model_unavailable', 'The selected AI model is not available to this project');
   }
   const quotaCodes = [
@@ -140,6 +144,9 @@ const providerFailure = (
   }
   return new UpstreamError(400, 'upstream_rejected', 'AI provider rejected the request');
 };
+
+const reasoningEffort = (model: string) =>
+  model === INVESTIGATION_MODEL ? 'medium' : model === CHAT_MODEL ? 'low' : undefined;
 
 const shouldRemoveParameter = (
   message: string,
@@ -260,6 +267,7 @@ export class OpenAiUpstream implements LlmUpstream {
           },
         ],
       }));
+    const effort = reasoningEffort(request.model);
     let body: Record<string, unknown> = {
       model: request.model,
       store: false,
@@ -267,17 +275,31 @@ export class OpenAiUpstream implements LlmUpstream {
       ...(systemMessages.length > 0
         ? {instructions: systemMessages.join('\n\n')}
         : {}),
-      ...(request.temperature === undefined
-        ? {}
-        : {temperature: request.temperature}),
-      ...(request.maxOutputTokens === undefined
-        ? {}
-        : {max_output_tokens: request.maxOutputTokens}),
+      ...(effort
+        ? {
+            reasoning: {effort},
+            max_output_tokens: Math.min(
+              request.maxOutputTokens ?? chatOutputLimit(request.model),
+              chatOutputLimit(request.model),
+            ),
+          }
+        : {
+            ...(request.temperature === undefined ? {} : {temperature: request.temperature}),
+            ...(request.maxOutputTokens === undefined ? {} : {max_output_tokens: request.maxOutputTokens}),
+          }),
     };
     let transientRetryAvailable = true;
     let emptyRetryAvailable = true;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const response = await this.request('/v1/responses', credential, body);
+      // Do not retry a potentially billable response or remove a reasoning
+      // budget. An incomplete reasoning response can contain partial output.
+      if (effort) {
+        if (!response.ok) throw providerFailure(response.status, response.json);
+        if (response.json.status !== 'completed' || response.json.error) {
+          throw new UpstreamError(502, 'incomplete_upstream_response', 'AI provider did not finish the response');
+        }
+      }
       if (!response.ok) {
         const message = providerErrorMessage(response.json);
         const nextBody = {...body};
@@ -312,7 +334,7 @@ export class OpenAiUpstream implements LlmUpstream {
       if (content) {
         return content;
       }
-      if (emptyRetryAvailable) {
+      if (!effort && emptyRetryAvailable) {
         emptyRetryAvailable = false;
         continue;
       }
@@ -326,6 +348,7 @@ export class OpenAiUpstream implements LlmUpstream {
   }
 
   async search(credential: string, request: SearchRequest): Promise<PublicSearchResult> {
+    const effort = reasoningEffort(request.model);
     // Separate request: no previous_response_id, user history, health data,
     // app tools, or provider-side conversation. Never fall back to an uncited answer.
     const response = await this.request('/v1/responses', credential, {
@@ -339,11 +362,13 @@ export class OpenAiUpstream implements LlmUpstream {
       tools: [{type: 'web_search'}],
       tool_choice: 'required',
       max_tool_calls: 3,
-      max_output_tokens: 2500,
+      ...(effort ? {reasoning: {effort}} : {}),
+      max_output_tokens: chatOutputLimit(request.model),
       store: false,
     });
-    if (!response.ok || response.json.error) {
-      throw providerFailure(response.ok ? 400 : response.status, response.json);
+    if (!response.ok) throw providerFailure(response.status, response.json);
+    if (response.json.error) {
+      throw new UpstreamError(502, 'search_unavailable', 'The search did not complete');
     }
     const result = searchCitations(response.json);
     if (!result) {

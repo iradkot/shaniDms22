@@ -117,7 +117,11 @@ it.each(['disabled', 'denied', 'personal', 'approved', 'failed'])(
       webEnabled: mode !== 'disabled',
     });
     if (mode === 'approved' || mode === 'failed') {
-      expect(search).toHaveBeenCalledWith(webQuery, input.signal);
+      expect(search).toHaveBeenCalledWith(
+        webQuery,
+        input.signal,
+        expect.any(Function),
+      );
       expect(confirmSearch).toHaveBeenCalledWith(webQuery);
     } else {
       expect(search).not.toHaveBeenCalled();

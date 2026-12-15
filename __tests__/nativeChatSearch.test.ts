@@ -18,7 +18,7 @@ it('only sends public keywords using the active Firebase account when AI is enab
         ...result,
         version: 1,
         provider: 'openai',
-        model: openAiModel,
+        model: 'gpt-6.3-astra',
       }),
   });
   configureShaniLlmProxyRuntime({
@@ -34,13 +34,15 @@ it('only sends public keywords using the active Firebase account when AI is enab
   const search = createNativeChatSearch({enabled: true, openAiModel});
   await expect(search('glucose 233', signal)).rejects.toThrow();
   expect(fetch).not.toHaveBeenCalled();
-  await expect(search(query, signal)).resolves.toEqual(result);
+  const onModel = jest.fn();
+  await expect(search(query, signal, onModel)).resolves.toEqual(result);
+  expect(onModel).toHaveBeenCalledWith('gpt-6.3-astra');
   const [path, init] = fetch.mock.calls[0];
   expect(path).toBe('https://backend.example.test/v1/llm/search');
   expect(JSON.parse(init.body)).toEqual({
     version: 1,
     provider: 'openai',
-    model: openAiModel,
+    model: 'gpt-6.3-astra',
     query,
   });
   expect(init.headers.Authorization).toBe('Bearer firebase-id-token');

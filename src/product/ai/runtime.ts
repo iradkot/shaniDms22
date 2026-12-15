@@ -9,6 +9,8 @@ import type {
   AiRecommendationStart,
   AiRecommendationFeedback,
   AiPatientMemorySnapshot,
+  AiMemoryNote,
+  AiMemorySuggestion,
 } from '../../modules/ai';
 
 export type AiAnalystAvailability =
@@ -34,6 +36,7 @@ export interface AiAnalystModuleSnapshot {
   readonly recommendationContextKey?: string;
   readonly messageFeedback?: Readonly<Record<number, AiRecommendationFeedback>>;
   readonly patientMemory?: AiPatientMemorySnapshot;
+  readonly memorySuggestion?: AiMemorySuggestion;
   readonly memoryBusy?: boolean;
   readonly memoryError?: string;
   readonly availability: AiAnalystAvailability;
@@ -72,6 +75,11 @@ export interface AiAnalystModuleRuntime {
     readonly instructions: string;
   }): Promise<void>;
   clearPatientMemory?(): Promise<void>;
+  saveMemoryNote?(
+    note: Pick<AiMemoryNote, 'text' | 'category'> & {id?: string},
+  ): Promise<void>;
+  deleteMemoryNote?(id: string): Promise<void>;
+  dismissMemorySuggestion?(): void;
   readonly snapshot: AiAnalystModuleSnapshot;
   setDraft(value: string): void;
   start(input: {

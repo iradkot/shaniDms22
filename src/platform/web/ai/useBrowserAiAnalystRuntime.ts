@@ -544,9 +544,14 @@ export const useBrowserAiAnalystRuntime = (input: {
       external: input.service.endpointReader?.(accountScope?.productUserId),
       assertCurrentSource: () => input.evidenceProvider?.assertCurrentSource?.(),
     },
-    chat: async (chatMessages, signal) => {
+    chat: async (chatMessages, signal, call) => {
       input.evidenceProvider?.assertCurrentSource?.();
-      const answer = await input.service.chat(chatMessages, signal, accountScope?.productUserId);
+      const answer = await input.service.chat(
+        chatMessages,
+        signal,
+        accountScope?.productUserId,
+        call,
+      );
       input.evidenceProvider?.assertCurrentSource?.();
       return answer;
     },

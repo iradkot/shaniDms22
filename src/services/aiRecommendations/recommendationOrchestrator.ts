@@ -1,3 +1,4 @@
+import type {PersonalChatCall} from '../llm/personalChatModels';
 import type {AiRecommendationRequest} from '../../modules/ai/domain/recommendations';
 import type {
   AiConversationMessage,
@@ -20,6 +21,7 @@ export interface RecommendationRunInput {
   readonly chat: (
     messages: readonly ChatMessage[],
     signal: AbortSignal,
+    call?: PersonalChatCall,
   ) => Promise<string>;
   readonly signal: AbortSignal;
   readonly onProgress?: (progress: string) => void;

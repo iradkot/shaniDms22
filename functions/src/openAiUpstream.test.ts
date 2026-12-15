@@ -338,3 +338,49 @@ test('search rejects text without a completed search or real citations and never
     assert.equal(count, 1);
   }
 });
+
+test('Sol and Astra use bounded reasoning with no temperature or provider storage', async () => {
+  for (const [model, effort, limit] of [
+    ['gpt-6.2-sol', 'low', 4096],
+    ['gpt-6.3-astra', 'medium', 8192],
+  ] as const) {
+    const calls: Record<string, unknown>[] = [];
+    const upstream = new OpenAiUpstream(async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      calls.push(body);
+      return response(200, body.tools
+        ? searchResponse([citation])
+        : {status: 'completed', output_text: 'ok'});
+    });
+    assert.equal(await upstream.chat('key', {...request, model, maxOutputTokens: 16384}), 'ok');
+    await upstream.search('key', {...searchRequest, model});
+    assert.equal(calls.length, 2);
+    for (const body of calls) {
+      assert.equal(body.model, model);
+      assert.deepEqual(body.reasoning, {effort});
+      assert.equal(body.max_output_tokens, limit);
+      assert.equal(body.temperature, undefined);
+      assert.equal(body.store, false);
+    }
+    assert.equal(calls[1]?.input, searchRequest.query);
+    assert.equal(calls[1]?.tool_choice, 'required');
+  }
+});
+
+test('never retries an ambiguous Astra response or returns a truncated answer', async () => {
+  for (const reply of [
+    response(200, {status: 'incomplete', output_text: 'partial'}),
+    response(200, {status: 'completed', output: []}),
+    response(200, {status: 'failed', output_text: 'partial'}),
+    response(503, {error: {message: 'not ready'}}),
+    response(400, {error: {message: 'max_output_tokens not supported'}}),
+  ]) {
+    let calls = 0;
+    const upstream = new OpenAiUpstream(async () => {
+      calls++;
+      return reply;
+    });
+    await assert.rejects(upstream.chat('key', {...request, model: 'gpt-6.3-astra'}));
+    assert.equal(calls, 1);
+  }
+});

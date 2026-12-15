@@ -98,7 +98,7 @@ describe('public AI search', () => {
   const reply = {
     version: 1,
     provider: 'openai',
-    model: 'gpt-5.5',
+    model: 'gpt-6.3-astra',
     text: 'Research [1]',
     sources: [{title: 'Source', url: 'https://example.org/study'}],
   };
@@ -116,7 +116,7 @@ describe('public AI search', () => {
       method: 'POST',
       timeoutMs: 85_000,
       signal,
-      body: {version: 1, provider: 'openai', model: 'gpt-5.5', query},
+      body: {version: 1, provider: 'openai', model: 'gpt-6.3-astra', query},
     });
   });
 
@@ -151,5 +151,146 @@ describe('public AI search', () => {
       await expect(search('CGM research', signal)).rejects.toThrow();
     }
     expect(requestJson).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe('personal chat model routing', () => {
+  const messages = [{role: 'user' as const, content: 'test'}];
+  const success = (model: string) => ({
+    version: 1,
+    provider: 'openai',
+    model,
+    content: 'ok',
+  });
+  const echo = async (_path: string, {body}: {body: {model: string}}) =>
+    success(body.model);
+
+  it('uses Sol for planning and conversation, Astra for investigation and no change elsewhere', async () => {
+    const requestJson = jest.fn(echo);
+    const service = new BrowserAiService({requestJson});
+    const onModel = jest.fn();
+    await service.chat(messages);
+    for (const phase of ['plan', 'chat', 'investigation'] as const) {
+      await service.chat(messages, undefined, 'user', {phase, onModel});
+    }
+    expect(requestJson.mock.calls.map(([, {body}]) => body.model)).toEqual([
+      'gpt-5.5',
+      'gpt-6.2-sol',
+      'gpt-6.2-sol',
+      'gpt-6.3-astra',
+    ]);
+    expect(onModel.mock.calls.flat()).toEqual([
+      'gpt-6.2-sol',
+      'gpt-6.2-sol',
+      'gpt-6.3-astra',
+    ]);
+    expect(requestJson.mock.calls[3]?.[1]).toMatchObject({
+      expectedUserId: 'user',
+      body: {maxOutputTokens: 8192, provider: 'openai', messages},
+    });
+  });
+
+  it('honours a custom deployment model without silently switching it', async () => {
+    const requestJson = jest.fn(echo);
+    const service = new BrowserAiService({requestJson}, 'custom-model');
+    await service.chat(messages, undefined, 'user', {phase: 'investigation'});
+    expect(requestJson.mock.calls[0]?.[1].body.model).toBe('custom-model');
+  });
+
+  it('falls back only for an explicit rejection, scoping old server capabilities to the account and time', async () => {
+    jest.useFakeTimers();
+    try {
+      const requestJson = jest.fn(echo).mockRejectedValueOnce({
+        status: 400,
+        code: 'unsupported_model',
+      });
+      const service = new BrowserAiService({requestJson});
+      const onModel = jest.fn();
+      const ask = (owner: string) =>
+        service.chat(messages, undefined, owner, {
+          phase: 'investigation',
+          onModel,
+        });
+      await ask('userA');
+      await ask('userA');
+      await ask('userB');
+      jest.advanceTimersByTime(300_001);
+      await ask('userA');
+      expect(requestJson.mock.calls.map(([, {body}]) => body.model)).toEqual([
+        'gpt-6.3-astra',
+        'gpt-5.5',
+        'gpt-5.5',
+        'gpt-6.3-astra',
+        'gpt-6.3-astra',
+      ]);
+      expect(onModel.mock.calls.flat()).toEqual([
+        'gpt-5.5',
+        'gpt-5.5',
+        'gpt-6.3-astra',
+        'gpt-6.3-astra',
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('never reports an unverified model or retries ambiguous, authorization or quota errors', async () => {
+    for (const error of [
+      {status: 400, code: 'invalid_request'},
+      {status: 403, code: 'provider_permission_denied'},
+      {status: 429, code: 'provider_quota_exceeded'},
+      {status: 503, code: 'provider_model_unavailable'},
+      {status: 504, code: 'upstream_timeout'},
+      undefined,
+    ]) {
+      const requestJson = error
+        ? jest.fn().mockRejectedValue(error)
+        : jest.fn().mockResolvedValue(success('wrong-model'));
+      const service = new BrowserAiService({requestJson});
+      const onModel = jest.fn();
+      await expect(
+        service.chat(messages, undefined, 'user', {phase: 'chat', onModel}),
+      ).rejects.toBeDefined();
+      expect(onModel).not.toHaveBeenCalled();
+      expect(requestJson).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('keeps fallback public search isolated and respects cancellation', async () => {
+    const onModel = jest.fn();
+    const denied = {status: 400, code: 'provider_model_unavailable'};
+    const requestJson = jest
+      .fn()
+      .mockRejectedValueOnce(denied)
+      .mockResolvedValue({
+        ...success('gpt-5.5'),
+        text: 'study',
+        sources: [{title: 'Study', url: 'https://example.org/study'}],
+      });
+    const controller = new AbortController();
+    const query = 'CGM terminology';
+    const service = new BrowserAiService({requestJson});
+    await service.searchForAccount('user')(query, controller.signal, onModel);
+    expect(onModel).toHaveBeenCalledWith('gpt-5.5');
+    expect(requestJson.mock.calls.map(([, opts]) => opts.body)).toEqual(
+      ['gpt-6.3-astra', 'gpt-5.5'].map(model => ({
+        version: 1,
+        provider: 'openai',
+        query,
+        model,
+      })),
+    );
+    requestJson.mockImplementationOnce(async () => {
+      controller.abort();
+      throw denied;
+    });
+    await expect(
+      service.chat(messages, controller.signal, 'user', {
+        phase: 'investigation',
+        onModel,
+      }),
+    ).rejects.toEqual(denied);
+    expect(requestJson).toHaveBeenCalledTimes(3);
+    expect(onModel).toHaveBeenCalledTimes(1);
   });
 });

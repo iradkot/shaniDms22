@@ -246,11 +246,52 @@ IOB/COB patterns:
 The AI destination opens a conversation without launching a model request.
 Reports remain available from the overflow menu. The shared chat runtime
 uses the existing account and workspace memory store, conversation retention,
-cancellation, feedback, and output checks. Personalization selects recent
-user messages, related older questions, expressed preferences, and ratings.
-It can be disabled or cleared independently of conversation history. This is
-local retrieval, with no model training. A thread uses its own recent messages
-even when cross-thread personalization is disabled.
+cancellation, feedback, and output checks. The writer has one conversational
+goal at a time. It can combine an answer to a prior question with a request
+for further analysis. A profile review with repeated low readings can inspect
+up to two dated examples before asking one question about missing context.
+When the assistant asks whether a remembered routine still applies, a quick
+reply fills an editable draft. Sending remains a separate action.
+
+### Personal details on this device
+
+The chat can suggest one exact excerpt of the user's message. The planner
+can nominate a quote within its existing request. A local check rejects
+invented text, common secret formats and opt-outs. Only a deliberate save
+or manual edit creates a note. A proposed replacement shows the earlier
+text. An unsaved detail stays in the current transcript and is never added
+to a cross-thread question index. The same chat can use its recent turns
+even when personalization is disabled. A new personal chat uses approved
+details, explicit instructions and feedback tags, without copying other
+chats or previous AI answers into its context.
+
+Approved notes are separate from conversation history and scoped to the
+account and workspace. On mobile, note contents use device-only Keychain
+or Android Keystore-backed storage with a separate hash index. The web app
+uses local browser storage. The original messages and older instructions
+retain their existing storage. Deleting a note does not erase its original
+message. Clearing history keeps explicitly approved notes. Disabling memory
+stops retrieval and suggestions and keeps notes until explicitly cleared.
+
+The local selector ranks up to six notes using the topic, matching words
+and recency. It sends dated text to the answer writer when needed, without
+IDs, raw feedback, or previous questions. No approved notes go to the
+planner or public search. Temporary, routine and personal/preference notes
+need confirmation after 7, 45 and 180 days respectively. Temporary notes
+older than 30 days are excluded unless memory itself is requested.
+These are configurable product choices. The device holds at most 40 notes
+of 320 characters each. Relevant notes are sent to the AI service, so local
+storage does not mean offline inference.
+
+Regression coverage includes opt-in, edit, decline, recall after reopening,
+stale context, cross-workspace isolation, updates, disabled memory, locked
+storage and deletion. The tests use synthetic messages and mocked model
+responses. They exercise application behavior, not clinical performance.
+The design draws on [LongMemEval](https://arxiv.org/abs/2410.10813),
+[React Native security](https://reactnative.dev/docs/security) and
+[ChatGPT memory controls](https://help.openai.com/en/articles/8590148-memory-in-chatgpt).
+
+### Chat history and checks
 
 The overflow menu copies the open conversation on request. History details
 offer the same action for the retained thread. Both questions and answers

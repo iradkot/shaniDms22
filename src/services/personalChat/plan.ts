@@ -1,3 +1,4 @@
+import {MAX_MEMORY_NOTE_LENGTH} from '../../modules/ai/domain/recommendations';
 import {isRecord} from '../../modules/shared/values';
 import type {ChatDataRequest} from './data';
 
@@ -87,5 +88,9 @@ export function parsePlan(text: string) {
   return {
     reads: [...unique.values()],
     webQuery: value.webQuery,
+    ...(typeof value.memoryQuote === 'string' &&
+    value.memoryQuote.length <= MAX_MEMORY_NOTE_LENGTH
+      ? {memoryQuote: value.memoryQuote}
+      : {}),
   };
 }

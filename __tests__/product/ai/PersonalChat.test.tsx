@@ -197,6 +197,56 @@ describe('PersonalChat', () => {
     absent('ai-copy-fallback');
   });
 
+  it('offers one editable reply path for a memory check without sending a turn or replacing a draft', () => {
+    const runtime = fixture({
+      messages: [{role: 'assistant', content: 'את עדיין עושה פילאטיס בערב?'}],
+      patientMemory: {
+        enabled: true,
+        instructions: '',
+        feedbackCount: 0,
+        questionCount: 0,
+        notes: [
+          {
+            id: 'note',
+            text: 'פילאטיס בערב',
+            category: 'routine',
+            updatedAt: 10,
+          },
+        ],
+      },
+    });
+    const render = (value: AiAnalystModuleRuntime) => (
+      <PersonalChat locale="he" runtime={value} onOpenReports={jest.fn()} />
+    );
+    act(() => {
+      tree = renderer.create(render(runtime));
+    });
+    press('ai-chat-reply-1');
+    expect(runtime.setDraft).toHaveBeenCalledWith('זה השתנה ');
+    expect(runtime.send).not.toHaveBeenCalled();
+    act(() =>
+      tree.update(
+        render({
+          ...runtime,
+          snapshot: {...runtime.snapshot, draft: 'זה השתנה'},
+        }),
+      ),
+    );
+    absent('ai-chat-reply-1');
+    act(() =>
+      tree.update(
+        render({
+          ...runtime,
+          snapshot: {
+            ...runtime.snapshot,
+            messages: [{role: 'assistant', content: 'איך נראה הערב שלך?'}],
+          },
+        }),
+      ),
+    );
+    absent('ai-chat-reply-1');
+  });
+
   it('submits the draft, exposes accessible stop and retry, then restores editing', () => {
     const draft = fixture({draft: 'Yesterday?'});
     const render = (runtime: AiAnalystModuleRuntime) => (

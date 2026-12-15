@@ -97,9 +97,8 @@ it('records selected measurements, distinguishes estimates and marks the actual 
     /Follow-up.*Hourly glucose.*Logged events 94.*truncated/,
   );
   expect(out.checks.join('')).not.toContain(privateText);
-  expect(out.visibleContext).toBe(
-    [...out.checks, input.patientContext].join('\n'),
-  );
+  expect(out.visibleContext).toBe(out.checks.join('\n'));
+  expect(out.visibleContext).not.toContain(privateText);
 });
 
 it('keeps both periods and coverage, with no raw profile settings or notes', async () => {

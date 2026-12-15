@@ -128,6 +128,44 @@ async function exercise(browser, locale, width) {
   await input.fill('test');
   await find('ai-retry').tap();
   await find('ai-chat-copy-1').waitFor();
+  const routine =
+    locale === 'he'
+      ? 'אני עושה פילאטיס בימי שלישי בערב'
+      : 'I do Pilates on Tuesday evenings';
+  const recall =
+    locale === 'he' ? 'מה זכור לך עליי?' : 'What do you remember about me?';
+  const ask = async message => {
+    await find('ai-new-chat').tap();
+    await find('ai-chat-starter-0').waitFor();
+    await input.fill(message);
+    await find('ai-send').tap();
+    await find('ai-chat-copy-1').waitFor();
+  };
+  await ask(routine);
+  await find('ai-memory-dismiss').tap();
+  await ask(recall);
+  assert.doesNotMatch(
+    await find('ai-chat-text-1').innerText(),
+    /פילאטיס|Pilates/,
+  );
+  await ask(routine);
+  await find('ai-memory-remember').waitFor();
+  await shot('remember');
+  await find('ai-memory-remember').tap();
+  await find('ai-memory-remember').waitFor({state: 'hidden'});
+  await ask(recall);
+  assert.equal(await find('ai-chat-text-1').innerText(), routine);
+  await find('ai-chat-more').tap();
+  await find('ai-memory-toggle').tap();
+  await find('ai-memory-note-delete-0').tap();
+  await find('ai-memory-note-confirm-0').tap();
+  await find('ai-memory-note-delete-0').waitFor({state: 'hidden'});
+  await find('ai-chat-close').tap();
+  await ask(recall);
+  assert.doesNotMatch(
+    await find('ai-chat-text-1').innerText(),
+    /פילאטיס|Pilates/,
+  );
   await find('ai-history-open').tap();
   await find('ai-history').waitFor();
   const view = locale === 'he' ? 'צפייה בשיחה' : 'View conversation';

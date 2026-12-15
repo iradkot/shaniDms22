@@ -5,6 +5,8 @@ import {
   parseProductUserId,
   parseWorkspaceId,
 } from '../../../src/modules/journal';
+import {createLlmProvider} from '../../../src/services/llm/llmClient';
+import {runPersonalChat} from '../../../src/services/personalChat/runPersonalChat';
 import type {InsulinContext} from '../../../src/services/insulin/insulinDataSource';
 jest.mock('../../../src/services/currentData/nativeCurrentDataSource', () => {
   const {
@@ -38,7 +40,7 @@ const mockTool = jest.fn(
 );
 const mockLoadContext = jest.fn<Promise<InsulinContext>, [unknown]>();
 jest.mock('../../../src/contexts/AiSettingsContext', () => ({
-  useAiSettings: () => ({settings: {enabled: true, openAiModel: 'test-model'}}),
+  useAiSettings: () => ({settings: {enabled: true, openAiModel: 'gpt-5.5'}}),
 }));
 jest.mock('../../../src/services/llm/llmClient', () => ({
   createLlmProvider: jest.fn(),
@@ -239,4 +241,38 @@ it('keeps an unknown canonical bolus unknown even when normalized entries contai
   const {evidence} = await loadSelectedEvidence();
   expect(evidence.insulin.available).toBe(false);
   expect(evidence.insulin).not.toHaveProperty('totals');
+});
+
+it('routes a real native chat turn to Sol then Astra and records the model actually used', async () => {
+  const {ports, scope} = portsAndScope();
+  const sendChat = jest
+    .fn()
+    .mockResolvedValueOnce({
+      content:
+        '{"reads":[{"kind":"summary","startDate":"2026-09-01","endDate":"2026-09-01"}]}',
+    })
+    .mockResolvedValueOnce({content: 'Reviewed.'});
+  jest.mocked(createLlmProvider).mockReturnValue({sendChat});
+  const signal = new AbortController().signal;
+  const reply = await runPersonalChat({
+    locale: 'en',
+    chat: ports.chat,
+    tools: {data: jest.fn().mockResolvedValue({days: []})},
+    messages: [{role: 'user', content: 'Check the records for September 1.'}],
+    patientContext: '',
+    webEnabled: false,
+    endpoints: [],
+    confirmSearch: async () => false,
+    signal,
+  });
+  expect(sendChat.mock.calls.map(([call]) => call.model)).toEqual([
+    'gpt-6.2-sol',
+    'gpt-6.3-astra',
+  ]);
+  for (const [call] of sendChat.mock.calls) {
+    expect(call.expectedUserId).toBe(scope.productUserId);
+    expect(call.abortSignal).toBe(signal);
+    expect(call).not.toHaveProperty('onModel');
+  }
+  expect(reply.checks).toContain('Answer model · gpt-6.3-astra');
 });

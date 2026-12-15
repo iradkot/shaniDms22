@@ -20,6 +20,7 @@ import {
   RecommendationButton,
   recommendationColors as colors,
 } from './RecommendationControls';
+import {MemorySuggestion} from './MemoryNotes';
 import {ChatKeyboardFrame} from './ChatKeyboardFrame';
 import {PersonalChatHeader, type PersonalChatProps} from './PersonalChatHeader';
 import {PersonalChatMessage} from './PersonalChatMessage';
@@ -178,7 +179,75 @@ function Welcome({
   );
 }
 
-function Composer({locale, runtime}: ChatBodyProps) {
+// These are editable replies to a single confirmation question. A tap never
+// calls the model, changes a note or overwrites text already being composed.
+function ConfirmationReplies({
+  locale,
+  runtime,
+  focus,
+}: ChatBodyProps & {focus(): void}) {
+  const {messages, draft, busy, error, patientMemory, memorySuggestion} =
+    runtime.snapshot;
+  const last = messages[messages.length - 1];
+  if (
+    busy ||
+    draft ||
+    error ||
+    memorySuggestion ||
+    !patientMemory?.enabled ||
+    !patientMemory.notes?.length ||
+    last?.role !== 'assistant'
+  ) {
+    return null;
+  }
+  const content = last.content.replace(/\*\*/g, '').trim();
+  if (
+    !/(?:עדיין|עוד רלוונטי|still)[^?!.\n]{0,95}\?$/i.test(content) ||
+    (content.match(/\?/g)?.length ?? 0) !== 1
+  ) {
+    return null;
+  }
+  const question =
+    content
+      .split(/[!.\n]/)
+      .pop()
+      ?.trim() ?? '';
+  if (
+    !/^(?:האם |את |אתה |זה |גם היום |ה(?:שגרה|אימונים|הרגל|שעות) |עדיין |(?:is|are|do|does|have) )/i.test(
+      question,
+    )
+  ) {
+    return null;
+  }
+  const rtl = locale === 'he';
+  const labels = rtl
+    ? ['כן, כרגיל', 'זה השתנה', 'אפשר לדלג']
+    : ['Yes, as usual', 'That changed', 'Skip this'];
+  return (
+    <View style={[s.replies, rtl && s.reverse]}>
+      {labels.map((label, index) => (
+        <Pressable
+          key={label}
+          testID={'ai-chat-reply-' + index}
+          accessibilityLabel={label}
+          accessibilityRole="button"
+          onPress={() => {
+            runtime.setDraft(label + ' ');
+            focus();
+          }}
+          style={({pressed}) => [s.reply, pressed && s.pressed]}>
+          <Text style={s.replyText}>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
+function Composer({
+  locale,
+  runtime,
+  inputRef,
+}: ChatBodyProps & {inputRef: React.RefObject<TextInput | null>}) {
   const copy = COPY[locale];
   const rtl = locale === 'he';
   const {draft, busy, availability} = runtime.snapshot;
@@ -198,6 +267,7 @@ function Composer({locale, runtime}: ChatBodyProps) {
               becomes editable. Never remount the native editor on IME events. */}
           <TextInput
             key={Platform.OS === 'web' && busy ? 'waiting' : 'editable'}
+            ref={inputRef}
             testID="ai-composer-input"
             accessibilityLabel={copy.placeholder}
             multiline
@@ -249,6 +319,7 @@ export function PersonalChat(props: PersonalChatProps) {
   const {snapshot} = runtime;
   const copy = COPY[locale];
   const rtl = locale === 'he';
+  const inputRef = useRef<TextInput>(null);
   const list = useRef<ScrollView>(null);
   const pinned = useRef(true);
   const lastHeight = useRef(0);
@@ -270,7 +341,9 @@ export function PersonalChat(props: PersonalChatProps) {
             ref={list}
             testID="ai-chat-thread"
             keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
+            // RN Web treats every scroll as a drag, including viewport changes
+            // while editing a memory. Do not blur the active input on resize.
+            keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
             style={s.grow}
             contentContainerStyle={[s.thread, empty && s.empty]}
             scrollEventThrottle={80}
@@ -331,6 +404,23 @@ export function PersonalChat(props: PersonalChatProps) {
                   />
                 ))
               : null}
+            {ready &&
+            !snapshot.busy &&
+            !snapshot.error &&
+            last?.role === 'assistant' ? (
+              <MemorySuggestion
+                key={snapshot.recommendationContextKey}
+                locale={locale}
+                runtime={runtime}
+              />
+            ) : null}
+            {ready ? (
+              <ConfirmationReplies
+                locale={locale}
+                runtime={runtime}
+                focus={() => inputRef.current?.focus()}
+              />
+            ) : null}
             {ready && snapshot.busy ? (
               <View
                 accessibilityLiveRegion="polite"
@@ -372,13 +462,24 @@ export function PersonalChat(props: PersonalChatProps) {
             </Pressable>
           ) : null}
         </View>
-        <Composer locale={locale} runtime={runtime} />
+        <Composer locale={locale} runtime={runtime} inputRef={inputRef} />
       </View>
     </ChatKeyboardFrame>
   );
 }
 
 const s = StyleSheet.create({
+  replies: {flexDirection: 'row', flexWrap: 'wrap', gap: 6},
+  reply: {
+    minHeight: 40,
+    paddingHorizontal: 10,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 20,
+    backgroundColor: '#FFFFFF',
+  },
+  replyText: {fontSize: 14, color: colors.teal, fontWeight: '600'},
   column: {flex: 1, width: '100%', maxWidth: 780, alignSelf: 'center'},
   grow: {flex: 1},
   reverse: {flexDirection: 'row-reverse'},
