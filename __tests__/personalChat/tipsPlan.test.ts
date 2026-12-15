@@ -107,6 +107,8 @@ it.each([
   'תן לי המלצות למסעדות לשבוע הקרוב',
   'I had a low, I need help now. Any tips based on my glucose?',
   'הסוכר שלי עכשיו 46, יש לך טיפים?',
+  'אני עם היפו חמור. תן לי טיפים לגבי הסוכר שלי מהשבוע האחרון',
+  'I had a seizure, any tips for my glucose this past week?',
   'תן לי טיפים על הסוכר שלי היום',
   'My glucose is 45, what should I do?',
   'מה כדאי לי לעשות אם הסוכר שלי 50?',

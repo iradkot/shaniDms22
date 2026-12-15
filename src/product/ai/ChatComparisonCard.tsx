@@ -1,0 +1,182 @@
+import React from 'react';
+import {StyleSheet, Text, View} from 'react-native';
+import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
+import type {AiLocale, ChatComparison} from '../../modules/ai';
+import {sanitizeComparison} from '../../services/personalChat/comparison';
+import {recommendationColors as colors} from './RecommendationControls';
+
+// A left-to-right mark also keeps the endpoints in chronological order on
+// Android, which does not consistently honor writingDirection on Text.
+const range = (a: string, b: string) => '\u200e' + a + '–' + b + '\u200e';
+const localDate = (iso: string) =>
+  Number(iso.slice(8)) + '/' + Number(iso.slice(5, 7));
+const dates = (period: ChatComparison['current']) =>
+  range(localDate(period.startDate), localDate(period.endDate));
+
+function Meter({value, latest}: {value: number; latest: boolean}) {
+  return (
+    <View style={s.value}>
+      <Text selectable style={[s.percent, latest && s.latest]}>
+        {value}%
+      </Text>
+      <View style={s.track}>
+        <View style={[s.fill, latest && s.currentFill, {width: `${value}%`}]} />
+      </View>
+    </View>
+  );
+}
+
+/** Every track uses the same 0–100% axis. Rows are independent, since the
+ * fixed thresholds overlap and may differ from the personal target. */
+export function ChatComparisonCard({
+  value,
+  locale,
+  index,
+}: {
+  value: ChatComparison;
+  locale: AiLocale;
+  index: number;
+}) {
+  const comparison = sanitizeComparison(value);
+  if (!comparison) {
+    return null;
+  }
+  const {previous, current, targetMin, targetMax, window} = comparison;
+  const he = locale === 'he';
+  const rtl = he && s.rtl;
+  const reverse = he && s.reverse;
+  const below = (n: number) => (he ? 'מתחת ל־' : 'Below ') + n;
+  const target = range(String(targetMin), String(targetMax));
+  const prev = dates(previous);
+  const next = dates(current);
+  const whole = he ? 'כל היממה' : 'All day';
+  const metric = (
+    id: string,
+    label: string,
+    from: number,
+    to: number,
+    detail?: string,
+  ) => {
+    const arrow =
+      from === to ? 'arrow-right' : to > from ? 'trending-up' : 'trending-down';
+    return (
+      <View
+        testID={'ai-compare-' + index + '-' + id}
+        accessible
+        accessibilityLabel={`${id === 'window' ? '' : whole} ${label} ${
+          detail ?? ''
+        }. ${prev} ${from}%. ${next} ${to}%.`}
+        style={[s.row, reverse, id === 'window' && s.band]}>
+        <View style={s.label}>
+          <Text selectable style={[s.metric, rtl]}>
+            {label}
+          </Text>
+          {detail ? (
+            <Text selectable style={[s.detail, rtl]}>
+              {detail}
+            </Text>
+          ) : null}
+        </View>
+        <Meter value={from} latest={false} />
+        <View style={[s.trend, he && s.mirror]}>
+          <Icon name={arrow} color={colors.muted} size={18} />
+        </View>
+        <Meter value={to} latest />
+      </View>
+    );
+  };
+  return (
+    <View style={s.card} testID={'ai-comparison-' + index}>
+      <View style={[s.row, reverse, s.header]}>
+        <Text style={[s.label, s.heading, rtl]}>{whole}</Text>
+        <Text selectable style={[s.date, s.value]}>
+          {prev}
+        </Text>
+        <View style={s.trend} />
+        <Text selectable style={[s.date, s.value, s.latest]}>
+          {next}
+        </Text>
+      </View>
+      {metric('below70', below(70), previous.below70, current.below70)}
+      {metric('below54', below(54), previous.below54, current.below54)}
+      {metric(
+        'target',
+        he ? 'בטווח' : 'In range',
+        previous.inTarget,
+        current.inTarget,
+        target,
+      )}
+      {window
+        ? metric(
+            'window',
+            below(70),
+            window.previous,
+            window.current,
+            range(window.hours.slice(0, 5), window.hours.slice(-5)),
+          )
+        : null}
+    </View>
+  );
+}
+
+const s = StyleSheet.create({
+  card: {
+    borderRadius: 18,
+    backgroundColor: '#FFFFFF',
+    borderColor: colors.border,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 12,
+  },
+  row: {flexDirection: 'row', alignItems: 'center', paddingVertical: 5},
+  reverse: {flexDirection: 'row-reverse'},
+  rtl: {writingDirection: 'rtl', textAlign: 'right'},
+  label: {flex: 1.35, minWidth: 0},
+  heading: {fontSize: 13, color: colors.muted, fontWeight: '600'},
+  header: {
+    paddingTop: 0,
+    paddingBottom: 7,
+    borderBottomWidth: 1,
+    borderColor: colors.border,
+    marginBottom: 2,
+  },
+  value: {flex: 1, minWidth: 0},
+  date: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: colors.muted,
+    textAlign: 'center',
+    writingDirection: 'ltr',
+  },
+  metric: {color: colors.ink, fontSize: 14, lineHeight: 19, fontWeight: '500'},
+  detail: {fontSize: 12, color: colors.muted, lineHeight: 16},
+  percent: {
+    fontSize: 15,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+    textAlign: 'center',
+    writingDirection: 'ltr',
+    color: colors.muted,
+  },
+  latest: {color: colors.teal, fontWeight: '700'},
+  track: {
+    marginTop: 4,
+    marginHorizontal: 3,
+    height: 4,
+    backgroundColor: '#EDF2F0',
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  fill: {height: 4, borderRadius: 3, backgroundColor: '#93A9A5'},
+  currentFill: {backgroundColor: '#138475'},
+  trend: {width: 32, alignItems: 'center'},
+  mirror: {transform: [{scaleX: -1}]},
+  band: {
+    marginTop: 4,
+    paddingTop: 9,
+    paddingBottom: 0,
+    borderTopWidth: 1,
+    borderColor: colors.border,
+  },
+});

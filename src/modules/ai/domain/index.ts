@@ -11,5 +11,6 @@ export type {
   AiSpecialistCategory,
   AiSpecialistDefinition,
   AiSpecialistId,
+  ChatComparison,
 } from './types';
 export * from './recommendations';

@@ -14,6 +14,7 @@ import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type {AiLocale} from '../../modules/ai';
 import {recommendationColors as colors} from './RecommendationControls';
+import {chatCheckRows} from './chatTranscript';
 import {CopyConversationAction} from './CopyConversationAction';
 import {PatientMemoryControl} from './RecommendationPersonalization';
 import type {AiAnalystModuleRuntime} from './runtime';
@@ -27,7 +28,7 @@ const COPY = {
     settings: 'הגדרות AI',
     sources: 'מקורות מידע',
     reports: 'סיכומים וניתוח מעמיק',
-    context: 'על מה התבססה התשובה האחרונה?',
+    context: 'מה נבדק בתשובה האחרונה?',
     close: 'סגירה',
   },
   en: {
@@ -38,7 +39,7 @@ const COPY = {
     settings: 'AI settings',
     sources: 'Data sources',
     reports: 'Reports and guided analysis',
-    context: 'What informed the last answer?',
+    context: 'What was checked for the last answer?',
     close: 'Close',
   },
 };
@@ -48,6 +49,88 @@ export interface PersonalChatProps {
   readonly runtime: AiAnalystModuleRuntime;
   readonly onOpenReports: () => void;
   readonly onManageSources?: () => void;
+}
+
+function AnswerChecks({
+  checks,
+  rtl,
+}: {
+  checks: readonly string[];
+  rtl: boolean;
+}) {
+  const [selected, setSelected] = useState<number>();
+  // Keep adjacent Latin source names, ranges and numbers readable in RTL.
+  // Clipboard transcripts retain the original units and exact values.
+  const display = (value: string) =>
+    rtl
+      ? value
+          .replace(/ · (\d{4}-\d\d-\d\d)(?= – )/g, ' · מ־$1')
+          .replace(/ · (\d{4}-\d\d-\d\d)$/g, ' · ב־$1')
+          .replace(/ · (\d+) ימים$/g, ' · תקופה של $1 ימים')
+          .replace(/ – /g, ' עד ')
+          .replace(
+            /מדידות לדוגמה מתחת ל־70 (\d+)/g,
+            'מספר דוגמאות מתחת ל־70 — $1',
+          )
+          .replace(/טווח (\d+)–(\d+) mg\/dL/g, 'טווח מ־$1 עד $2 מ״ג/ד״ל')
+          .replace(/(\d) mg\/dL/g, '$1\u00a0מ״ג/ד״ל')
+          .replace(/(\d) U\b/g, '$1\u00a0יח׳')
+          .replace(/(\d) g\b/g, '$1\u00a0גרם')
+      : value;
+  return (
+    <View testID="ai-visible-context" style={s.checks}>
+      {chatCheckRows(checks).map(({heading, title, subtitle, details}, i) => {
+        if (!details.length || !title || !subtitle) {
+          return (
+            <Text
+              key={i}
+              selectable
+              style={[s.context, s.single, rtl && s.rtl]}>
+              {display(heading)}
+            </Text>
+          );
+        }
+        const expanded = selected === i;
+        const facts = details.map(value => {
+          const text = display(value);
+          return text.length > 34 ? text.replace(' · ', '\n') : text;
+        });
+        return (
+          <View key={i} style={s.check}>
+            <Pressable
+              testID={'ai-check-toggle-' + i}
+              accessibilityRole="button"
+              accessibilityLabel={display(heading)}
+              accessibilityState={{expanded}}
+              onPress={() => setSelected(expanded ? undefined : i)}
+              style={({pressed}) => [
+                s.row,
+                rtl && s.reverse,
+                pressed && s.pressed,
+              ]}>
+              <View style={s.summary}>
+                <Text style={[s.checkTitle, rtl && s.rtl]}>{title}</Text>
+                <Text style={[s.meta, rtl && s.rtl]}>{display(subtitle)}</Text>
+              </View>
+              <Icon
+                name={expanded ? 'chevron-up' : 'chevron-down'}
+                size={20}
+                color={colors.teal}
+              />
+            </Pressable>
+            {expanded ? (
+              <Text
+                testID={'ai-check-details-' + i}
+                selectable
+                style={[s.context, s.facts, rtl && s.rtl]}>
+                {facts.join('\n')}
+              </Text>
+            ) : null}
+          </View>
+        );
+      })}
+    </View>
+  );
 }
 
 export function PersonalChatHeader({
@@ -66,6 +149,8 @@ export function PersonalChatHeader({
     setExpanded(false);
   };
   const {snapshot} = runtime;
+  const last = snapshot.messages[snapshot.messages.length - 1];
+  const checks = last?.role === 'assistant' ? last.checks : undefined;
   const action = (
     icon: string,
     label: string,
@@ -180,10 +265,11 @@ export function PersonalChatHeader({
                   runtime.openSettings,
                   true,
                 )}
-                {snapshot.visibleContext ? (
+                {checks?.length || snapshot.visibleContext ? (
                   <>
                     <Pressable
                       testID="ai-context-toggle"
+                      accessibilityLabel={copy.context}
                       accessibilityRole="button"
                       accessibilityState={{expanded}}
                       onPress={() => setExpanded(!expanded)}
@@ -198,12 +284,20 @@ export function PersonalChatHeader({
                       </Text>
                     </Pressable>
                     {expanded ? (
-                      <Text
-                        selectable
-                        testID="ai-visible-context"
-                        style={[s.context, rtl && s.rtl]}>
-                        {snapshot.visibleContext}
-                      </Text>
+                      checks?.length ? (
+                        <AnswerChecks
+                          checks={checks}
+                          rtl={rtl}
+                          key={last?.answeredAt}
+                        />
+                      ) : (
+                        <Text
+                          selectable
+                          testID="ai-visible-context"
+                          style={[s.context, rtl && s.rtl]}>
+                          {snapshot.visibleContext}
+                        </Text>
+                      )
                     ) : null}
                   </>
                 ) : null}
@@ -263,5 +357,41 @@ const s = StyleSheet.create({
     paddingVertical: 8,
   },
   label: {flex: 1, color: colors.ink, fontSize: 16, fontWeight: '600'},
-  context: {fontSize: 14, color: colors.muted, lineHeight: 21},
+  context: {
+    fontSize: 14,
+    color: colors.muted,
+    lineHeight: 21,
+    userSelect: 'text',
+  },
+  checks: {
+    borderRadius: 14,
+    marginBottom: 12,
+    overflow: 'hidden',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  check: {
+    borderBottomColor: colors.border,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    minHeight: 48,
+  },
+  summary: {flex: 1, gap: 2},
+  checkTitle: {fontWeight: '600', fontSize: 15, color: colors.ink},
+  meta: {fontSize: 13, lineHeight: 19, color: colors.muted},
+  single: {paddingVertical: 8, paddingHorizontal: 12},
+  facts: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    lineHeight: 23,
+    backgroundColor: colors.soft,
+    color: colors.ink,
+  },
 });

@@ -348,12 +348,24 @@ the selected measurements and any gaps instead of full event lists.
 For supported recurring lows the writer gets one opportunity to improve a
 generic draft from the same data. If needed the app composes a local
 response from the measured hours, repeat days and any verified earlier log,
-and labels it as such in the transcript. Repeated recent readings under
-54 mg/dL prompt urgent review with the care team. See
+and labels it as such in the transcript. Default answers use a short finding,
+brief evidence lines and a separate follow-up when useful. An explicit
+request for more detail allows a longer answer. Historical sensor data alone
+does not set a same-day deadline. Repeated recent readings under 54 mg/dL
+warrant prompt review if confirmed. Current danger and severe events retain
+priority over the retrospective summary. See
 [ADA 2026 section 6, recommendation 6.19 and hypoglycemia risk](https://doi.org/10.2337/dc26-S006).
 A question about awareness can be answered with an editable draft. The
 app respects an existing answer or a request to skip questions. A simple
 answer continues the same conversation without another investigation.
+
+The inline comparison card comes from one validated Nightscout comparison.
+The two dated columns show full-day percentages on a shared 0–100% scale.
+A fourth row can compare time below 70 within one repeated-low window
+when both periods support that comparison. Missing baselines are never zero.
+Only bounded dates and metrics persist with the assistant response. Reopening
+the chat or viewing history requires no new reads. The menu expands one source
+at a time. Copied checks include all the available detail in grouped lines.
 
 The comparison measures elapsed CGM coverage in the existing AGP time windows.
 A percentage-point difference requires at least 70% coverage and at least

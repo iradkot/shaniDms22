@@ -143,6 +143,53 @@ describe('PersonalChat', () => {
     expect(sources).toHaveBeenCalledTimes(1);
   });
 
+  it('opens one source at a time and keeps the details selectable and scoped to the last answer', () => {
+    const checks = [
+      'Nightscout · השוואה לפי שעות · 2026-01-08 – 2026-01-14 · מתחת ל־70 5% · מול 2026-01-01 – 2026-01-07 · מתחת ל־70 6%',
+      'בדיקת המשך · Nightscout · סוכר לפי שעה · 2026-01-11 · מינימום 50 mg/dL · תיעוד חלקי',
+      'מודל התשובה · fixture',
+      'token=secret',
+    ];
+    const runtime = fixture({
+      visibleContext: 'private context',
+      messages: [{role: 'assistant', content: 'data', checks}],
+    });
+    act(() => {
+      tree = renderer.create(
+        <PersonalChat
+          locale="he"
+          runtime={runtime}
+          onOpenReports={jest.fn()}
+        />,
+      );
+    });
+    press('ai-chat-more');
+    absent('ai-visible-context');
+    press('ai-context-toggle');
+    expect(find('ai-check-toggle-0').props.accessibilityLabel).toContain(
+      '2026-01-08 עד 2026-01-14',
+    );
+    absent('ai-check-details-0');
+    absent('ai-check-toggle-2');
+    expect(JSON.stringify(tree.toJSON())).not.toMatch(
+      /private context|token=secret/,
+    );
+    press('ai-check-toggle-0');
+    expect(find('ai-check-toggle-0').props.accessibilityState.expanded).toBe(
+      true,
+    );
+    expect(find('ai-check-details-0').props).toMatchObject({
+      selectable: true,
+      children: 'מתחת ל־70 5%\nמול 2026-01-01 עד 2026-01-07\nמתחת ל־70 6%',
+    });
+    press('ai-check-toggle-1');
+    absent('ai-check-details-0');
+    expect(find('ai-check-details-1').props.children).toContain('תיעוד חלקי');
+    press('ai-context-toggle');
+    press('ai-context-toggle');
+    absent('ai-check-details-1');
+  });
+
   it('copies the full thread from the menu only on demand and offers a selectable fallback', async () => {
     const messages = [
       {role: 'user', content: 'אתמול?'},

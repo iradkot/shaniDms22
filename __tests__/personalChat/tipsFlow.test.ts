@@ -101,7 +101,7 @@ it.each(['he', 'en'] as const)(
     const content = he
       ? question
       : 'Give me tips based on my glucose and insulin over the last week';
-    const {answer, checks} = await runPersonalChat({
+    const {answer, checks, comparison} = await runPersonalChat({
       ...input,
       locale,
       messages: [{role: 'user', content}],
@@ -141,7 +141,19 @@ it.each(['he', 'en'] as const)(
     // Three 20-minute lows in seven 120-minute windows vs none the prior week.
     expect(answer).toMatch(/7\.1%.*0%/);
     expect(answer).toMatch(he ? /תוכנית/ : /plan/i);
-    expect(answer).toMatch(he ? /היום/ : /today/i);
+    expect(answer).not.toMatch(/היום|דחוף|today|urgent/i);
+    expect(answer).toMatch(he ? /בהקדם/ : /promptly/i);
+    expect(answer).toMatch(/^\*\*[^\n]+\*\*\n\n• /);
+    expect(comparison?.window).toEqual({
+      hours: '22:00–24:00',
+      previous: 0,
+      current: 7.14,
+    });
+    expect(comparison?.current).toMatchObject({
+      ...fullWeek,
+      below70: 0.6,
+      below54: 0.6,
+    });
     expect(answer).toMatch(he ? /בולוס/ : /bolus/i);
     expect(answer).toMatch(/21:45|45 (?:דקות|min)/);
     expect(answer).toMatch(he ? /הרגשת/ : /feel/i);
@@ -193,12 +205,41 @@ it.each(['prior answer', 'approved memory', 'declined questions'])(
   },
 );
 
-it('keeps a focused, grounded first reply', async () => {
-  const answer =
-    'כדאי לפנות עוד היום לצוות הסוכרת לבחינה של תוכנית האינסולין. בין 22:00 ל־24:00 נרשמו ערכים מתחת ל־54 מ״ג/ד״ל ב־3 ימים, 7.1% מהזמן מול 0% בשבוע הקודם. ב־14 בדצמבר ב־22:30 נמדד 48, 45 דקות אחרי בולוס מתועד. התיעוד הבזאלי חלקי ואין הוכחה לסיבה. הרגשת את הירידות האלה?';
-  const {input, chat} = fixture(answer);
-  expect((await runPersonalChat(input)).answer).toBe(answer);
+const calmReply = [
+  '**ירידות בשלושה ערבים**',
+  '• בין 22:00 ל־24:00 הסוכר היה מתחת ל־70 במשך 7.1% מהזמן.',
+  '• ב־14/12 ב־22:30 נמדדו 48 מ״ג/ד״ל, 45 דקות אחרי רישום בולוס.',
+  'בזאל מתועד חלקית. אם הירידות מתחת ל־54 אומתו, חשוב לבחון בהקדם את התוכנית עם הצוות.',
+  'הרגשת את הירידות האלה?',
+].join('\n');
+
+it('accepts a focused review without a mandatory same-day referral', async () => {
+  const {input, chat} = fixture(calmReply);
+  expect((await runPersonalChat(input)).answer).toBe(calmReply);
   expect(chat).toHaveBeenCalledTimes(2);
+});
+
+it('recomposes a historical same-day deadline without removing the safety finding', async () => {
+  const {input, chat} = fixture(calmReply.replace('בהקדם', '**היום**'));
+  const reply = await runPersonalChat(input);
+  expect(chat).toHaveBeenCalledTimes(3);
+  expect(reply.answer).not.toContain('היום');
+  expect(reply.answer).toContain('54');
+  expect(reply.answer).toContain('בהקדם');
+});
+
+it('keeps the relevant finding if the writer repeats one long unstructured paragraph', async () => {
+  const {input, chat} = fixture(calmReply.replace(/\n/g, ' '));
+  const reply = await runPersonalChat(input);
+  expect(chat).toHaveBeenCalledTimes(3);
+  expect(reply.answer).toContain('\n• ');
+  expect(reply.answer).toContain('45 דקות');
+  expect(reply.answer).toContain('חלקי');
+  expect(
+    reply.answer
+      .split('\n')
+      .every(line => line.trim().split(/\s+/).length <= 24),
+  ).toBe(true);
 });
 
 it('still blocks unsafe instructions instead of accepting a draft for rewriting', async () => {

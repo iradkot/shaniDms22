@@ -65,4 +65,94 @@ describe('chat transcript', () => {
     );
     expect(formatChatTranscript({messages: []}, 'en')).toBe('');
   });
+
+  const span = '2026-01-08 – 2026-01-14';
+  const prior = '2026-01-01 – 2026-01-07';
+  const summary = 'Nightscout · Matched hours · ' + span;
+  const periods = [
+    summary,
+    'Target 70–160 mg/dL',
+    'CGM coverage 89%',
+    'Below 70 6%',
+    'Below 54 2%',
+    'In range 65%',
+    'vs ' + prior,
+    'CGM coverage 93%',
+    'Below 70 5%',
+    'Below 54 1%',
+    'In range 74%',
+  ].join(' · ');
+
+  it('groups measurements under each source without losing dates, limits or values', () => {
+    const follow =
+      'Follow-up · Nightscout · Hourly glucose, carbs and boluses · 2026-01-11';
+    const checks = [
+      periods,
+      follow +
+        ' · Estimated insulin 25.49 U · Recorded boluses 10 U · Partial records · Basal coverage 15%',
+      'Answer model · fixture',
+    ];
+    const content = formatChatTranscript(
+      {messages: [{role: 'assistant', content: 'Example.', checks}]},
+      'en',
+    );
+    expect(content).toContain(
+      '• ' + summary + '\n  Target 70–160 mg/dL · CGM coverage 89%',
+    );
+    expect(content).toContain('\n  vs ' + prior + '\n  CGM coverage 93%');
+    expect(content).toContain('• ' + follow + '\n  Estimated insulin 25.49 U');
+    expect(content.replace(/\n {2}/g, ' · ')).toContain(
+      '• ' + checks.join('\n• '),
+    );
+    expect(content).not.toContain('Time below 70 mg/dL from');
+  });
+
+  it('exports the matching time band independently of full-day values and assistant prose', () => {
+    const comparison = {
+      targetMin: 70,
+      targetMax: 160,
+      current: {
+        startDate: '2026-01-08',
+        endDate: '2026-01-14',
+        below70: 6,
+        below54: 2,
+        inTarget: 65,
+      },
+      previous: {
+        startDate: '2026-01-01',
+        endDate: '2026-01-07',
+        below70: 5,
+        below54: 1,
+        inTarget: 74,
+      },
+      window: {hours: '12:00–16:00', current: 4.75, previous: 0},
+    };
+    const message = {
+      role: 'assistant',
+      content: 'Example 12:00–16:00',
+      checks: [periods],
+      comparison,
+    } as const;
+    const en = formatChatTranscript({messages: [message]}, 'en');
+    expect(en).toContain(
+      'Time below 70 mg/dL from 12:00 to 16:00\n  ' +
+        span +
+        ' · 4.75%\n  ' +
+        prior +
+        ' · 0%',
+    );
+    const he = formatChatTranscript({messages: [message]}, 'he');
+    expect(he).toContain(
+      'בין 12:00 ל־16:00\n  מ־2026-01-08 עד 2026-01-14 · 4.75%\n  מ־2026-01-01 עד 2026-01-07 · 0%',
+    );
+    const corrupt = {
+      ...comparison,
+      window: {...comparison.window, previous: Infinity},
+    };
+    const invalid = formatChatTranscript(
+      {messages: [{...message, comparison: corrupt}]},
+      'en',
+    );
+    expect(invalid).not.toMatch(/Time below 70 mg\/dL from|Infinity|4.75%/);
+  });
 });

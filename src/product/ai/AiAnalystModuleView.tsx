@@ -20,7 +20,7 @@ import type {AiAnalystModuleRuntime} from './runtime';
 import {ChatScreen} from './ChatScreen';
 import {ChatTextSelection} from './ChatTextSelection';
 import {CopyConversationAction} from './CopyConversationAction';
-import {PersonalChatSources} from './PersonalChatMessage';
+import {PersonalChatAnswer, PersonalChatSources} from './PersonalChatMessage';
 import {RecommendationLanding} from './RecommendationLanding';
 import {getReleaseSafetyPolicy, pilotAiNotice} from '../../modules/releaseSafety/policy';
 import {
@@ -148,11 +148,16 @@ const MessageBubble = ({
           locale={locale}
           message={message}
           index={messageIndex}
+          formatted={message.role === 'assistant' && !!message.comparison}
         />
       </View>
-      <Text accessible selectable style={[styles.messageText, rtl && styles.rtlText]}>
-        {message.content}
-      </Text>
+      {message.role === 'assistant' && message.comparison ? (
+        <PersonalChatAnswer message={message} locale={locale} index={messageIndex} />
+      ) : (
+        <Text accessible selectable style={[styles.messageText, rtl && styles.rtlText]}>
+          {message.content}
+        </Text>
+      )}
       <PersonalChatSources locale={locale} sources={message.sources} />
       {message.role === 'assistant' && runtime ? (
         <RecommendationFeedbackControl

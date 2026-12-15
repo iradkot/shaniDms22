@@ -5,7 +5,7 @@ import {selectLowWindow} from './review';
 
 export const TIPS_INSTRUCTIONS = [
   'Personal history tips: give a concrete next step tied to the strongest measured pattern, the matched comparison where supported and what could change the interpretation. Do the available analysis yourself. No generic checklist, invitation to investigate, or instructions to open a timeline.',
-  'If focus is present use its hours, count of dates (never count episodes) and example if available. For recent repeated readings below 54 recommend contacting the diabetes team today for urgent plan review. Never infer a particular setting or recommend changing it. Absence of a focus does not establish safety. Do not downplay an isolated or poorly covered very low reading.',
+  'Start with the main pattern or change, never a routine referral. When available, use focus hours, number of days (never count episodes) and one example. Omit unrelated carb totals and bolus counts. Never infer or prescribe a setting. Treat past CGM samples as historical. For recurrent readings below 54, briefly note the importance of prompt plan review if confirmed. No bold warning or arbitrary deadline based only on historical samples. If there is evidence of current danger or a severe event, prioritize safety. Never assume safety from missing data.',
   'A lowReadings example is a measurement, not onset. A prior bolus start or carb entry is a same-day log within three hours, not proof of delivery, intake, active insulin or cause. Never claim no event from missing records. Specify the timing of one real example. Identify partial basal records if relevant.',
   `End with one short question about a missing personal detail that matters to this finding, unless already answered, declined or unnecessary. When focus.askAboutSymptoms is true and this is still unknown, ask "${lowFollowUp.he.question}" or "${lowFollowUp.en.question}" in the reply language. If false, omit the question. In Hebrew express ranges with the words מ־ and עד using only supplied values. The question should be answerable from experience without checking a log. Never request measurements already available.`,
 ].join('\n');
@@ -165,7 +165,9 @@ export function buildTipsGuidance(input: TipsInput) {
     day => row(day.insulin).quality === 'partial',
   );
   const recent = differenceInCalendarDays(now, parseISO(endDate)) === 1;
-  const urgent = recent && below54 >= 2;
+  // The count is for the whole period. It cannot diagnose an emergency
+  // now, nor tell us whether the sensor readings were confirmed.
+  const repeatedVeryLowReadings = recent && below54 >= 2;
   const askAboutSymptoms =
     !/הרגשתי|מרגיש[ה]? (?:את ה)?(?:יריד|היפו)|תסמינ|בלי שאלות|אל תשאל|לא זוכר|לא רוצה לענות|רק חלק מהן|only some|\b(?:feel|felt|symptoms?|no questions|do not ask|don['’]t (?:ask|remember))\b/i.test(
       userContext,
@@ -176,12 +178,16 @@ export function buildTipsGuidance(input: TipsInput) {
     percentBelow70: selected.percent,
     previousPercentBelow70: before,
     wholePeriodDaysBelow54: below54,
-    urgent,
+    repeatedVeryLowReadings,
     askAboutSymptoms,
     example: event,
   };
   const period = he
-    ? `מ־${dateLabel(startDate, true)} עד ${dateLabel(endDate, true)}`
+    ? recent && span === 7
+      ? 'במהלך השבוע'
+      : `מ־${dateLabel(startDate, true)} עד ${dateLabel(endDate, true)}`
+    : recent && span === 7
+    ? 'the week'
     : dateLabel(startDate, false) + '–' + dateLabel(endDate, false);
   const when =
     hours === '00:00–24:00'
@@ -191,13 +197,24 @@ export function buildTipsGuidance(input: TipsInput) {
       : he
       ? `בין ${hours.slice(0, 5)} ל־${hours.slice(-5)}`
       : 'At ' + hours;
-  const step = urgent
-    ? he
-      ? 'כדאי לפנות עוד היום לצוות הסוכרת לבדיקה דחופה של תוכנית האינסולין.'
-      : 'Contact your diabetes team today for an urgent review of your insulin plan.'
-    : he
-    ? 'כדאי לבחון עם צוות הסוכרת את תוכנית האינסולין בשעות שבהן חזרו הירידות.'
-    : 'Review your insulin plan with your diabetes team, focusing on the hours with recurring lows.';
+  const pct = (n: number) =>
+    n > 0 && n < 0.1 ? '<0.1%' : Number(n.toFixed(1)) + '%';
+  const title = he
+    ? `**הייתי מתמקד בירידות ${when}**`
+    : `**Focus on lows ${when.toLowerCase()}**`;
+  const baseline =
+    before === undefined
+      ? ''
+      : (he ? ' לעומת ' : ' vs ') +
+        pct(before) +
+        (he ? ' בתקופה הקודמת' : ' previously');
+  const finding = he
+    ? `מתחת ל־70 מ״ג/ד״ל ב־${days} ימים (${pct(
+        selected.percent,
+      )} מהזמן${baseline}).`
+    : `Below 70 mg/dL on ${days} days (${pct(
+        selected.percent,
+      )} of observed time${baseline}).`;
   const lowDays =
     below54 === 1
       ? he
@@ -208,41 +225,29 @@ export function buildTipsGuidance(input: TipsInput) {
       : `on ${below54} days`;
   const lows = below54
     ? he
-      ? `${period} נרשמו ערכים מתחת ל־54 מ״ג/ד״ל ${lowDays}.`
-      : `During ${period}, the sensor recorded values below 54 mg/dL ${lowDays}.`
+      ? `${period} נמדדו ערכים מתחת ל־54 ${lowDays}.`
+      : `Across ${period}, the sensor recorded values below 54 ${lowDays}.`
     : '';
-  const pct = (n: number) =>
-    n > 0 && n < 0.1 ? '<0.1%' : Number(n.toFixed(1)) + '%';
-  const baseline =
-    before === undefined
-      ? ''
-      : (he ? ' לעומת ' : ' vs ') +
-        pct(before) +
-        (he ? ' בתקופה הקודמת' : ' in the prior period');
-  const noBaseline =
-    before === undefined
-      ? he
-        ? 'אין די נתונים להשוואה לתקופה הקודמת.'
-        : 'There is too little coverage for a comparison.'
-      : '';
-  const finding = he
-    ? `${when} הסוכר היה מתחת ל־70 מ״ג/ד״ל ב־${days} ימים (${pct(
-        selected.percent,
-      )} מזמן המדידה${baseline}).`
-    : `${when}, glucose was below 70 mg/dL on ${days} days (${pct(
-        selected.percent,
-      )} of observed time${baseline}).`;
-  const limit = he
-    ? (partial ? 'תיעוד האינסולין חלקי. ' : '') +
-      'אי אפשר לקבוע מהנתונים איזו הגדרה, אם בכלל, גרמה לירידות.'
-    : (partial ? 'Insulin records are partial. ' : '') +
-      'The data cannot establish which setting, if any, caused the lows.';
+  const review = repeatedVeryLowReadings
+    ? he
+      ? 'אם אומתו, חשוב לבחון בהקדם את התוכנית עם הצוות.'
+      : 'If confirmed, review the plan promptly with your diabetes team.'
+    : '';
+  const limit = partial
+    ? he
+      ? 'תיעוד האינסולין חלקי. הסיבה לירידות לא ברורה.'
+      : 'Insulin records are partial. The cause is unclear.'
+    : he
+    ? 'הנתונים לא מראים מה גרם לירידות.'
+    : 'These records cannot show the cause.';
   const followUp = lowFollowUp[he ? 'he' : 'en'].question;
   const localAnswer = [
-    ['**' + step + '**', lows].filter(Boolean).join(' '),
-    [!lows && period, finding, noBaseline, sequence, limit]
+    title,
+    [finding, sequence, limit]
       .filter(Boolean)
-      .join(' '),
+      .map(line => '• ' + line)
+      .join('\n'),
+    [lows, review].filter(Boolean).join(' '),
     askAboutSymptoms && followUp,
   ]
     .filter(Boolean)
@@ -251,9 +256,13 @@ export function buildTipsGuidance(input: TipsInput) {
     (hours !== '00:00–24:00' && !answer.includes(hours.slice(0, 5))) ||
     !/70|%/.test(answer) ||
     (below54 > 0 && !answer.includes('54')) ||
-    (urgent &&
-      (!/היום|דחו[ףפ]|today|urgent/i.test(answer) ||
-        !/צוות|מרפא|רופא|team|clinician|doctor/i.test(answer))) ||
+    // Do not require a same-day deadline or give it emphasis when the
+    // only evidence is a count of historical sensor readings.
+    (repeatedVeryLowReadings &&
+      (!/תוכ?נית|צוות|רופא|מרפא|plan|team|clinician|doctor/i.test(answer) ||
+        /(?:היום|today)[^.!?\n]{0,65}(?:צוות|רופא|מרפא|doctor|clinician|team)|(?:צוות|רופא|מרפא|doctor|clinician|team)[^.!?\n]{0,65}(?:היום|today)/i.test(
+          answer,
+        ))) ||
     (event &&
       ((event.key === 'lastBolusStart'
         ? !/בולוס|bolus/i.test(answer)

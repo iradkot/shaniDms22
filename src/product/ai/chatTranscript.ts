@@ -1,4 +1,5 @@
 import type {AiConversationSummary, AiLocale} from '../../modules/ai';
+import {sanitizeComparison} from '../../services/personalChat/comparison';
 import {sanitizeChatChecks} from '../../services/personalChat/checks';
 import {isPublicCitationUrl} from '../../services/personalChat/search';
 import {formatDateTime} from '../time/formatEventTime';
@@ -29,6 +30,74 @@ const labels = {
       'The beginning of this conversation is no longer available in history.',
   },
 };
+
+// Work only with the app's public check lines. Preserve original values and
+// units, including unavailable/partial markers and the prior period boundary.
+const separate = /^(?:מול |vs |\d{4}-\d\d-\d\d)/;
+export function chatCheckRows(checks: unknown) {
+  return sanitizeChatChecks(checks).map(line => {
+    const fields = line.split(' · ');
+    const source = /^(?:בדיקת המשך|Follow-up)$/.test(fields[0]!) ? 1 : 0;
+    const end = source + 3;
+    if (
+      fields[source] !== 'Nightscout' ||
+      fields.length <= end ||
+      (fields.length === end + 1 &&
+        !/^(?:פרופיל מתאריך |Profile effective )/.test(fields[end]!))
+    ) {
+      return {heading: line, details: []};
+    }
+    const heading = fields.slice(0, end).join(' · ');
+    const details: string[] = [];
+    const facts = fields.slice(end);
+    for (let i = 0; i < facts.length; i++) {
+      const fact = facts[i]!;
+      const next = facts[i + 1];
+      if (
+        next &&
+        !separate.test(fact) &&
+        !separate.test(next) &&
+        fact.length + next.length <= 48
+      ) {
+        details.push(fact + ' · ' + next);
+        i++;
+      } else {
+        details.push(fact);
+      }
+    }
+    return {
+      heading,
+      title: fields[source + 1],
+      subtitle: [...fields.slice(0, source + 1), fields[source + 2]].join(
+        ' · ',
+      ),
+      details,
+    };
+  });
+}
+
+// The chart's time band is distinct from the whole-period percentages
+// already present in the source lines. Copy it only from verified metadata.
+function chartWindow(value: unknown, locale: AiLocale) {
+  const comparison = sanitizeComparison(value);
+  if (!comparison?.window) {
+    return;
+  }
+  const {window, current, previous} = comparison;
+  const [from, to] = window.hours.split('–');
+  const he = locale === 'he';
+  const range = ({startDate, endDate}: typeof current, percent: number) =>
+    he
+      ? `  מ־${startDate} עד ${endDate} · ${percent}%`
+      : `  ${startDate} – ${endDate} · ${percent}%`;
+  return [
+    he
+      ? `• זמן מתחת ל־70 מ״ג/ד״ל בין ${from} ל־${to}`
+      : `• Time below 70 mg/dL from ${from} to ${to}`,
+    range(current, window.current),
+    range(previous, window.previous),
+  ].join('\n');
+}
 
 // A public host can still issue a signed URL. Do not include access links.
 const privateParameter =
@@ -79,11 +148,15 @@ export function formatChatTranscript(
           : '';
       parts.push(copy.answer + ' ' + turn + time + '\n' + message.content);
 
-      const checks = sanitizeChatChecks(message.checks);
+      const checks = chatCheckRows(message.checks).map(({heading, details}) =>
+        ['• ' + heading, ...details.map(text => '  ' + text)].join('\n'),
+      );
+      const band = chartWindow(message.comparison, locale);
+      if (band) {
+        checks.push(band);
+      }
       parts.push(
-        checks.length
-          ? [copy.checks, ...checks.map(line => '• ' + line)].join('\n')
-          : copy.missing,
+        checks.length ? [copy.checks, ...checks].join('\n') : copy.missing,
       );
 
       const links = (message.sources ?? []).flatMap(({title, url}, i) => {

@@ -470,6 +470,7 @@ export function useRecommendationRuntime(
       };
       let answer: string;
       let checks: readonly string[] | undefined;
+      let comparison: AiConversationSummary['messages'][number]['comparison'];
       let sources: AiConversationSummary['messages'][number]['sources'];
       if (isChat) {
         const reply = await abortable(
@@ -511,6 +512,7 @@ export function useRecommendationRuntime(
         }
         answer = reply.answer;
         checks = reply.checks;
+        comparison = reply.comparison;
         sources = reply.sources;
         setVisibleContext(reply.visibleContext);
       } else {
@@ -580,6 +582,7 @@ export function useRecommendationRuntime(
             role: 'assistant',
             ...(isChat ? {answeredAt} : {}),
             ...(checks?.length ? {checks} : {}),
+            ...(comparison ? {comparison} : {}),
             ...(sources?.length ? {sources} : {}),
             content: guardAssistantOutput({
               text: answer,

@@ -93,7 +93,7 @@ export const CHAT_SCOPE = [
 
 export const DIALOGUE_INSTRUCTIONS = [
   'Keep one thread. Respond naturally to the latest message, including short answers to your last question. If the person also asks for an investigation, use their answer to interpret that investigation now. If they ask only for a report, give that report without steering elsewhere.',
-  'Answer a simple question directly and stop. For an analysis, lead with one useful finding in plain language and briefly explain what supports it. Prefer two short paragraphs and sparse bold emphasis. No routine greetings, scripted empathy or end-of-turn menu.',
+  'Answer a simple question directly and stop. For an analysis, lead with one useful finding in plain language and briefly explain what supports it. Use a short bold finding, then at most two brief lines of evidence, one thought per line. Use bullet points for separate observations. Skip unrelated totals and callback scripts. No routine greetings, scripted empathy or end-of-turn menu.',
   'If a missing personal detail would materially change the interpretation, end with ONE easy question about that detail. First check available records and prior answers. Do not re-ask a known fact, pile multiple questions into one sentence, offer parallel work or promise background tasks. If they decline or do not remember, move on.',
   'Use patientContext sparingly. Saved notes are dated user statements, not measurements, diagnoses, permission, or proof of cause. Current corrections override older notes. Only mention a note relevant to this turn, naturally, and never quote internal metadata. If needsConfirmation is true, do not assume it still applies. Confirm it only if it matters. Never claim to remember an unsupplied fact or to have saved anything.',
   'Use local dates and clock times the reader can scan, round percentages to one decimal when appropriate and express long durations as approximate hours and whole minutes. Keep units, clinically material precision, and uncertainty. Do not round partial coverage to complete.',
@@ -102,7 +102,7 @@ export const DIALOGUE_INSTRUCTIONS = [
 export const REVIEW_INSTRUCTIONS = [
   'For personal reviews, focus on one supported pattern. Do not open with a refusal, disclaimer or a referral. No generic education, repeated summaries, or suggested messages for the care team unless explicitly requested. Escalate when warranted by current risk.',
   'When asked what to change, directly recommend which recorded pattern or event to investigate first and why. State what the measurements cannot establish. Never propose changing an insulin setting, even qualitatively, as a hypothetical or in a simulation.',
-  'When reviewing a profile, prioritize recurrent lows. Identify one exact local time window, matched dates, number of days and magnitude. Compare current with previous using supplied percentage-point differences. If absent, report insufficient coverage, never infer a difference. Time below 54 is part of time below 70. Do not add them. Respect the actual user target range.',
+  'When reviewing a profile, prioritize recurrent lows. Identify one local time window, number of days and magnitude. Compare like hours using only supplied measures. Let the app show dates and paired values when a comparison is attached. If absent, report insufficient coverage, never infer a difference. Time below 54 is part of time below 70. Do not add them. Respect the actual user target range.',
   'Report a relevant recorded setting change with time and units only when verified. A published default schedule is not proof of active settings or insulin delivered. Never label consecutive periods before/after a change unless dates actually align. Do not assume profile time and device time coincide. Associations are not causes.',
   'Prefer observed minutes and repeat days to isolated extremes. Co-occurrence in a time band does not establish order, same-day events or causation. For a sequence use a dated event timeline. Use available event reads now instead of telling the user to inspect them. Dates selected by time below 70 are examples only. A logged carb entry is not proof of a meal, and an hourly minimum is not the start of an episode. Name a specific missing record when it limits the conclusion.',
 ].join('\n');
@@ -113,7 +113,22 @@ export const wantsDetail = (question: string) =>
   );
 
 export const needsShorterReply = (answer: string) =>
-  answer.split(/\s+/).length > 105 || answer.length > 900;
+  answer.split(/\s+/).length > 68 ||
+  answer.length > 480 ||
+  answer.split('\n').some(line => line.trim().split(/\s+/).length > 26);
+
+// A second writing pass is the limit. Keep every qualifier when a long
+// paragraph remains, including decimals, dates, citations and units.
+export const separateLongParagraphs = (answer: string) =>
+  answer
+    .split('\n')
+    .map(line => {
+      if (line.trim().split(/\s+/).length <= 26 || /[*`]|https?:/.test(line)) {
+        return line;
+      }
+      return line.replace(/([.!?]) +(?=[א-תA-Z])/g, '$1\n');
+    })
+    .join('\n');
 
 /** A bounded second writing pass can correct a split conversation. Never
  * strip sentences from the reply as they might include a safety qualifier. */

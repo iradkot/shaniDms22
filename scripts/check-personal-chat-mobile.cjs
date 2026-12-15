@@ -50,13 +50,13 @@ async function openPreview(browser, locale, width, fixedTime) {
   return {page, find, clipboard, errors, shot};
 }
 
-async function exerciseTips(browser, locale) {
+async function exerciseTips(browser, locale, width) {
   const he = locale === 'he';
   // Local midnight has passed, UTC midnight hasn't.
   const {page, find, clipboard, errors, shot} = await openPreview(
     browser,
     locale,
-    390,
+    width,
     new Date('2026-12-15T00:30:00+02:00'),
   );
   const calls = [];
@@ -83,7 +83,29 @@ async function exerciseTips(browser, locale) {
   await find('ai-chat-copy-1').waitFor();
   assert.equal(count('preview-profile-read'), 1);
   assert.equal(count('preview-draft-investigation'), 2);
-  const answer = await find('ai-chat-text-1').innerText();
+  const answer = [
+    await find('ai-chat-text-1').innerText(),
+    await find('ai-chat-question-1').innerText(),
+  ].join('\n');
+  const card = find('ai-comparison-1');
+  await card.waitFor();
+  assert.ok(
+    await card.evaluate(node => node.scrollWidth <= node.clientWidth + 1),
+  );
+  assert.match(
+    await find('ai-compare-1-below70').innerText(),
+    /0%[\s\S]*1\.04%/,
+  );
+  assert.match(
+    await find('ai-compare-1-below54').innerText(),
+    /0%[\s\S]*0\.15%/,
+  );
+  assert.match(
+    await find('ai-compare-1-window').innerText(),
+    /22:00[\s\S]*12\.5%/,
+  );
+  assert.doesNotMatch(answer, /היום|דחוף|today|urgent/i);
+  assert.match(answer, /• /);
   assert.match(answer, /22:00/);
   assert.match(answer, /12\.5%/);
   assert.match(answer, he ? /מתחת ל־54/ : /below 54/i);
@@ -93,6 +115,14 @@ async function exerciseTips(browser, locale) {
   assert.equal((answer.match(/\?/g) || []).length, 1);
   assert.match(answer, he ? /הרגשת.*\?$/ : /feel.*\?$/i);
   await shot('tips');
+  await find('ai-chat-more').tap();
+  await find('ai-context-toggle').tap();
+  await find('ai-check-toggle-1').tap();
+  assert.match(await find('ai-check-details-1').innerText(), /2026-12-01/);
+  await find('ai-check-toggle-2').tap();
+  assert.equal(await find('ai-check-details-1').count(), 0);
+  await find('ai-check-details-2').waitFor();
+  await find('ai-chat-close').tap();
 
   // The suggestion is editable. Only the explicit send starts a new turn.
   const draft = he ? 'לא הרגשתי אותן ' : 'I did not feel them ';
@@ -113,7 +143,9 @@ async function exerciseTips(browser, locale) {
   await find('ai-chat-more').tap();
   await find('ai-copy-conversation').tap();
   const transcript = await clipboard();
+  assert.match(transcript, /22:00[^\n]*24:00\n {2}[^\n]+12\.5%/);
   const checks = transcript
+    .replace(/\n {2}/g, ' · ')
     .split('\n')
     .filter(line => line.startsWith('•') && line.includes('Nightscout'));
   assert.equal(checks.length, 5);
@@ -138,7 +170,7 @@ async function exerciseTips(browser, locale) {
   assert.match(transcript, /לא נשלפו נתונים חדשים|No new data was retrieved/);
   assert.deepEqual(errors, []);
   await page.close();
-  console.log(locale, 'weekly tips and follow-up passed');
+  console.log(locale, width, 'weekly tips and follow-up passed');
 }
 
 async function exercise(browser, locale, width) {
@@ -292,7 +324,9 @@ async function exercise(browser, locale, width) {
   });
   try {
     for (const locale of ['he', 'en']) {
-      await exerciseTips(browser, locale);
+      for (const w of [390, 320]) {
+        await exerciseTips(browser, locale, w);
+      }
     }
     for (const locale of ['he', 'en']) {
       for (const width of [320, 390, 768]) {

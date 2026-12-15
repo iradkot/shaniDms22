@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type {AiConversationMessage, AiLocale} from '../../modules/ai';
+import {ChatComparisonCard} from './ChatComparisonCard';
 import {copyChatText} from './chatClipboard';
 import {answerRuns, ChatTextSelection} from './ChatTextSelection';
 import {isPublicCitationUrl} from '../../services/personalChat/search';
@@ -90,7 +91,7 @@ export function PersonalChatSources({
 
 // Keep one selectable paragraph flow, even for mixed RTL text and numbers.
 // Model text never loads media. Only verified citation indices can open URLs.
-const Answer = memo(function Answer({
+export const PersonalChatAnswer = memo(function PersonalChatAnswer({
   message,
   locale,
   index: messageIndex,
@@ -123,6 +124,13 @@ const Answer = memo(function Answer({
         </Text>
       );
     });
+  // Keep the one follow-up adjacent to its quick replies. The full message
+  // stays intact for copying, text selection and the next turn.
+  const question =
+    message.comparison && message.content.match(/\n+([^\n?]{1,150}\?)$/)?.[1];
+  const body = question
+    ? message.content.slice(0, -question.length).trimEnd()
+    : message.content;
   return (
     <>
       <Text
@@ -130,7 +138,7 @@ const Answer = memo(function Answer({
         selectable
         testID={`ai-chat-text-${messageIndex}`}
         style={[s.text, locale === 'he' && s.rtl]}>
-        {answerRuns(message.content).map(({text, bold}, index) =>
+        {answerRuns(body).map(({text, bold}, index) =>
           bold ? (
             <Text key={index} style={s.bold}>
               {withCitations(text)}
@@ -140,6 +148,22 @@ const Answer = memo(function Answer({
           ),
         )}
       </Text>
+      {message.comparison ? (
+        <ChatComparisonCard
+          value={message.comparison}
+          locale={locale}
+          index={messageIndex}
+        />
+      ) : null}
+      {question ? (
+        <Text
+          accessible
+          selectable
+          testID={`ai-chat-question-${messageIndex}`}
+          style={[s.text, s.followUp, locale === 'he' && s.rtl]}>
+          {question}
+        </Text>
+      ) : null}
       {failed ? (
         <Text
           accessibilityLiveRegion="polite"
@@ -208,7 +232,7 @@ export function PersonalChatMessage({
   };
   return (
     <View>
-      <Answer message={message} locale={locale} index={index} />
+      <PersonalChatAnswer message={message} locale={locale} index={index} />
       <PersonalChatSources locale={locale} sources={message.sources} />
       <View style={[s.actions, rtl && s.reverse]}>
         <Pressable
@@ -300,6 +324,7 @@ const s = StyleSheet.create({
     // Resolve punctuation independently for each Hebrew or English paragraph.
     ...(Platform.OS === 'web' ? {unicodeBidi: 'plaintext'} : {}),
   },
+  followUp: {marginTop: 12, fontWeight: '600'},
   citation: {
     fontWeight: '700',
     color: colors.teal,
