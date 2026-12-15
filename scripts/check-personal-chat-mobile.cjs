@@ -13,6 +13,10 @@ async function exercise(browser, locale, width) {
     viewport: {width, height: width === 320 ? 568 : 760},
     hasTouch: true,
   });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
+    origin: new URL(url).origin,
+  });
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => {
@@ -44,6 +48,26 @@ async function exercise(browser, locale, width) {
   await find('ai-chat-copy-1').waitFor();
   assert.match(await find('ai-chat-thread').innerText(), /32\.4/);
   await shot('reply');
+  const firstQuestion = await find('ai-chat-text-0').innerText();
+  for (const index of [0, 1]) {
+    const direct = find('ai-chat-text-' + index);
+    assert.equal(
+      await direct.evaluate(el => getComputedStyle(el).userSelect),
+      'text',
+    );
+    await find('ai-chat-select-' + index).tap();
+    const field = find('ai-chat-selection-text');
+    assert.equal(await field.inputValue(), await direct.innerText());
+    await field.evaluate(el => {
+      el.focus();
+      el.setSelectionRange(2, 9);
+    });
+    await field.press('Shift');
+    await find('ai-chat-selection-copy').tap();
+    assert.equal(await clipboard(), (await field.inputValue()).slice(2, 9));
+    await find('ai-chat-selection-close').tap();
+    await field.waitFor({state: 'hidden'});
+  }
   const input = find('ai-composer-input');
   await input.fill('Search web');
   await input.press('Shift+Enter');
@@ -56,6 +80,22 @@ async function exercise(browser, locale, width) {
   await find('ai-source-0').waitFor();
   await shot('sources');
   await find('ai-chat-more').tap();
+  await find('ai-copy-conversation').waitFor();
+  await page.evaluate(() =>
+    Promise.all(document.getAnimations().map(animation => animation.finished)),
+  );
+  await page.screenshot({
+    path: output + '/' + locale + '-' + width + '-copy.png',
+  });
+  await find('ai-copy-conversation').tap();
+  const transcript = await clipboard();
+  assert.ok(transcript.includes(firstQuestion));
+  assert.match(
+    transcript,
+    /32\.4[^]*Nightscout[^]*Search web\nCGM[^]*glucose monitoring terminology[^]*https:\/\/example\.org/,
+  );
+  assert.ok(transcript.includes(locale === 'he' ? 'תשובה 2' : 'Answer 2'));
+  assert.doesNotMatch(transcript, /Synthetic source/);
   await find('ai-chat-sources').tap();
   await find('chat-source-add').tap();
   await find('chat-source-name-0').fill('Weather');
@@ -90,6 +130,11 @@ async function exercise(browser, locale, width) {
   await find('ai-chat-copy-1').waitFor();
   await find('ai-history-open').tap();
   await find('ai-history').waitFor();
+  const view = locale === 'he' ? 'צפייה בשיחה' : 'View conversation';
+  await page.getByText(view, {exact: true}).last().tap();
+  await find('ai-history-detail').waitFor();
+  await find('ai-copy-conversation').tap();
+  assert.equal(await clipboard(), transcript);
   assert.deepEqual(errors, []);
   await page.close();
   console.log(locale, width, 'passed');

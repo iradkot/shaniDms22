@@ -124,6 +124,7 @@ describe('PersonalChat', () => {
       );
     });
     press('ai-chat-more');
+    absent('ai-copy-conversation');
     find('ai-patient-memory');
     absent('ai-visible-context');
     press('ai-context-toggle');
@@ -140,6 +141,60 @@ describe('PersonalChat', () => {
       act(() => tree.root.findByType(Modal).props.onDismiss());
     }
     expect(sources).toHaveBeenCalledTimes(1);
+  });
+
+  it('copies the full thread from the menu only on demand and offers a selectable fallback', async () => {
+    const messages = [
+      {role: 'user', content: 'אתמול?'},
+      {
+        role: 'assistant',
+        content: 'תוצאה',
+        checks: ['Nightscout · 2026-12-12'],
+      },
+    ] as const;
+    const render = (busy: boolean) => (
+      <PersonalChat
+        locale="he"
+        runtime={fixture({
+          busy,
+          messages: messages.slice(1),
+          transcript: {messages},
+          visibleContext: 'Private context',
+          draft: 'Unsent draft',
+        })}
+        onOpenReports={jest.fn()}
+      />
+    );
+    const setString = jest.mocked(Clipboard.setString);
+    setString.mockClear();
+    act(() => {
+      tree = renderer.create(render(true));
+    });
+    press('ai-chat-more');
+    const copy = () =>
+      act(async () => {
+        await find('ai-copy-conversation').props.onPress();
+      });
+    expect(find('ai-copy-conversation').props.disabled).toBe(true);
+    await copy();
+    expect(setString).not.toHaveBeenCalled();
+    act(() => tree.update(render(false)));
+    setString.mockImplementationOnce(() => {
+      throw new Error('Private failure');
+    });
+    await copy();
+    const fallback = find('ai-copy-fallback').props;
+    expect(fallback.selectable).toBe(true);
+    expect(fallback.children).toContain('שאלה 1\nאתמול?');
+    expect(fallback.children).toContain('תשובה 1\nתוצאה');
+    expect(fallback.children).toContain('Nightscout · 2026-12-12');
+    expect(fallback.children).not.toMatch(/Private|Unsent/);
+    await copy();
+    expect(setString).toHaveBeenLastCalledWith(fallback.children);
+    expect(find('ai-copy-conversation').props.accessibilityLabel).toBe(
+      'השיחה הועתקה',
+    );
+    absent('ai-copy-fallback');
   });
 
   it('submits the draft, exposes accessible stop and retry, then restores editing', () => {

@@ -5,6 +5,7 @@ import {
   type RecommendationRunInput,
 } from '../aiRecommendations/recommendationOrchestrator';
 import {assertRecommendationOutputSafe} from '../aiRecommendations/recommendationOutputSafety';
+import {checkFacts, checkLabel, sanitizeChatChecks} from './checks';
 import type {ChatData} from './data';
 import type {ChatEndpoint, ChatEndpointReader} from './external';
 import {parsePlan} from './plan';
@@ -136,7 +137,10 @@ export async function runPersonalChat(input: ChatInput) {
   let sources: AiConversationMessage['sources'];
   let budget = 64000;
   let profileAllowed: boolean | undefined;
-  const collect = async (reads: ReturnType<typeof expandReview>) => {
+  const collect = async (
+    reads: ReturnType<typeof expandReview>,
+    followUp = false,
+  ) => {
     for (const read of reads) {
       active();
       const key = JSON.stringify(read);
@@ -145,17 +149,18 @@ export async function runPersonalChat(input: ChatInput) {
       }
       seen.add(key);
       let result: unknown;
-      let label = 'Nightscout';
+      const source =
+        read.kind === 'api'
+          ? input.endpoints.find(e => e.id === read.id)
+          : undefined;
+      const label = checkLabel(read, he, source?.name);
+      const record = (details: string) => {
+        const prefix = followUp ? (he ? 'בדיקת המשך' : 'Follow-up') : '';
+        context.push([prefix, label, details].filter(Boolean).join(' · '));
+      };
       try {
         switch (read.kind) {
           case 'compare':
-            label +=
-              ' · ' +
-              (he ? 'השוואה לפי שעות' : 'Matched hours') +
-              ' · ' +
-              read.startDate +
-              ' – ' +
-              read.endDate;
             onProgress?.(
               he
                 ? 'משווה את אותן שעות בשתי התקופות…'
@@ -165,10 +170,6 @@ export async function runPersonalChat(input: ChatInput) {
             break;
           case 'summary':
           case 'events':
-            label +=
-              ' · ' +
-              read.startDate +
-              (read.endDate === read.startDate ? '' : ' – ' + read.endDate);
             onProgress?.(
               he
                 ? 'קורא את הנתונים מ־Nightscout…'
@@ -178,7 +179,6 @@ export async function runPersonalChat(input: ChatInput) {
             break;
           case 'insight':
             if (read.name === 'profile') {
-              label += he ? ' · פרופיל מתועד' : ' · Recorded profile';
               if (tools.insights) {
                 profileAllowed ??= Boolean(await input.confirmProfile?.());
                 active();
@@ -188,7 +188,11 @@ export async function runPersonalChat(input: ChatInput) {
                     error:
                       'Profile not authorized. Continue without settings. Do not infer their values.',
                   });
-                  context.push(label + (he ? ' · לא נקרא' : ' · skipped'));
+                  record(
+                    he
+                      ? 'ללא אישור, הבדיקה לא בוצעה'
+                      : 'Skipped without approval',
+                  );
                   continue;
                 }
               }
@@ -198,17 +202,13 @@ export async function runPersonalChat(input: ChatInput) {
                   : 'Checking recorded profile changes…',
               );
             } else {
-              label += ' · ' + read.name;
               onProgress?.(
                 he ? 'בודק דפוסים בהיסטוריה…' : 'Checking past patterns…',
               );
             }
-            label += ' · ' + read.days + (he ? ' ימים' : ' days');
             result = await tools.insights?.read(read.name, read.days, signal);
             break;
           case 'api': {
-            const source = input.endpoints.find(e => e.id === read.id);
-            label = source?.name ?? 'API';
             if (source) {
               onProgress?.(
                 he ? 'בודק את המקור ' + label + '…' : 'Reading ' + label + '…',
@@ -226,11 +226,19 @@ export async function runPersonalChat(input: ChatInput) {
       const size = JSON.stringify(result)?.length ?? 0;
       if (size > budget || !size) {
         observations.push({read, error: noData});
-        context.push(label + (he ? ' · לא זמין' : ' · unavailable'));
+        record(
+          size > budget
+            ? he
+              ? 'התוצאה חרגה ממגבלת הגודל ולא נכללה'
+              : 'Result too large to include'
+            : he
+            ? 'לא זמין'
+            : 'Unavailable',
+        );
       } else {
         budget -= size;
         observations.push({read, label, result});
-        context.push(label);
+        record(checkFacts(read, result, he));
       }
     }
   };
@@ -250,7 +258,11 @@ export async function runPersonalChat(input: ChatInput) {
           web: result.text,
           citations: sources.map(s => s.title),
         });
-        context.push((he ? 'חיפוש · ' : 'Web · ') + query);
+        context.push(
+          he
+            ? `חיפוש ברשת · ${query} · מספר מקורות ${sources.length}`
+            : `Web search · ${query} · Sources ${sources.length}`,
+        );
       } catch {
         observations.push({web: noData});
         context.push(he ? 'החיפוש ברשת לא היה זמין' : 'Web search unavailable');
@@ -308,6 +320,7 @@ export async function runPersonalChat(input: ChatInput) {
       expandReview(more.reads, now)
         .filter(read => read.kind !== 'api')
         .slice(0, 2),
+      true,
     );
     answer = await ask(
       writer + '\nReturn the final answer now. No more tools.',
@@ -328,11 +341,20 @@ export async function runPersonalChat(input: ChatInput) {
     throw new Error('Invalid final answer');
   }
   assertRecommendationOutputSafe(answer);
+  const checks = sanitizeChatChecks(
+    context.length
+      ? context
+      : [
+          he
+            ? 'לא נשלפו נתונים חדשים לתשובה הזו'
+            : 'No new data was retrieved for this answer',
+        ],
+  );
   return {
     answer,
     sources,
+    checks,
     visibleContext:
-      [...context, input.patientContext].filter(Boolean).join('\n') ||
-      undefined,
+      [...checks, input.patientContext].filter(Boolean).join('\n') || undefined,
   };
 }

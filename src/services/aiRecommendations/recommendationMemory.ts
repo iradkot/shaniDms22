@@ -1,3 +1,4 @@
+import {sanitizeChatChecks} from '../personalChat/checks';
 import {selectQuestions} from '../personalChat/preferences';
 import {isPublicCitationUrl} from '../personalChat/search';
 import {
@@ -273,6 +274,8 @@ const sanitize = (value: unknown): RecommendationMemory => {
   const seenConversations = new Set<string>();
   const messagePositions = new Map<string, Map<number, number>>();
   let historyChars = 0;
+  // Keep a separate bounded allowance so evidence never displaces messages.
+  let checkBudget = 200_000;
   if (Array.isArray(value.conversations)) {
     const sorted = value.conversations
       .filter(record)
@@ -329,9 +332,22 @@ const sanitize = (value: unknown): RecommendationMemory => {
           break;
         }
         conversationChars += sourceChars;
+        const checks =
+          raw.role === 'assistant' ? sanitizeChatChecks(raw.checks) : [];
+        const checkChars = checks.reduce((sum, line) => sum + line.length, 0);
+        const saveChecks = checks.length > 0 && checkChars <= checkBudget;
+        if (saveChecks) {
+          checkBudget -= checkChars;
+        }
         messages.unshift({
           role: raw.role,
           content,
+          ...(saveChecks ? {checks} : {}),
+          ...(raw.role === 'assistant' &&
+          timestamp(raw.answeredAt) &&
+          raw.answeredAt <= 8_640_000_000_000_000
+            ? {answeredAt: raw.answeredAt}
+            : {}),
           ...(sources.length ? {sources} : {}),
         });
         originalPositions.unshift(firstIndex + index);
@@ -355,6 +371,9 @@ const sanitize = (value: unknown): RecommendationMemory => {
         createdAt: Number(item.createdAt),
         updatedAt: Number(item.updatedAt),
         messages,
+        ...(item.truncated === true || messages.length < item.messages.length
+          ? {truncated: true}
+          : {}),
         ...(recommendation ? {recommendation} : {}),
         ...(recommendationFocus ? {recommendationFocus} : {}),
       });

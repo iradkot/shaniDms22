@@ -64,10 +64,15 @@ export type AiConversationRole = 'user' | 'assistant';
 export interface AiConversationMessage {
   readonly role: AiConversationRole;
   readonly content: string;
+  /** Displayable observations for this answer only, never prompts or raw tool output. */
+  readonly checks?: readonly string[];
+  readonly answeredAt?: number;
   readonly sources?: readonly {readonly title: string; readonly url: string}[];
 }
 
 export interface AiConversationSummary {
+  /** Earlier messages were removed by the local history retention limit. */
+  readonly truncated?: boolean;
   readonly recommendation?: AiRecommendationRequest;
   readonly recommendationFocus?: AiConversationFocus;
   readonly id: string;

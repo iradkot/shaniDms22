@@ -1236,6 +1236,57 @@ describe('personal chat across platforms', () => {
     expect(h.runtime.snapshot.patientMemory?.questionCount).toBe(0);
   });
 
+  it('retains separate checks through a reload without passing them as conversation text', async () => {
+    const {ports, chat, storage} = fixtures();
+    const data = jest.fn().mockResolvedValue({
+      period: {insulin: {totalUnits: 31.7}},
+      privateKey: 'not-in-history',
+    });
+    const h = await mount({...ports, chatTools: {data}});
+    chat.mockResolvedValueOnce('{"reads":[{"kind":"summary","startDate":"2026-10-04","endDate":"2026-10-04"}]}')
+      .mockResolvedValueOnce('Recorded total.');
+    await act(async () => h.runtime.sendQuestion!('How much insulin?'));
+    chat.mockResolvedValueOnce(plan).mockResolvedValueOnce('This is a definition.');
+    await act(async () => h.runtime.sendQuestion!(question));
+    const thread = h.runtime.snapshot.history[0]!;
+    const first = thread.messages[1]!;
+    expect(first.checks?.[0]).toMatch(/Nightscout.*2026-10-04.*31\.7 U/);
+    expect(first.answeredAt).toEqual(expect.any(Number));
+    expect(thread.messages[3]?.checks).toEqual(['No new data was retrieved for this answer']);
+    expect(JSON.stringify([...storage.values.values()])).not.toMatch(/not-in-history|transcript/);
+    const writer = chat.mock.calls[3]![0][1]!;
+    expect(JSON.parse(writer.content).conversation).toEqual([
+      {role: 'user', content: 'How much insulin?'},
+      {role: 'assistant', content: 'Recorded total.'},
+    ]);
+    const second = await mount(ports);
+    await act(async () => second.runtime.resumeConversation(thread.id));
+    expect(second.runtime.snapshot.transcript?.messages).toEqual(thread.messages);
+    expect(second.runtime.snapshot.visibleContext).toEqual(thread.messages[3]?.checks?.[0]);
+    expect(data).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps earlier turns for copying only until a long active session closes', async () => {
+    const {ports, chat} = fixtures();
+    const h = await mount(ports);
+    for (let i = 0; i < 7; i++) {
+      chat.mockResolvedValueOnce(plan).mockResolvedValueOnce('Answer ' + i);
+      await act(async () => h.runtime.sendQuestion!('Question ' + i + ' ' + 'x'.repeat(7500)));
+    }
+    const {transcript, history} = h.runtime.snapshot;
+    expect(transcript?.messages).toHaveLength(14);
+    expect(transcript?.messages[0]?.content).toMatch(/^Question 0/);
+    expect(transcript?.messages[13]?.content).toBe('Answer 6');
+    expect(transcript?.truncated).toBeUndefined();
+    expect(history[0]?.truncated).toBe(true);
+    expect(history[0]?.messages.length).toBeLessThan(14);
+    act(() => h.runtime.openLanding());
+    expect(h.runtime.snapshot.transcript).toBeUndefined();
+    await act(async () => h.runtime.resumeConversation(history[0]!.id));
+    expect(h.runtime.snapshot.transcript?.messages).toEqual(history[0]?.messages);
+    expect(h.runtime.snapshot.transcript?.truncated).toBe(true);
+  });
+
   it('restores a failed or cancelled first question for retry with no duplicates',async()=>{
     const {ports,chat}=fixtures();
     const h=await mount(ports);

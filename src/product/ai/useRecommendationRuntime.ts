@@ -1,3 +1,4 @@
+import type {ChatTranscript} from './chatTranscript';
 import {
   useCallback,
   useEffect,
@@ -41,6 +42,10 @@ import {
   getAiConnectionErrorCode,
 } from '../settings/aiConnectionFeedback';
 import type {LocalAccountWorkspaceScope} from '../../modules/privacy/localAccountCleanup';
+
+type ActiveConversation = AiConversationSummary & {
+  readonly transcript?: ChatTranscript;
+};
 
 type Chat = Parameters<typeof runRecommendation>[0]['chat'];
 export type RecommendationEvidence =
@@ -186,7 +191,7 @@ export function useRecommendationRuntime(
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [memoryError, setMemoryError] = useState<string>();
   const [surface, setSurface] = useState<AiAnalystSurface>();
-  const [session, setSession] = useState<AiConversationSummary>();
+  const [session, setSession] = useState<ActiveConversation>();
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
@@ -205,7 +210,7 @@ export function useRecommendationRuntime(
   const pendingTurn = useRef<
     | {
         readonly runId: number;
-        readonly previous: AiConversationSummary | undefined;
+        readonly previous: ActiveConversation | undefined;
         readonly pending: AiConversationSummary;
         readonly question: string;
       }
@@ -308,7 +313,7 @@ export function useRecommendationRuntime(
   const execute = async (
     start: AiRecommendationStart,
     question: string,
-    previous?: AiConversationSummary,
+    previous?: ActiveConversation,
   ) => {
     if (scope.current !== ports.scopeId) {
       return;
@@ -355,6 +360,7 @@ export function useRecommendationRuntime(
     const now = Date.now();
     const pending: AiConversationSummary = {
       id: previous?.id ?? newId(),
+      ...(previous?.truncated ? {truncated: true} : {}),
       title: previous?.title ?? question.slice(0, 80),
       specialist:
         start.request.kind === 'meal' ? 'meal-analysis' : 'general-chat',
@@ -438,6 +444,7 @@ export function useRecommendationRuntime(
         }
       };
       let answer: string;
+      let checks: readonly string[] | undefined;
       let sources: AiConversationSummary['messages'][number]['sources'];
       if (isChat) {
         const reply = await abortable(
@@ -474,6 +481,7 @@ export function useRecommendationRuntime(
           return;
         }
         answer = reply.answer;
+        checks = reply.checks;
         sources = reply.sources;
         setVisibleContext(reply.visibleContext);
       } else {
@@ -535,13 +543,16 @@ export function useRecommendationRuntime(
         }
         assertEvidenceCurrent();
       }
+      const answeredAt = Date.now();
       const complete: AiConversationSummary = {
         ...pending,
-        updatedAt: Date.now(),
+        updatedAt: answeredAt,
         messages: [
           ...pending.messages,
           {
             role: 'assistant',
+            ...(isChat ? {answeredAt} : {}),
+            ...(checks?.length ? {checks} : {}),
             ...(sources?.length ? {sources} : {}),
             content: guardAssistantOutput({
               text: answer,
@@ -550,8 +561,23 @@ export function useRecommendationRuntime(
           },
         ],
       };
+      // Only the display history is capped. Keep a complete transcript of an
+      // open chat for copying, without extending retention or model context.
+      const transcript: ChatTranscript = previous?.transcript
+        ? {
+            ...previous.transcript,
+            messages: [
+              ...previous.transcript.messages,
+              ...complete.messages.slice(-2),
+            ],
+          }
+        : complete;
+      const active = (item: AiConversationSummary): ActiveConversation =>
+        isChat && item.messages.length < transcript.messages.length
+          ? {...item, transcript}
+          : item;
       pendingTurn.current = undefined;
-      setSession(complete);
+      setSession(active(complete));
       try {
         const saved = await abortable(
           store.update(value => ({
@@ -572,8 +598,10 @@ export function useRecommendationRuntime(
         if (current()) {
           setMemory(saved);
           setSession(
-            saved.conversations.find(item => item.id === complete.id) ??
-              complete,
+            active(
+              saved.conversations.find(item => item.id === complete.id) ??
+                complete,
+            ),
           );
           setMemoryError(undefined);
         }
@@ -724,12 +752,14 @@ export function useRecommendationRuntime(
       request.current = start;
       setSurface({kind: 'conversation'});
       setDraft('');
+      const lastAnswer = item.messages[item.messages.length - 1];
       setVisibleContext(
-        createAiConversationLaunch({
-          specialist: item.specialist,
-          locale,
-          ...(start.focus ? {focus: start.focus} : {}),
-        }).visibleContext,
+        lastAnswer?.checks?.join('\n') ||
+          createAiConversationLaunch({
+            specialist: item.specialist,
+            locale,
+            ...(start.focus ? {focus: start.focus} : {}),
+          }).visibleContext,
       );
       setError(undefined);
       setMemoryError(undefined);
@@ -802,6 +832,7 @@ export function useRecommendationRuntime(
           ? {
               activeSpecialist: session.specialist,
               messages: session.messages,
+              transcript: session.transcript ?? session,
               visibleContext,
               draft,
               busy,

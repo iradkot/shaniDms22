@@ -9,6 +9,8 @@ import {
 } from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type {AiConversationMessage, AiLocale} from '../../modules/ai';
+import {copyChatText} from './chatClipboard';
+import {answerRuns, ChatTextSelection} from './ChatTextSelection';
 import {isPublicCitationUrl} from '../../services/personalChat/search';
 import {recommendationColors as colors} from './RecommendationControls';
 import type {AiAnalystModuleRuntime} from './runtime';
@@ -91,14 +93,13 @@ export function PersonalChatSources({
 const Answer = memo(function Answer({
   message,
   locale,
+  index: messageIndex,
 }: {
   message: AiConversationMessage;
   locale: AiLocale;
+  index: number;
 }) {
   const [failed, setFailed] = useState(false);
-  const formatted = message.content
-    .replace(/^#{1,6} +(.+)$/gm, '**$1**')
-    .replace(/^[*-] +/gm, '• ');
   const withCitations = (text: string) =>
     text.split(/(\[[1-9]\])/g).map((part, index) => {
       if (index % 2 === 0) {
@@ -124,14 +125,18 @@ const Answer = memo(function Answer({
     });
   return (
     <>
-      <Text selectable style={[s.text, locale === 'he' && s.rtl]}>
-        {formatted.split(/(\*\*[^*\n]+\*\*)/g).map((part, index) =>
-          index % 2 ? (
+      <Text
+        accessible
+        selectable
+        testID={`ai-chat-text-${messageIndex}`}
+        style={[s.text, locale === 'he' && s.rtl]}>
+        {answerRuns(message.content).map(({text, bold}, index) =>
+          bold ? (
             <Text key={index} style={s.bold}>
-              {withCitations(part.slice(2, -2))}
+              {withCitations(text)}
             </Text>
           ) : (
-            withCitations(part)
+            withCitations(text)
           ),
         )}
       </Text>
@@ -168,24 +173,34 @@ export function PersonalChatMessage({
     }
     return undefined;
   }, [status]);
+  const select = (
+    <ChatTextSelection
+      locale={locale}
+      message={message}
+      index={index}
+      formatted={message.role === 'assistant'}
+    />
+  );
   if (message.role === 'user') {
     return (
-      <View style={[s.bubble, rtl && s.bubbleRtl]}>
-        <Text selectable style={[s.text, rtl && s.right]}>
-          {message.content}
-        </Text>
+      <View style={[s.question, !rtl && s.reverse]}>
+        <View style={[s.bubble, rtl && s.bubbleRtl]}>
+          <Text
+            accessible
+            selectable
+            testID={`ai-chat-text-${index}`}
+            style={[s.text, rtl && s.right]}>
+            {message.content}
+          </Text>
+        </View>
+        {select}
       </View>
     );
   }
 
   const copyAnswer = async () => {
     try {
-      if (Platform.OS === 'web') {
-        await navigator.clipboard.writeText(message.content);
-      } else {
-        const clipboard = require('@react-native-clipboard/clipboard').default;
-        clipboard.setString(message.content);
-      }
+      await copyChatText(message.content);
       setStatus('copied');
     } catch {
       setStatus('copyFailed');
@@ -193,7 +208,7 @@ export function PersonalChatMessage({
   };
   return (
     <View>
-      <Answer message={message} locale={locale} />
+      <Answer message={message} locale={locale} index={index} />
       <PersonalChatSources locale={locale} sources={message.sources} />
       <View style={[s.actions, rtl && s.reverse]}>
         <Pressable
@@ -208,6 +223,7 @@ export function PersonalChatMessage({
             size={17}
           />
         </Pressable>
+        {select}
         {runtime.saveFeedback && runtime.snapshot.patientMemory?.enabled
           ? (['helpful', 'not-helpful'] as const).map(value => {
               const positive = value === 'helpful';
@@ -262,8 +278,9 @@ const s = StyleSheet.create({
   reverse: {flexDirection: 'row-reverse'},
   grow: {flex: 1},
   pressed: {opacity: 0.55},
+  question: {flexDirection: 'row', alignItems: 'center'},
   bubble: {
-    alignSelf: 'flex-end',
+    flexShrink: 1,
     maxWidth: '88%',
     paddingHorizontal: 16,
     paddingVertical: 10,
@@ -272,11 +289,11 @@ const s = StyleSheet.create({
     borderBottomRightRadius: 6,
   },
   bubbleRtl: {
-    alignSelf: 'flex-start',
     borderBottomLeftRadius: 6,
     borderBottomRightRadius: 21,
   },
   text: {
+    userSelect: 'text',
     fontSize: 16,
     lineHeight: 25,
     color: colors.ink,

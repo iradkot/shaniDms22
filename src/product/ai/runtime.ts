@@ -1,3 +1,4 @@
+import type {ChatTranscript} from './chatTranscript';
 import type {ChatEndpoint} from '../../services/personalChat/external';
 import type {
   AiConversationFocus,
@@ -23,6 +24,8 @@ export type AiAnalystSurface =
 
 export interface AiAnalystModuleSnapshot {
   readonly personalChat?: boolean;
+  /** Full current session when it is longer than the retained history. */
+  readonly transcript?: ChatTranscript;
   readonly searchQuery?: string;
   readonly chatSources?: {
     endpoints: readonly ChatEndpoint[];

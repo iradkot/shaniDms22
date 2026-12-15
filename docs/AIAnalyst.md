@@ -252,6 +252,17 @@ It can be disabled or cleared independently of conversation history. This is
 local retrieval, with no model training. A thread uses its own recent messages
 even when cross-thread personalization is disabled.
 
+The overflow menu copies the open conversation on request. History details
+offer the same action for the retained thread. Both questions and answers
+support direct text selection and a separate selection dialog. The clipboard
+can contain personal health information. Copying does not send a message.
+New chat answers retain a timestamp, a bounded summary of actual checks
+(including skipped or unavailable reads) and public citations. Copy excludes
+unsent drafts, cross-thread context, internal prompts and raw tool payloads.
+Missing checks and known gaps in retained history are labeled explicitly.
+Longer open chats retain the earlier turns in memory for copying until the
+session closes, without extending storage or the model's conversation window.
+
 The initial structured plan can select up to four read-only operations. A
 single refinement can request more local evidence, capped at five reads total.
 After public content enters the answer no further tools are available.

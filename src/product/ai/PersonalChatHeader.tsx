@@ -14,6 +14,7 @@ import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type {AiLocale} from '../../modules/ai';
 import {recommendationColors as colors} from './RecommendationControls';
+import {CopyConversationAction} from './CopyConversationAction';
 import {PatientMemoryControl} from './RecommendationPersonalization';
 import type {AiAnalystModuleRuntime} from './runtime';
 
@@ -151,6 +152,11 @@ export function PersonalChatHeader({
               <ScrollView
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={s.menu}>
+                <CopyConversationAction
+                  locale={locale}
+                  transcript={snapshot.transcript ?? snapshot}
+                  busy={snapshot.busy}
+                />
                 {onManageSources
                   ? action(
                       'database-outline',

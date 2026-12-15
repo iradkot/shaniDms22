@@ -18,6 +18,8 @@ import {
 import {ProductPage, productUiTokens} from '../ui';
 import type {AiAnalystModuleRuntime} from './runtime';
 import {ChatScreen} from './ChatScreen';
+import {ChatTextSelection} from './ChatTextSelection';
+import {CopyConversationAction} from './CopyConversationAction';
 import {PersonalChatSources} from './PersonalChatMessage';
 import {RecommendationLanding} from './RecommendationLanding';
 import {getReleaseSafetyPolicy, pilotAiNotice} from '../../modules/releaseSafety/policy';
@@ -128,7 +130,7 @@ const MessageBubble = ({
   readonly locale: AiLocale;
   readonly message: AiConversationMessage;
   readonly runtime?: AiAnalystModuleRuntime;
-  readonly messageIndex?: number;
+  readonly messageIndex: number;
 }) => {
   const rtl = locale === 'he';
   const copy = COPY[locale];
@@ -138,14 +140,21 @@ const MessageBubble = ({
         styles.messageBubble,
         message.role === 'user' ? styles.userMessage : styles.assistantMessage,
       ]}>
-      <Text style={[styles.messageRole, rtl && styles.rtlText]}>
-        {message.role === 'user' ? copy.you : copy.assistant}
-      </Text>
-      <Text selectable style={[styles.messageText, rtl && styles.rtlText]}>
+      <View style={[styles.messageHeading, rtl && styles.rowReverse]}>
+        <Text style={[styles.messageRole, rtl && styles.rtlText]}>
+          {message.role === 'user' ? copy.you : copy.assistant}
+        </Text>
+        <ChatTextSelection
+          locale={locale}
+          message={message}
+          index={messageIndex}
+        />
+      </View>
+      <Text accessible selectable style={[styles.messageText, rtl && styles.rtlText]}>
         {message.content}
       </Text>
       <PersonalChatSources locale={locale} sources={message.sources} />
-      {message.role === 'assistant' && runtime && messageIndex !== undefined ? (
+      {message.role === 'assistant' && runtime ? (
         <RecommendationFeedbackControl
           key={runtime.snapshot.recommendationContextKey}
           locale={locale}
@@ -180,6 +189,11 @@ const Conversation = ({
         onPress={runtime.openLanding}
         secondary
         testID="ai-open-menu"
+      />
+      <CopyConversationAction
+        locale={locale}
+        transcript={snapshot.transcript ?? snapshot}
+        busy={snapshot.busy}
       />
       {snapshot.visibleContext ? (
         <View style={styles.contextCard} testID="ai-visible-context">
@@ -408,11 +422,17 @@ const HistoryDetail = ({
       subtitle={formatDateTime(conversation.updatedAt, locale)}
       testID="ai-history-detail"
       title={conversation.title}>
+      <CopyConversationAction
+        key={conversation.id}
+        locale={locale}
+        transcript={conversation}
+      />
       {conversation.messages.map((message, index) => (
         <MessageBubble
           key={`${message.role}-${index}`}
           locale={locale}
           message={message}
+          messageIndex={index}
         />
       ))}
       <View style={[styles.detailActions, rtl && styles.rowReverse]}>
@@ -599,6 +619,7 @@ const styles = StyleSheet.create({
     borderColor: '#D5E5DF',
     borderWidth: 1,
   },
+  messageHeading: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
   messageRole: {
     color: recommendationColors.teal,
     fontSize: 11,
