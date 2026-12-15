@@ -1,4 +1,7 @@
-export {AI_SPECIALIST_DEFINITIONS, getAiSpecialistDefinition} from './specialists';
+export {
+  AI_SPECIALIST_DEFINITIONS,
+  getAiSpecialistDefinition,
+} from './specialists';
 export {createAiConversationLaunch} from './launch';
 export {decodeAiConversationHistory} from './history';
 export type {
@@ -12,5 +15,6 @@ export type {
   AiSpecialistDefinition,
   AiSpecialistId,
   ChatComparison,
+  ChatFollowUp,
 } from './types';
 export * from './recommendations';

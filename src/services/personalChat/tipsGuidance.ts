@@ -1,13 +1,13 @@
 import {differenceInCalendarDays, format, parseISO} from 'date-fns';
 import {finiteNumber, isRecord} from '../../modules/shared/values';
-import {lowFollowUp} from './lowFollowUp';
+import {buildChatFollowUp} from './followUp';
 import {selectLowWindow} from './review';
 
 export const TIPS_INSTRUCTIONS = [
   'Personal history tips: give a concrete next step tied to the strongest measured pattern, the matched comparison where supported and what could change the interpretation. Do the available analysis yourself. No generic checklist, invitation to investigate, or instructions to open a timeline.',
   'Start with the main pattern or change, never a routine referral. When available, use focus hours, number of days (never count episodes) and one example. Omit unrelated carb totals and bolus counts. Never infer or prescribe a setting. Treat past CGM samples as historical. For recurrent readings below 54, briefly note the importance of prompt plan review if confirmed. No bold warning or arbitrary deadline based only on historical samples. If there is evidence of current danger or a severe event, prioritize safety. Never assume safety from missing data.',
   'A lowReadings example is a measurement, not onset. A prior bolus start or carb entry is a same-day log within three hours, not proof of delivery, intake, active insulin or cause. Never claim no event from missing records. Specify the timing of one real example. Identify partial basal records if relevant.',
-  `End with one short question about a missing personal detail that matters to this finding, unless already answered, declined or unnecessary. When focus.askAboutSymptoms is true and this is still unknown, ask "${lowFollowUp.he.question}" or "${lowFollowUp.en.question}" in the reply language. If false, omit the question. In Hebrew express ranges with the words מ־ and עד using only supplied values. The question should be answerable from experience without checking a log. Never request measurements already available.`,
+  'When focus is supplied, finish with the finding. The app handles any follow-up questions separately. Do not include questions or offers in the answer. In Hebrew express ranges with the words מ־ and עד using only supplied values.',
 ].join('\n');
 
 const row = (v: unknown): Record<string, unknown> => (isRecord(v) ? v : {});
@@ -168,10 +168,13 @@ export function buildTipsGuidance(input: TipsInput) {
   // The count is for the whole period. It cannot diagnose an emergency
   // now, nor tell us whether the sensor readings were confirmed.
   const repeatedVeryLowReadings = recent && below54 >= 2;
-  const askAboutSymptoms =
-    !/הרגשתי|מרגיש[ה]? (?:את ה)?(?:יריד|היפו)|תסמינ|בלי שאלות|אל תשאל|לא זוכר|לא רוצה לענות|רק חלק מהן|only some|\b(?:feel|felt|symptoms?|no questions|do not ask|don['’]t (?:ask|remember))\b/i.test(
-      userContext,
-    );
+  const followUp = buildChatFollowUp({
+    startDate,
+    endDate,
+    hours,
+    hasPriorLog: !!event,
+    userContext,
+  });
   const focus = {
     hours,
     daysBelow70: days,
@@ -179,7 +182,6 @@ export function buildTipsGuidance(input: TipsInput) {
     previousPercentBelow70: before,
     wholePeriodDaysBelow54: below54,
     repeatedVeryLowReadings,
-    askAboutSymptoms,
     example: event,
   };
   const period = he
@@ -240,7 +242,6 @@ export function buildTipsGuidance(input: TipsInput) {
     : he
     ? 'הנתונים לא מראים מה גרם לירידות.'
     : 'These records cannot show the cause.';
-  const followUp = lowFollowUp[he ? 'he' : 'en'].question;
   const localAnswer = [
     title,
     [finding, sequence, limit]
@@ -248,7 +249,6 @@ export function buildTipsGuidance(input: TipsInput) {
       .map(line => '• ' + line)
       .join('\n'),
     [lows, review].filter(Boolean).join(' '),
-    askAboutSymptoms && followUp,
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -269,6 +269,6 @@ export function buildTipsGuidance(input: TipsInput) {
         : !/פחמימ|carb/i.test(answer)) ||
         (!answer.includes(event.time) &&
           !answer.includes(String(event.minutes))))) ||
-    (askAboutSymptoms ? !/[?؟]\s*[*_]*$/.test(answer) : /[?؟]/.test(answer));
-  return {focus, localAnswer, needsRewrite};
+    /[?؟]/.test(answer);
+  return {focus, followUp, localAnswer, needsRewrite};
 }

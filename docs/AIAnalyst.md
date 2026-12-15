@@ -249,7 +249,7 @@ uses the existing account and workspace memory store, conversation retention,
 cancellation, feedback, and output checks. The writer has one conversational
 goal at a time. It can combine an answer to a prior question with a request
 for further analysis. A profile review with repeated low readings can inspect
-up to two dated examples before asking one question about missing context.
+up to two dated examples before asking about missing context.
 When the assistant asks whether a remembered routine still applies, a quick
 reply fills an editable draft. Sending remains a separate action.
 
@@ -355,9 +355,29 @@ does not set a same-day deadline. Repeated recent readings under 54 mg/dL
 warrant prompt review if confirmed. Current danger and severe events retain
 priority over the retrospective summary. See
 [ADA 2026 section 6, recommendation 6.19 and hypoglycemia risk](https://doi.org/10.2337/dc26-S006).
-A question about awareness can be answered with an editable draft. The
-app respects an existing answer or a request to skip questions. A simple
-answer continues the same conversation without another investigation.
+
+For a personal tips review with a verified recurring low window, the app
+offers up to three optional questions. A prior bolus or carbohydrate log
+can make reported meal timing useful. With no such log, a question about a
+meter check can help distinguish unknown and discordant readings. Recent
+answers, relevant saved context and requests to skip questions are checked
+using Hebrew and English wording. Older single-question messages still
+support editable draft replies.
+
+The user can toggle individual choices, dismiss the card, or send the
+selected answers together with optional text in the regular composer. A
+structured reply rechecks the original completed period and up to two
+example dates in the same time window. The timeline includes the preceding
+three hours within each local day. No new profile access, web search or
+external endpoint is initiated. The app skips the automatic reads for
+recognized current-risk language and opt-outs. The writer receives the
+answers separately from measured data and is asked to explain what changed.
+Only the additional free text is eligible for an optional memory suggestion.
+The copied conversation includes the questions and submitted answers.
+
+[Personal chat model routing](BACKEND_DEPLOYMENT.md#personal-chat-model-routing)
+describes the server and provider checks. The transcript distinguishes the
+answer model from a rejected route and from a locally composed answer.
 
 The inline comparison card comes from one validated Nightscout comparison.
 The two dated columns show full-day percentages on a shared 0–100% scale.

@@ -31,7 +31,11 @@ export interface ChatDataRequest {
 export type ChatData = (
   request: ChatDataRequest,
   signal: AbortSignal,
-  options?: {allowProfileEstimates: boolean; focusLowReadings: boolean},
+  options?: {
+    allowProfileEstimates: boolean;
+    focusLowReadings: boolean;
+    eventHours?: string;
+  },
 ) => Promise<unknown>;
 
 type Read<T> = (
@@ -214,6 +218,7 @@ export const createChatData =
           window,
           treatments: treatments?.records,
           includeEvents: request.kind === 'events',
+          ...(options?.eventHours && {eventHours: options.eventHours}),
         });
         // For targeted follow-ups send the selected samples with their prior
         // logs, not two days of redundant hourly tables and raw event lists.

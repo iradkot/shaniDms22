@@ -190,11 +190,20 @@ for planning and everyday conversation and
 for investigations and approved public searches. Investigations can cost
 more. Unrelated features keep their configured model.
 
-For the default configuration, a definitive server or provider model rejection
-allows a single fallback to GPT-5.5. Only the server allowlist rejection is
-cached per owner for five minutes. A timeout, quota error, incomplete answer
-or unrecognized failure does not trigger that fallback. The per-answer checks
-show the model used for the answer and any different public search model.
+By default, investigations try Astra, then Sol, then GPT-5.5. Planning and
+ordinary chat try Sol, then GPT-5.5. Each step requires an explicit model
+rejection. A timeout, quota error, incomplete answer, ambiguous parameter
+error or unrecognized failure stops the request. Custom models stay pinned.
+
+The per-answer checks identify the successful route and any fallback reason.
+For a server rejection (`unsupported_model`), review the deployed
+`ALLOWED_LLM_MODELS` against the list above. The privacy deploy preserves
+the existing environment, so deploying code alone may retain an old list.
+Apply any reviewed model additions to that environment while preserving
+other settings. Allow up to five minutes for the client’s per-account
+allowlist cache to expire. For a provider rejection
+(`provider_model_unavailable`), verify model access for the vaulted key’s
+OpenAI project. The client never caches provider rejections.
 
 After deployment test using a consenting test account and synthetic data.
 Confirm an ordinary greeting reports Sol, a period comparison reports Astra

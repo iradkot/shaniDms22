@@ -91,6 +91,7 @@ interface ChatDayInput {
   readonly treatments: readonly Record<string, unknown>[] | undefined;
   readonly observedAtMs: number;
   readonly includeEvents: boolean;
+  readonly eventHours?: string;
 }
 
 function eventGlucose(
@@ -147,9 +148,29 @@ function eventGlucose(
 }
 
 export function chatDay(input: ChatDayInput) {
-  const {daily, window, treatments, observedAtMs, includeEvents} = input;
+  const {daily, window, treatments, observedAtMs} = input;
   const events = treatments && treatmentFacts(treatments, window, observedAtMs);
   const loggedCarbs = events?.filter(event => event.carbsGrams !== undefined);
+  // Filter before the event cap so high-volume days don't lose the evening
+  // timeline. Hour labels are local, including both hours on a DST rollback.
+  const focus = input.eventHours;
+  const fromHour = focus ? Math.max(0, Number(focus.slice(0, 2)) - 3) : 0;
+  const untilHour = focus ? Number(focus.slice(-5, -3)) : 24;
+  const inWindow = (hour: number) => hour >= fromHour && hour < untilHour;
+  const timeline = focus
+    ? events?.filter(row => inWindow(new Date(row.at).getHours()))
+    : events;
+  const detail = input.includeEvents ? eventGlucose(input, events) : undefined;
+  if (focus && detail) {
+    detail.hourlyGlucoseMgDl = detail.hourlyGlucoseMgDl.filter(row =>
+      inWindow(Number(row.from.slice(11, 13))),
+    );
+    detail.lowReadings.examples = detail.lowReadings.examples.filter(
+      row =>
+        row.at.slice(11, 16) >= focus.slice(0, 5) &&
+        row.at.slice(11, 16) < focus.slice(-5),
+    );
+  }
   return {
     date: formatISO(window.startMs, {representation: 'date'}),
     ...(daily.isPartialDay && {partialDay: true}),
@@ -167,14 +188,21 @@ export function chatDay(input: ChatDayInput) {
     loggedCarbsGrams: loggedCarbs?.length
       ? rounded(loggedCarbs.reduce((sum, row) => sum + row.carbsGrams!, 0))
       : undefined,
-    ...(includeEvents
+    ...(detail
       ? {
-          ...eventGlucose(input, events),
+          ...detail,
+          ...(focus && {
+            timeline: {
+              focus,
+              fromLocalHour: fromHour,
+              untilLocalHourExclusive: untilHour,
+            },
+          }),
           loggedEventsCount: events?.length,
-          loggedEvents: events
+          loggedEvents: timeline
             ?.slice(0, 80)
             .map(row => ({...row, at: formatISO(row.at)})),
-          ...(events && events.length > 80 ? {eventsTruncated: true} : {}),
+          ...(timeline && timeline.length > 80 ? {eventsTruncated: true} : {}),
         }
       : {}),
   };

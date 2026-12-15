@@ -23,11 +23,11 @@ const followUp =
 
 const outOfScope =
   /כללי|(?:בן|בת|ילד|ילדה|אבא|אמא) שלי|\b(?:general|generally|educational|my (?:child|son|daughter|mother|father))\b/i;
-const declined =
+export const declined =
   /(?:^|\s)(?:בלי|ללא|אל|לא רוצה) (?!שאלות)(?:[^,.!?\s]+ ){0,3}(?:טיפים|עצות|המלצות|השוואה|[בל]?ה?נתונים|[בל]?מידע|לשלוף|למשוך)|\b(?:without|no|don['’]t|do not) (?!questions)(?:[^,.!?\s]+ ){0,3}(?:tips|advice|recommendations|comparisons?|data|records|nightscout)\b/i;
 const skipProfile =
   /(?:בלי|ללא|אל|לא רוצה) (?:[^,.!?\s]+ ){0,4}[בל]?ה?(?:פרופיל|הגדרות|תוכ?נית)|\b(?:without|no|don['’]t|do not|skip|exclude) (?:[^,.!?\s]+ ){0,4}(?:profile|settings|treatment plan)\b/i;
-const immediate =
+export const immediate =
   /עכשיו|כרגע|דחוף|חירום|איבוד הכרה|איבדתי הכרה|פרכוס|היפו חמור|התעלפתי|לא מצליח(?:ה)? לבלוע|סוכר שלי (?:הוא )?\d|\b(?:now|currently|urgent|emergency|unconscious|passed out|seizure|severe (?:low|hypo)|cannot swallow|(?:glucose|sugar) (?:is )?(?:at )?\d)/i;
 const otherPeriod =
   /היום(?!יים)|אתמול|מחר|שעות האחרונות|השבוע הזה|השבוע הנוכחי|חודש|שנה|הבאים|לפני |\b(?:today|yesterday|tomorrow|next|hours?|this week|so far|months?|years?|ago|since|before|after)\b/i;

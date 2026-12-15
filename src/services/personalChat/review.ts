@@ -29,7 +29,11 @@ export function expandReview(reads: readonly ChatRead[], now: Date) {
  * the user to open the timeline. The examples are for context, not a sample
  * from which to extrapolate a cause or estimate the frequency of a pattern.
  */
-export function selectLowWindow(read: ChatDataRequest, result: unknown) {
+export function selectLowWindow(
+  read: ChatDataRequest,
+  result: unknown,
+  hours?: string,
+) {
   if (
     read.kind !== 'compare' ||
     !isRecord(result) ||
@@ -42,7 +46,11 @@ export function selectLowWindow(read: ChatDataRequest, result: unknown) {
     | {dates: string[]; window: Record<string, unknown>; percent: number}
     | undefined;
   for (const window of result.windows) {
-    if (!isRecord(window) || !isRecord(window.current)) {
+    if (
+      !isRecord(window) ||
+      !isRecord(window.current) ||
+      (hours && window.localHours !== hours)
+    ) {
       continue;
     }
     const {quality, percent, daysWithAny, datesWithMostMinutesBelow70} =
@@ -81,8 +89,9 @@ export function selectLowWindow(read: ChatDataRequest, result: unknown) {
 export function reviewExamples(
   read: ChatDataRequest,
   result: unknown,
+  hours?: string,
 ): ChatDataRequest[] {
-  const dates = selectLowWindow(read, result)?.dates ?? [];
+  const dates = selectLowWindow(read, result, hours)?.dates ?? [];
   return dates.map(date => ({kind: 'events', startDate: date, endDate: date}));
 }
 

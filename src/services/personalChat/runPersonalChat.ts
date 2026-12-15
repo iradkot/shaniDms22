@@ -11,6 +11,11 @@ import {chatComparison} from './comparison';
 import type {ChatData, ChatDataRequest} from './data';
 import type {ChatEndpoint, ChatEndpointReader} from './external';
 import {parsePlan, type ChatRead} from './plan';
+import {
+  followUpInvestigation,
+  followUpInstructions,
+} from './followUpInvestigation';
+import {modelCheck, type ModelUse} from './modelChecks';
 import {isLowReply} from './lowFollowUp';
 import {planPersonalTips} from './tipsPlan';
 import {buildTipsGuidance, TIPS_INSTRUCTIONS} from './tipsGuidance';
@@ -67,15 +72,15 @@ export async function runPersonalChat(input: ChatInput) {
     }
     tools.assertCurrentSource?.();
   };
-  let answerModel: string | undefined;
-  let searchModel: string | undefined;
+  let answerModel: ModelUse | undefined;
+  let searchModel: ModelUse | undefined;
   const ask = async (
     system: string,
     payload: unknown,
     phase: PersonalChatCall['phase'],
   ) => {
     active();
-    let model: string | undefined;
+    let model: ModelUse | undefined;
     const result = await input.chat(
       [
         {role: 'system', content: system},
@@ -84,8 +89,8 @@ export async function runPersonalChat(input: ChatInput) {
       signal,
       {
         phase,
-        onModel: id => {
-          model = id;
+        onModel: (id, fallback) => {
+          model = {id, fallback};
         },
       },
     );
@@ -152,9 +157,19 @@ export async function runPersonalChat(input: ChatInput) {
     he ? 'בודק אילו נתונים דרושים…' : 'Checking which data is needed…',
   );
   const last = conversation[conversation.length - 1];
+  const followUp = followUpInvestigation(
+    messages[messages.length - 2],
+    locale,
+    question,
+    now,
+  );
   const simpleReply =
-    last?.role === 'assistant' && isLowReply(last.content, question, he);
-  let plan: ReturnType<typeof parsePlan> = simpleReply
+    !followUp &&
+    last?.role === 'assistant' &&
+    isLowReply(last.content, question, he);
+  let plan: ReturnType<typeof parsePlan> = followUp
+    ? {reads: followUp.reads, webQuery: null}
+    : simpleReply
     ? {reads: [], webQuery: null}
     : parsePlan(await ask(planner, planInput, 'plan'));
   if (!plan) {
@@ -173,7 +188,7 @@ export async function runPersonalChat(input: ChatInput) {
   const observations: unknown[] = [];
   const localOnly = !plan.webQuery && !plan.reads.some(r => r.kind === 'api');
   const tips =
-    localOnly && tools.data
+    !followUp && localOnly && tools.data
       ? planPersonalTips(
           question,
           plan.reads,
@@ -204,7 +219,7 @@ export async function runPersonalChat(input: ChatInput) {
   let profileAllowed: boolean | undefined;
   const collect = async (
     reads: ReturnType<typeof expandReview>,
-    followUp = false,
+    exampleRead = false,
   ) => {
     for (const read of reads) {
       active();
@@ -225,7 +240,7 @@ export async function runPersonalChat(input: ChatInput) {
           : undefined;
       const label = checkLabel(read, he, source?.name);
       const record = (details: string) => {
-        const prefix = followUp ? (he ? 'בדיקת המשך' : 'Follow-up') : '';
+        const prefix = exampleRead ? (he ? 'בדיקת המשך' : 'Follow-up') : '';
         context.push([prefix, label, details].filter(Boolean).join(' · '));
       };
       try {
@@ -241,7 +256,7 @@ export async function runPersonalChat(input: ChatInput) {
           case 'summary':
           case 'events':
             onProgress?.(
-              read.kind === 'events' && followUp
+              read.kind === 'events' && exampleRead
                 ? he
                   ? 'בודק מה נרשם לפני הירידות…'
                   : 'Checking logs before low readings…'
@@ -250,10 +265,11 @@ export async function runPersonalChat(input: ChatInput) {
                 : 'Reading Nightscout history…',
             );
             result =
-              tips || profileAllowed === false
+              tips || followUp || profileAllowed === false
                 ? await tools.data?.(read, signal, {
                     allowProfileEstimates: profileAllowed === true,
-                    focusLowReadings: !!tips && followUp,
+                    focusLowReadings: !!tips && exampleRead,
+                    ...(followUp && {eventHours: followUp.hours}),
                   })
                 : await tools.data?.(read, signal);
             break;
@@ -318,15 +334,15 @@ export async function runPersonalChat(input: ChatInput) {
       } else {
         budget -= size;
         observations.push({read, label, result});
-        if (read.kind === 'compare' && comparisonReads === 1) {
+        if (!followUp && read.kind === 'compare' && comparisonReads === 1) {
           comparison = chatComparison(read, result);
         }
         if (
-          (tips || (review && profileAllowed !== false)) &&
-          !followUp &&
+          (tips || followUp || (review && profileAllowed !== false)) &&
+          !exampleRead &&
           read.kind === 'compare'
         ) {
-          examples = reviewExamples(read, result);
+          examples = reviewExamples(read, result, followUp?.hours);
         }
         record(checkFacts(read, result, he));
       }
@@ -342,9 +358,9 @@ export async function runPersonalChat(input: ChatInput) {
     if (approved && query && tools.search) {
       onProgress?.(he ? 'מחפש מקורות באינטרנט…' : 'Searching the web…');
       try {
-        let model: string | undefined;
-        const result = await tools.search(query, signal, id => {
-          model = id;
+        let model: ModelUse | undefined;
+        const result = await tools.search(query, signal, (id, fallback) => {
+          model = {id, fallback};
         });
         searchModel = model;
         sources = result.sources;
@@ -386,7 +402,7 @@ export async function runPersonalChat(input: ChatInput) {
         input.patientContext,
       ].join(' '),
     });
-  const detailed = wantsDetail(question);
+  const detailed = wantsDetail(followUp?.extra ?? question);
   const writer = [
     ADVISORY_RULES,
     CHAT_SCOPE,
@@ -397,6 +413,7 @@ export async function runPersonalChat(input: ChatInput) {
     'Even if explicitly asked, you cannot save a memory. If asked how to remember, explain that the user can confirm a suggested note if shown or manage notes in the chat menu.',
     REVIEW_INSTRUCTIONS,
     tips ? TIPS_INSTRUCTIONS : '',
+    followUp ? followUpInstructions(followUp.answers) : '',
     comparison
       ? 'A verified comparison will appear inline. It shows dates and full-day percentages for below 70, below 54 and time in the personal target. Describe one relevant difference in words. Avoid duplicating the chart or confusing a full day with a time band.'
       : '',
@@ -413,6 +430,9 @@ export async function runPersonalChat(input: ChatInput) {
     sources?.length
       ? 'Cite web findings with the corresponding [1], [2] etc in the provided order. Do not fabricate citations.'
       : 'No verified web sources. Do not say you searched or verified web claims. If asked for online information, say it could not be verified.',
+    guidance || followUp
+      ? 'Do not include questions in the final text. The app controls the follow-up.'
+      : '',
   ].join('\n');
   const answerInput = {
     localNow: clock,
@@ -421,10 +441,20 @@ export async function runPersonalChat(input: ChatInput) {
     patientContext: input.patientContext,
     observations,
     ...(guidance && {focus: guidance.focus}),
+    ...(followUp && {
+      followUp: {
+        hours: followUp.hours,
+        startDate: followUp.startDate,
+        endDate: followUp.endDate,
+        answers: followUp.answers,
+        extra: followUp.extra,
+      },
+    }),
     webAvailable,
   };
   const canRefine =
     !simpleReply &&
+    !followUp &&
     !tips &&
     seen.size < 5 &&
     catalog &&
@@ -460,6 +490,7 @@ export async function runPersonalChat(input: ChatInput) {
   if (
     (shorten ||
       guidance?.needsRewrite(answer) ||
+      (followUp && /[?؟]/.test(answer)) ||
       needsSingleThread(answer, question) ||
       claimsSavedMemory(answer)) &&
     !parsePlan(answer)
@@ -475,7 +506,8 @@ export async function runPersonalChat(input: ChatInput) {
           : '') +
         (shorten
           ? ' Use at most 55 words. Give one short headline, one or two short bullets, and a separate question only if needed. No run-on paragraphs.'
-          : ''),
+          : '') +
+        (guidance || followUp ? ' No additional questions.' : ''),
     );
   }
   if (parsePlan(answer)) {
@@ -503,6 +535,14 @@ export async function runPersonalChat(input: ChatInput) {
         ? 'התשובה נוסחה באפליקציה לפי המדידות'
         : 'Answer composed locally from recorded data',
     );
+    const draftModel = modelCheck(
+      he ? 'מודל הטיוטה' : 'Draft model',
+      answerModel,
+      he,
+    );
+    if (draftModel && answerModel?.fallback) {
+      context.push(draftModel);
+    }
     answerModel = undefined;
   } else if (!detailed && needsShorterReply(answer)) {
     answer = separateLongParagraphs(answer);
@@ -515,17 +555,24 @@ export async function runPersonalChat(input: ChatInput) {
         : 'No new data was retrieved for this answer',
     );
   }
-  // Only adapters report model IDs. A plan or model-written answer never
-  // determines which model appears in the transcript.
-  if (answerModel && /^[A-Za-z0-9._-]{1,64}$/.test(answerModel)) {
-    context.push((he ? 'מודל התשובה' : 'Answer model') + ' · ' + answerModel);
+  const writerCheck = modelCheck(
+    he ? 'מודל התשובה' : 'Answer model',
+    answerModel,
+    he,
+  );
+  const searchCheck = modelCheck(
+    he ? 'מודל החיפוש' : 'Search model',
+    searchModel,
+    he,
+  );
+  if (writerCheck) {
+    context.push(writerCheck);
   }
   if (
-    searchModel &&
-    searchModel !== answerModel &&
-    /^[A-Za-z0-9._-]{1,64}$/.test(searchModel)
+    searchCheck &&
+    (searchModel?.id !== answerModel?.id || searchModel?.fallback)
   ) {
-    context.push((he ? 'מודל החיפוש' : 'Search model') + ' · ' + searchModel);
+    context.push(searchCheck);
   }
   const checks = sanitizeChatChecks(context);
   return {
@@ -533,6 +580,8 @@ export async function runPersonalChat(input: ChatInput) {
     sources,
     checks,
     ...(comparison && {comparison}),
+    ...(guidance?.followUp && {followUp: guidance.followUp}),
+    ...(followUp && {followUpExtra: followUp.extra}),
     visibleContext: checks.join('\n') || undefined,
     ...(input.suggestMemory && plan.memoryQuote
       ? {memoryQuote: plan.memoryQuote}

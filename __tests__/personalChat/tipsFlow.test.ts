@@ -1,3 +1,5 @@
+import {formatFollowUpReply} from '../../src/services/personalChat/followUp';
+import {formatChatTranscript} from '../../src/product/ai/chatTranscript';
 import {createChatData} from '../../src/services/personalChat/data';
 import {runPersonalChat} from '../../src/services/personalChat/runPersonalChat';
 
@@ -101,7 +103,7 @@ it.each(['he', 'en'] as const)(
     const content = he
       ? question
       : 'Give me tips based on my glucose and insulin over the last week';
-    const {answer, checks, comparison} = await runPersonalChat({
+    const {answer, checks, comparison, followUp} = await runPersonalChat({
       ...input,
       locale,
       messages: [{role: 'user', content}],
@@ -156,8 +158,12 @@ it.each(['he', 'en'] as const)(
     });
     expect(answer).toMatch(he ? /בולוס/ : /bolus/i);
     expect(answer).toMatch(/21:45|45 (?:דקות|min)/);
-    expect(answer).toMatch(he ? /הרגשת/ : /feel/i);
-    expect(answer.match(/\?/g)).toHaveLength(1);
+    expect(answer).not.toContain('?');
+    expect(followUp).toEqual({
+      ...fullWeek,
+      hours: '22:00–24:00',
+      questions: ['awareness', 'meal', 'activity'],
+    });
   },
 );
 
@@ -178,7 +184,7 @@ it.each(['prior answer', 'approved memory', 'declined questions'])(
   async context => {
     const {input} = fixture();
     const detail = 'לא הרגשתי את הירידות';
-    const {answer} = await runPersonalChat({
+    const {answer, followUp} = await runPersonalChat({
       ...input,
       patientContext:
         context === 'approved memory'
@@ -202,6 +208,10 @@ it.each(['prior answer', 'approved memory', 'declined questions'])(
     });
     expect(answer).toContain('54');
     expect(answer).not.toMatch(/הרגשת|\?/);
+    expect(followUp?.questions ?? []).not.toContain('awareness');
+    if (context === 'declined questions') {
+      expect(followUp).toBeUndefined();
+    }
   },
 );
 
@@ -210,7 +220,6 @@ const calmReply = [
   '• בין 22:00 ל־24:00 הסוכר היה מתחת ל־70 במשך 7.1% מהזמן.',
   '• ב־14/12 ב־22:30 נמדדו 48 מ״ג/ד״ל, 45 דקות אחרי רישום בולוס.',
   'בזאל מתועד חלקית. אם הירידות מתחת ל־54 אומתו, חשוב לבחון בהקדם את התוכנית עם הצוות.',
-  'הרגשת את הירידות האלה?',
 ].join('\n');
 
 it('accepts a focused review without a mandatory same-day referral', async () => {
@@ -268,3 +277,108 @@ it('uses a short answer for the current conversation without replanning, reading
   expect(data).not.toHaveBeenCalled();
   expect(read).not.toHaveBeenCalled();
 });
+
+it('rechecks the original time band with detailed logs after a single combined reply, even across midnight', async () => {
+  const {input, chat, data, read, confirmProfile, payload} = fixture(calmReply);
+  const first = await runPersonalChat(input);
+  const extra = 'אני בדרך כלל חוזרת מאוחר מהעבודה.';
+  const answers = {meal: 'אכלתי מאוחר יותר', activity: 'כן'};
+  const content = formatFollowUpReply(first.followUp!, 'he', answers, extra);
+  const messages = [
+    ...input.messages,
+    {
+      role: 'assistant' as const,
+      content: first.answer,
+      followUp: first.followUp,
+    },
+    {role: 'user' as const, content},
+  ];
+  jest.setSystemTime(now + 86_400_000);
+  jest.clearAllMocks();
+  chat.mockImplementation(async ([], _signal, call) => {
+    call?.onModel?.('gpt-5.5', {
+      requested: 'gpt-6.3-astra',
+      reason: 'unsupported_model',
+      intermediate: {
+        requested: 'gpt-6.2-sol',
+        reason: 'provider_model_unavailable',
+      },
+    });
+    return 'האיחור שתיארת מוסיף הקשר. ב־14/12 נרשם בולוס 45 דקות לפני המדידה. תזמון האכילה בפועל לא ידוע.';
+  });
+  const result = await runPersonalChat({
+    ...input,
+    messages,
+    suggestMemory: true,
+  });
+  expect(chat.mock.calls.map(call => call[2]?.phase)).toEqual([
+    'investigation',
+  ]);
+  expect(data.mock.calls.map(([request]) => request)).toEqual([
+    {kind: 'compare', ...fullWeek},
+    {kind: 'events', startDate: '2026-12-14', endDate: '2026-12-14'},
+    {kind: 'events', startDate: '2026-12-13', endDate: '2026-12-13'},
+  ]);
+  expect(data.mock.calls[1]?.[2]).toMatchObject({allowProfileEstimates: false});
+  expect(read).not.toHaveBeenCalled();
+  expect(confirmProfile).not.toHaveBeenCalled();
+  expect(input.confirmSearch).not.toHaveBeenCalled();
+  expect(payload(0).followUp).toEqual({
+    ...fullWeek,
+    hours: '22:00–24:00',
+    answers,
+    extra,
+  });
+  const example = payload(0).observations[1].result.days[0];
+  expect(
+    example.hourlyGlucoseMgDl.map((h: {from: string}) => h.from.slice(11, 16)),
+  ).toEqual(['19:00', '20:00', '21:00', '22:00', '23:00']);
+  expect(result.comparison).toBeUndefined();
+  expect(example.loggedEvents.length).toBeGreaterThan(0);
+  expect(result.followUp).toBeUndefined();
+  expect(result.followUpExtra).toBe(extra);
+  expect(result.memoryQuote).toBeUndefined();
+  const copy = formatChatTranscript(
+    {
+      messages: [
+        ...messages,
+        {role: 'assistant', content: result.answer, checks: result.checks},
+      ],
+    },
+    'he',
+  );
+  expect(copy).toContain('שאלות המשך');
+  expect(copy).toContain(content);
+  expect(copy).toContain('מודל התשובה · gpt-5.5');
+  expect(copy).toContain('השרת לא אישר את המודל gpt-6.3-astra');
+  expect(copy).toContain('המודל לא זמין אצל הספק gpt-6.2-sol');
+});
+
+it.each(['בלי בדיקה נוספת', 'יש לי היפו עכשיו'])(
+  'does not launch historical reads when the added detail is %s',
+  async extra => {
+    const {input, chat, data, read} = fixture('קיבלתי את התשובה.');
+    const followUp = {
+      ...fullWeek,
+      hours: '22:00–24:00',
+      questions: ['awareness'] as const,
+    };
+    const content = formatFollowUpReply(
+      followUp,
+      'he',
+      {awareness: 'רק חלק מהן'},
+      extra,
+    );
+    await runPersonalChat({
+      ...input,
+      messages: [
+        ...input.messages,
+        {role: 'assistant', content: calmReply, followUp},
+        {role: 'user', content},
+      ],
+    });
+    expect(data).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(chat.mock.calls.map(call => call[2]?.phase)).toEqual(['chat']);
+  },
+);

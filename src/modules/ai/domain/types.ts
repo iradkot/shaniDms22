@@ -83,12 +83,27 @@ export interface ChatComparison {
   };
 }
 
+/** Only local question IDs and their historical scope, never model-authored
+ * prompts, answers or instructions to fetch data. */
+export interface ChatFollowUp {
+  readonly startDate: string;
+  readonly endDate: string;
+  readonly hours: string;
+  readonly questions: readonly (
+    | 'awareness'
+    | 'meal'
+    | 'activity'
+    | 'verification'
+  )[];
+}
+
 export interface AiConversationMessage {
   readonly role: AiConversationRole;
   readonly content: string;
   /** Displayable observations for this answer only, never prompts or raw tool output. */
   readonly checks?: readonly string[];
   readonly comparison?: ChatComparison;
+  readonly followUp?: ChatFollowUp;
   readonly answeredAt?: number;
   readonly sources?: readonly {readonly title: string; readonly url: string}[];
 }

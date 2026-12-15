@@ -294,6 +294,103 @@ describe('PersonalChat', () => {
     absent('ai-chat-reply-1');
   });
 
+  const followUp = {
+    role: 'assistant',
+    content: 'Observed a pattern',
+    answeredAt: 123,
+    followUp: {
+      startDate: '2026-12-01',
+      endDate: '2026-12-07',
+      hours: '12:00–16:00',
+      questions: ['awareness', 'meal', 'activity'],
+    },
+  } as const;
+
+  it('sends selected answers once with the existing draft, without treating a skipped question as a negative', () => {
+    const runtime = fixture({messages: [followUp], draft: 'הייתי בבית'});
+    act(() => {
+      tree = renderer.create(
+        <PersonalChat
+          locale="he"
+          runtime={runtime}
+          onOpenReports={jest.fn()}
+        />,
+      );
+    });
+    press('ai-chat-follow-up-awareness-0');
+    press('ai-chat-follow-up-awareness-1');
+    press('ai-chat-follow-up-meal-2');
+    press('ai-chat-follow-up-activity-1');
+    press('ai-chat-follow-up-activity-1');
+    expect(
+      find('ai-chat-follow-up-awareness-0').props.accessibilityState.selected,
+    ).toBe(false);
+    expect(
+      find('ai-chat-follow-up-awareness-1').props.accessibilityState.selected,
+    ).toBe(true);
+    expect(find('ai-composer-input').props.value).toBe('הייתי בבית');
+    expect(runtime.setDraft).not.toHaveBeenCalled();
+    expect(runtime.sendQuestion).not.toHaveBeenCalled();
+    press('ai-send');
+    expect(runtime.send).not.toHaveBeenCalled();
+    expect(runtime.sendQuestion).toHaveBeenCalledTimes(1);
+    const text = jest.mocked(runtime.sendQuestion!).mock.calls[0]![0];
+    expect(text).toContain('לא הרגשתי אותן');
+    expect(text).toContain('אכלתי מאוחר יותר');
+    expect(text).toContain('הייתי בבית');
+    expect(text).not.toMatch(/כן, הרגשתי|פעילות/);
+  });
+
+  it('keeps selections local to one answer and lets the user dismiss or bypass them without losing text', () => {
+    const runtime = fixture({messages: [followUp]});
+    const render = (scope: string, draft = '', busy = false) => (
+      <PersonalChat
+        locale="en"
+        runtime={{
+          ...runtime,
+          snapshot: {
+            ...runtime.snapshot,
+            recommendationContextKey: scope,
+            draft,
+            busy,
+          },
+        }}
+        onOpenReports={jest.fn()}
+      />
+    );
+    act(() => {
+      tree = renderer.create(render('first'));
+    });
+    expect(find('ai-send').props.disabled).toBe(true);
+    press('ai-chat-follow-up-activity-0');
+    expect(find('ai-send').props.disabled).toBe(false);
+    press('ai-send');
+    const sent = jest.mocked(runtime.sendQuestion!).mock.calls[0]![0];
+    expect(sent).toContain('Yes');
+    act(() => tree.update(render('first', '', true)));
+    absent('ai-chat-follow-up');
+    // Cancelling a turn puts the submitted text back into the editor.
+    act(() => tree.update(render('first', sent)));
+    absent('ai-chat-follow-up');
+    expect(find('ai-composer-input').props.value).toBe(sent);
+    act(() => tree.update(render('first')));
+    expect(find('ai-send').props.disabled).toBe(true);
+    press('ai-chat-follow-up-activity-0');
+    act(() => tree.update(render('second')));
+    expect(find('ai-send').props.disabled).toBe(true);
+    press('ai-chat-follow-up-meal-1');
+    act(() => tree.update(render('second', 'a'.repeat(8000))));
+    expect(find('ai-send').props.disabled).toBe(true);
+    act(() => tree.update(render('second', 'Another question')));
+    press('ai-chat-follow-up-dismiss');
+    absent('ai-chat-follow-up');
+    expect(find('ai-composer-input').props.value).toBe('Another question');
+    press('ai-send');
+    expect(runtime.send).toHaveBeenCalledTimes(1);
+    expect(runtime.sendQuestion).toHaveBeenCalledTimes(1);
+    expect(runtime.setDraft).not.toHaveBeenCalled();
+  });
+
   it('submits the draft, exposes accessible stop and retry, then restores editing', () => {
     const draft = fixture({draft: 'Yesterday?'});
     const render = (runtime: AiAnalystModuleRuntime) => (

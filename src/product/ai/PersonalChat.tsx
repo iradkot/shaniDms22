@@ -25,6 +25,7 @@ import {
   lowFollowUp,
 } from '../../services/personalChat/lowFollowUp';
 import {MemorySuggestion} from './MemoryNotes';
+import {useChatFollowUp} from './ChatFollowUp';
 import {ChatKeyboardFrame} from './ChatKeyboardFrame';
 import {PersonalChatHeader, type PersonalChatProps} from './PersonalChatHeader';
 import {PersonalChatMessage} from './PersonalChatMessage';
@@ -36,6 +37,11 @@ const COPY = {
     insulin: 'כמה אינסולין קיבלתי אתמול בסך הכול?',
     trend: 'איך השתנה הזמן שלי בטווח השבוע?',
     placeholder: 'כתבו הודעה…',
+    choose: 'אפשר לבחור תשובות או לכתוב…',
+    extra: 'עוד משהו להוסיף?',
+    analyse: 'ניתוח',
+    sendAnswers: 'שליחת התשובות לניתוח נוסף',
+    long: 'צריך לקצר את ההודעה כדי לשלוח אותה עם התשובות.',
     send: 'שליחת הודעה',
     stop: 'עצירת התשובה',
     retry: 'ניסיון נוסף',
@@ -52,6 +58,11 @@ const COPY = {
     insulin: 'What was my total insulin yesterday?',
     trend: 'How did my time in range change this week?',
     placeholder: 'Write a message…',
+    choose: 'Pick answers or type…',
+    extra: 'Anything to add?',
+    analyse: 'Review',
+    sendAnswers: 'Send answers for further analysis',
+    long: 'Shorten your message to send it with your answers.',
     send: 'Send message',
     stop: 'Stop response',
     retry: 'Try again',
@@ -198,7 +209,8 @@ function ConfirmationReplies({
     draft ||
     error ||
     memorySuggestion ||
-    last?.role !== 'assistant'
+    last?.role !== 'assistant' ||
+    last.followUp
   ) {
     return null;
   }
@@ -254,20 +266,40 @@ function Composer({
   locale,
   runtime,
   inputRef,
-}: ChatBodyProps & {inputRef: React.RefObject<TextInput | null>}) {
+  followUp,
+}: ChatBodyProps & {
+  inputRef: React.RefObject<TextInput | null>;
+  followUp: ReturnType<typeof useChatFollowUp>;
+}) {
   const copy = COPY[locale];
   const rtl = locale === 'he';
   const {draft, busy, availability} = runtime.snapshot;
   const [focused, setFocused] = useState(false);
-  const disabled = !busy && !draft.trim();
+  const {reply, count} = followUp;
+  const tooLong = reply.length > 8000;
+  const disabled = !busy && (tooLong || (!reply && !draft.trim()));
+  const placeholder = count
+    ? copy.extra
+    : followUp.form
+    ? copy.choose
+    : copy.placeholder;
   const send = () => {
-    if (!busy && draft.trim()) {
+    if (!busy && !disabled) {
       Keyboard.dismiss();
-      run(runtime.send());
+      run(
+        reply && runtime.sendQuestion
+          ? runtime.sendQuestion(reply)
+          : runtime.send(),
+      );
     }
   };
   return (
     <View style={s.dock}>
+      {tooLong ? (
+        <Text accessibilityLiveRegion="polite" style={[s.error, rtl && s.rtl]}>
+          {copy.long}
+        </Text>
+      ) : null}
       {availability === 'ready' ? (
         <View style={[s.composer, rtl && s.reverse, focused && s.focused]}>
           {/* Chromium can lose the caret when a multiline read-only field
@@ -276,12 +308,12 @@ function Composer({
             key={Platform.OS === 'web' && busy ? 'waiting' : 'editable'}
             ref={inputRef}
             testID="ai-composer-input"
-            accessibilityLabel={copy.placeholder}
+            accessibilityLabel={placeholder}
             multiline
             maxLength={8000}
             readOnly={busy}
             value={draft}
-            placeholder={copy.placeholder}
+            placeholder={placeholder}
             placeholderTextColor={colors.muted}
             onChangeText={runtime.setDraft}
             onFocus={() => setFocused(true)}
@@ -294,20 +326,34 @@ function Composer({
           <Pressable
             testID={busy ? 'ai-cancel' : 'ai-send'}
             accessibilityRole="button"
-            accessibilityLabel={busy ? copy.stop : copy.send}
+            accessibilityLabel={
+              busy ? copy.stop : count ? copy.sendAnswers : copy.send
+            }
             accessibilityState={{disabled}}
             disabled={disabled}
             onPress={busy ? runtime.cancel : send}
             style={({pressed}) => [
               s.send,
+              !!count && s.sendAnswers,
               disabled && s.disabled,
               pressed && s.pressed,
             ]}>
-            <Icon
-              name={busy ? 'stop' : 'arrow-up'}
-              size={24}
-              color={disabled ? colors.muted : '#FFFFFF'}
-            />
+            {count ? (
+              <Text
+                style={[
+                  s.analyse,
+                  rtl && s.rtlCentered,
+                  disabled && s.dimText,
+                ]}>
+                {copy.analyse + ' (' + count + ')'}
+              </Text>
+            ) : (
+              <Icon
+                name={busy ? 'stop' : 'arrow-up'}
+                size={24}
+                color={disabled ? colors.muted : '#FFFFFF'}
+              />
+            )}
           </Pressable>
         </View>
       ) : null}
@@ -336,6 +382,7 @@ export function PersonalChat(props: PersonalChatProps) {
   const empty =
     !ready || (!snapshot.messages.length && !snapshot.busy && !snapshot.error);
   const last = snapshot.messages[snapshot.messages.length - 1];
+  const followUp = useChatFollowUp(runtime, locale);
   return (
     <ChatKeyboardFrame>
       <View style={s.column} testID="ai-personal-chat">
@@ -421,6 +468,7 @@ export function PersonalChat(props: PersonalChatProps) {
                 runtime={runtime}
               />
             ) : null}
+            {followUp.form}
             {ready ? (
               <ConfirmationReplies
                 locale={locale}
@@ -469,7 +517,12 @@ export function PersonalChat(props: PersonalChatProps) {
             </Pressable>
           ) : null}
         </View>
-        <Composer locale={locale} runtime={runtime} inputRef={inputRef} />
+        <Composer
+          locale={locale}
+          runtime={runtime}
+          inputRef={inputRef}
+          followUp={followUp}
+        />
       </View>
     </ChatKeyboardFrame>
   );
@@ -552,6 +605,7 @@ const s = StyleSheet.create({
   focused: {borderColor: colors.teal},
   input: {
     flex: 1,
+    minWidth: 0,
     minHeight: 44,
     maxHeight: 132,
     paddingVertical: 11,
@@ -560,16 +614,25 @@ const s = StyleSheet.create({
     fontSize: 16,
     lineHeight: 22,
     textAlignVertical: 'center',
-    ...(Platform.OS === 'web' ? {fieldSizing: 'content', outlineWidth: 0} : {}),
+    ...(Platform.OS === 'web'
+      ? {
+          fieldSizing: 'content',
+          outlineStyle: 'solid' as const,
+          outlineWidth: 0,
+        }
+      : {}),
   },
   send: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 44,
-    height: 44,
+    minWidth: 44,
+    minHeight: 44,
     borderRadius: 22,
     backgroundColor: colors.teal,
   },
+  sendAnswers: {maxWidth: '45%', paddingHorizontal: 12, paddingVertical: 6},
+  analyse: {fontSize: 14, fontWeight: '600', color: '#FFFFFF'},
+  dimText: {color: colors.muted},
   disabled: {backgroundColor: colors.soft},
   notice: {
     color: colors.muted,

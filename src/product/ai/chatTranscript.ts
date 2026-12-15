@@ -1,4 +1,8 @@
 import type {AiConversationSummary, AiLocale} from '../../modules/ai';
+import {
+  followUpPrompts,
+  sanitizeFollowUp,
+} from '../../services/personalChat/followUp';
 import {sanitizeComparison} from '../../services/personalChat/comparison';
 import {sanitizeChatChecks} from '../../services/personalChat/checks';
 import {isPublicCitationUrl} from '../../services/personalChat/search';
@@ -148,6 +152,15 @@ export function formatChatTranscript(
           : '';
       parts.push(copy.answer + ' ' + turn + time + '\n' + message.content);
 
+      const followUp = sanitizeFollowUp(message.followUp);
+      if (followUp) {
+        parts.push(
+          [
+            locale === 'he' ? 'שאלות המשך' : 'Follow-up questions',
+            ...followUpPrompts(followUp, locale).map(p => '• ' + p.question),
+          ].join('\n'),
+        );
+      }
       const checks = chatCheckRows(message.checks).map(({heading, details}) =>
         ['• ' + heading, ...details.map(text => '  ' + text)].join('\n'),
       );

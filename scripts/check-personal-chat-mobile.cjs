@@ -83,10 +83,10 @@ async function exerciseTips(browser, locale, width) {
   await find('ai-chat-copy-1').waitFor();
   assert.equal(count('preview-profile-read'), 1);
   assert.equal(count('preview-draft-investigation'), 2);
-  const answer = [
-    await find('ai-chat-text-1').innerText(),
-    await find('ai-chat-question-1').innerText(),
-  ].join('\n');
+  const answer = await find('ai-chat-text-1').innerText();
+  assert.equal(await find('ai-chat-question-1').count(), 0);
+  const form = find('ai-chat-follow-up');
+  await form.waitFor();
   const card = find('ai-comparison-1');
   await card.waitFor();
   assert.ok(
@@ -112,8 +112,8 @@ async function exerciseTips(browser, locale, width) {
   assert.match(answer, he ? /תוכנית/ : /plan/i);
   assert.match(answer, he ? /בולוס/ : /bolus/i);
   assert.match(answer, /100|20:30/);
-  assert.equal((answer.match(/\?/g) || []).length, 1);
-  assert.match(answer, he ? /הרגשת.*\?$/ : /feel.*\?$/i);
+  assert.doesNotMatch(answer, /\?/);
+  await find('ai-chat-text-1').evaluate(node => node.scrollIntoView());
   await shot('tips');
   await find('ai-chat-more').tap();
   await find('ai-context-toggle').tap();
@@ -124,27 +124,71 @@ async function exerciseTips(browser, locale, width) {
   await find('ai-check-details-2').waitFor();
   await find('ai-chat-close').tap();
 
-  // The suggestion is editable. Only the explicit send starts a new turn.
-  const draft = he ? 'לא הרגשתי אותן ' : 'I did not feel them ';
-  await find('ai-chat-reply-1').tap();
-  assert.equal(await input.inputValue(), draft);
+  // Chips never send on tap. Change an answer, deselect another and
+  // leave a question unanswered on the smallest screen.
+  const chip = id => find('ai-chat-follow-up-' + id);
+  const awareness = chip('awareness-1');
+  const meal = chip('meal-2');
+  const activity = chip('activity-1');
+  await awareness.tap();
+  await chip('meal-1').tap();
+  await meal.tap();
+  assert.equal(await chip('meal-1').getAttribute('aria-pressed'), 'false');
+  assert.equal(await meal.getAttribute('aria-pressed'), 'true');
+  await activity.tap();
+  const extra = he ? 'הארוחה הייתה בבית' : 'I ate at home';
+  const viewport = page.viewportSize();
+  if (width === 320) {
+    await awareness.tap();
+    await activity.tap();
+  } else {
+    await input.fill(extra);
+  }
+  await form.evaluate(node => node.scrollIntoView({block: 'end'}));
+  assert.ok(
+    await form.evaluate(node => node.scrollWidth <= node.clientWidth + 1),
+  );
+  await shot('questions');
+  // Model a reduced viewport with the keyboard visible and check that
+  // the selected answers and composer stay available.
+  await input.focus();
+  await page.setViewportSize({width, height: viewport.height - 240});
+  await shot('questions-keyboard');
+  assert.equal(await meal.getAttribute('aria-pressed'), 'true');
   assert.ok(await input.isEditable());
+  assert.equal(await input.inputValue(), width === 320 ? '' : extra);
   assert.equal(await find('ai-chat-text-2').count(), 0);
-  const edited = draft + (he ? 'בכלל' : 'at all');
-  await input.fill(edited);
-  await find('ai-send').tap();
+  assert.equal(count('preview-follow-up-investigation'), 0);
+  if (width === 320) {
+    await find('ai-send').tap();
+  } else {
+    await input.press('Enter');
+  }
+  await page.setViewportSize(viewport);
   await find('ai-chat-copy-3').waitFor();
-  assert.equal(await find('ai-chat-text-2').innerText(), edited);
+  assert.equal(await form.count(), 0);
+  assert.equal(await find('ai-chat-text-4').count(), 0);
+  const sent = await find('ai-chat-text-2').innerText();
+  assert.match(sent, /אכלתי מאוחר יותר|I ate later/);
+  assert.doesNotMatch(sent, /אכלתי פחות|I ate less/);
+  assert.equal(/לא הרגשתי אותן|I did not feel them/.test(sent), width !== 320);
+  assert.equal(sent.includes(extra), width !== 320);
   assert.match(
     await find('ai-chat-text-3').innerText(),
-    he ? /שלא הרגשת/ : /didn't feel/,
+    he ? /האכילה המאוחרת/ : /Eating later/,
   );
+  assert.equal(count('preview-plan'), 1);
+  assert.equal(count('preview-follow-up-investigation'), 1);
   assert.equal(count('preview-profile-read'), 1);
+  await shot('follow-up');
   await find('ai-chat-more').tap();
   await find('ai-copy-conversation').tap();
   const transcript = await clipboard();
   assert.match(transcript, /22:00[^\n]*24:00\n {2}[^\n]+12\.5%/);
-  const checks = transcript
+  const [firstTurn, secondTurn] = transcript.split(
+    he ? '\nשאלה 2\n' : '\nQuestion 2\n',
+  );
+  const checks = firstTurn
     .replace(/\n {2}/g, ' · ')
     .split('\n')
     .filter(line => line.startsWith('•') && line.includes('Nightscout'));
@@ -167,7 +211,26 @@ async function exerciseTips(browser, locale, width) {
     assert.match(example, /14\.2 U/);
   }
   assert.match(transcript, /נוסחה באפליקציה|composed locally/i);
-  assert.match(transcript, /לא נשלפו נתונים חדשים|No new data was retrieved/);
+  assert.match(secondTurn, /אכלתי מאוחר יותר|I ate later/);
+  assert.match(secondTurn, /Nightscout.*2026-12-13/);
+  assert.match(secondTurn, /gpt-5\.5/);
+  assert.match(secondTurn, /(?:השרת|Server).*gpt-6\.3-astra/);
+  assert.match(secondTurn, /(?:ספק|provider).*gpt-6\.2-sol/);
+  assert.doesNotMatch(secondTurn, /פרופיל ברירת המחדל|default profile/i);
+  if (width === 320) {
+    await find('ai-chat-close').tap();
+    await find('ai-new-chat').tap();
+    await input.fill(question);
+    await find('ai-send').tap();
+    await approval.tap();
+    await form.waitFor();
+    await form.getByRole('button').nth(1).tap();
+    await input.fill(extra);
+    await find('ai-chat-follow-up-dismiss').tap();
+    assert.equal(await form.count(), 0);
+    assert.equal(await input.inputValue(), extra);
+    assert.equal(await find('ai-chat-text-2').count(), 0);
+  }
   assert.deepEqual(errors, []);
   await page.close();
   console.log(locale, width, 'weekly tips and follow-up passed');

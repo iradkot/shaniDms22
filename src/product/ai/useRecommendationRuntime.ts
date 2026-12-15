@@ -470,6 +470,7 @@ export function useRecommendationRuntime(
       };
       let answer: string;
       let checks: readonly string[] | undefined;
+      let followUp: AiConversationSummary['messages'][number]['followUp'];
       let comparison: AiConversationSummary['messages'][number]['comparison'];
       let sources: AiConversationSummary['messages'][number]['sources'];
       if (isChat) {
@@ -508,11 +509,17 @@ export function useRecommendationRuntime(
           return;
         }
         if (patientMemory.enabled) {
-          suggestion = suggestNote(question, notes, reply.memoryQuote);
+          // A one-off choice is not a lasting preference. Only consider the person's own extra words.
+          suggestion = suggestNote(
+            reply.followUpExtra ?? question,
+            notes,
+            reply.memoryQuote,
+          );
         }
         answer = reply.answer;
         checks = reply.checks;
         comparison = reply.comparison;
+        followUp = reply.followUp;
         sources = reply.sources;
         setVisibleContext(reply.visibleContext);
       } else {
@@ -583,6 +590,7 @@ export function useRecommendationRuntime(
             ...(isChat ? {answeredAt} : {}),
             ...(checks?.length ? {checks} : {}),
             ...(comparison ? {comparison} : {}),
+            ...(followUp ? {followUp} : {}),
             ...(sources?.length ? {sources} : {}),
             content: guardAssistantOutput({
               text: answer,

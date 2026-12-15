@@ -218,20 +218,49 @@ describe('personal chat model routing', () => {
       await ask('userA');
       expect(requestJson.mock.calls.map(([, {body}]) => body.model)).toEqual([
         'gpt-6.3-astra',
-        'gpt-5.5',
-        'gpt-5.5',
+        'gpt-6.2-sol',
+        'gpt-6.2-sol',
         'gpt-6.3-astra',
         'gpt-6.3-astra',
       ]);
-      expect(onModel.mock.calls.flat()).toEqual([
-        'gpt-5.5',
-        'gpt-5.5',
-        'gpt-6.3-astra',
-        'gpt-6.3-astra',
+      const fallback = {
+        requested: 'gpt-6.3-astra',
+        reason: 'unsupported_model',
+      };
+      expect(onModel.mock.calls).toEqual([
+        ['gpt-6.2-sol', fallback],
+        ['gpt-6.2-sol', fallback],
+        ['gpt-6.3-astra'],
+        ['gpt-6.3-astra'],
       ]);
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('never caches provider rejection or continues after an ambiguous intermediate failure', async () => {
+    const denied = {status: 400, code: 'provider_model_unavailable'};
+    const timeout = {status: 504, code: 'upstream_timeout'};
+    const requestJson = jest
+      .fn(echo)
+      .mockRejectedValueOnce(denied)
+      .mockRejectedValueOnce(timeout);
+    const service = new BrowserAiService({requestJson});
+    const onModel = jest.fn();
+    const ask = () =>
+      service.chat(messages, undefined, 'retry', {
+        phase: 'investigation',
+        onModel,
+      });
+    await expect(ask()).rejects.toBe(timeout);
+    expect(onModel).not.toHaveBeenCalled();
+    await ask();
+    expect(requestJson.mock.calls.map(([, {body}]) => body.model)).toEqual([
+      'gpt-6.3-astra',
+      'gpt-6.2-sol',
+      'gpt-6.3-astra',
+    ]);
+    expect(onModel.mock.calls).toEqual([['gpt-6.3-astra']]);
   });
 
   it('never reports an unverified model or retries ambiguous, authorization or quota errors', async () => {
@@ -262,6 +291,7 @@ describe('personal chat model routing', () => {
     const requestJson = jest
       .fn()
       .mockRejectedValueOnce(denied)
+      .mockRejectedValueOnce({status: 400, code: 'unsupported_model'})
       .mockResolvedValue({
         ...success('gpt-5.5'),
         text: 'study',
@@ -270,10 +300,14 @@ describe('personal chat model routing', () => {
     const controller = new AbortController();
     const query = 'CGM terminology';
     const service = new BrowserAiService({requestJson});
-    await service.searchForAccount('user')(query, controller.signal, onModel);
-    expect(onModel).toHaveBeenCalledWith('gpt-5.5');
+    await service.searchForAccount('search')(query, controller.signal, onModel);
+    expect(onModel).toHaveBeenCalledWith('gpt-5.5', {
+      requested: 'gpt-6.3-astra',
+      reason: 'provider_model_unavailable',
+      intermediate: {requested: 'gpt-6.2-sol', reason: 'unsupported_model'},
+    });
     expect(requestJson.mock.calls.map(([, opts]) => opts.body)).toEqual(
-      ['gpt-6.3-astra', 'gpt-5.5'].map(model => ({
+      ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-5.5'].map(model => ({
         version: 1,
         provider: 'openai',
         query,
@@ -290,7 +324,7 @@ describe('personal chat model routing', () => {
         onModel,
       }),
     ).rejects.toEqual(denied);
-    expect(requestJson).toHaveBeenCalledTimes(3);
+    expect(requestJson).toHaveBeenCalledTimes(4);
     expect(onModel).toHaveBeenCalledTimes(1);
   });
 });

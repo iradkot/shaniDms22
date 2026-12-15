@@ -3,14 +3,14 @@ import {
   publicSearchQuery,
   type PublicSearchResult,
 } from '../../../functions/src/shared/publicSearch';
-import {withChatModel} from '../llm/personalChatModels';
+import {type PersonalChatCall, withChatModel} from '../llm/personalChatModels';
 import {isRecord} from '../../modules/shared/values';
 
 export {isPublicCitationUrl, publicSearchQuery};
 export type ChatSearch = (
   query: string,
   signal: AbortSignal,
-  onModel?: (id: string) => void,
+  onModel?: PersonalChatCall['onModel'],
 ) => Promise<PublicSearchResult>;
 
 /** Use the same strict envelope on both platforms. Only the approved query

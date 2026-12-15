@@ -123,6 +123,9 @@ const providerFailures = [
   {status: 401, error: {code: 'insufficient_permissions'}, expectedStatus: 403, code: 'provider_permission_denied'},
   {status: 403, error: {code: 'permission_denied'}, expectedStatus: 403, code: 'provider_permission_denied'},
   {status: 404, error: {code: 'model_not_found'}, expectedStatus: 400, code: 'provider_model_unavailable'},
+  {status: 400, error: {code: 'model_not_available'}, expectedStatus: 400, code: 'provider_model_unavailable'},
+  {status: 400, error: {code: 'invalid_request_error', param: 'model'}, expectedStatus: 400, code: 'upstream_rejected'},
+  {status: 400, error: {code: 'rate_limit_exceeded', param: 'model'}, expectedStatus: 429, code: 'rate_limited'},
   {status: 429, error: {type: 'insufficient_quota'}, expectedStatus: 429, code: 'provider_quota_exceeded'},
   {status: 429, error: {code: 'credit_balance_exhausted'}, expectedStatus: 429, code: 'provider_quota_exceeded'},
   {status: 429, error: {code: 'organization_spend_limit_exceeded'}, expectedStatus: 429, code: 'provider_quota_exceeded'},
@@ -367,7 +370,7 @@ test('Sol and Astra use bounded reasoning with no temperature or provider storag
   }
 });
 
-test('never retries an ambiguous Astra response or returns a truncated answer', async () => {
+test('never retries ambiguous personal chat responses or returns a truncated answer', async () => {
   for (const reply of [
     response(200, {status: 'incomplete', output_text: 'partial'}),
     response(200, {status: 'completed', output: []}),
@@ -375,12 +378,14 @@ test('never retries an ambiguous Astra response or returns a truncated answer', 
     response(503, {error: {message: 'not ready'}}),
     response(400, {error: {message: 'max_output_tokens not supported'}}),
   ]) {
-    let calls = 0;
-    const upstream = new OpenAiUpstream(async () => {
-      calls++;
-      return reply;
-    });
-    await assert.rejects(upstream.chat('key', {...request, model: 'gpt-6.3-astra'}));
-    assert.equal(calls, 1);
+    for (const model of ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-5.5']) {
+      let calls = 0;
+      const upstream = new OpenAiUpstream(async () => {
+        calls++;
+        return reply;
+      });
+      await assert.rejects(upstream.chat('key', {...request, model}));
+      assert.equal(calls, 1);
+    }
   }
 });

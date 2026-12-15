@@ -1,5 +1,6 @@
 import {sanitizeChatChecks} from '../personalChat/checks';
 import {sanitizeComparison} from '../personalChat/comparison';
+import {sanitizeFollowUp} from '../personalChat/followUp';
 import {selectQuestions} from '../personalChat/preferences';
 import {isPublicCitationUrl} from '../personalChat/search';
 import {
@@ -349,11 +350,21 @@ const sanitize = (value: unknown): RecommendationMemory => {
         if (saveComparison) {
           checkBudget -= chartChars;
         }
+        const followUp =
+          raw.role === 'assistant' && checkBudget > 0
+            ? sanitizeFollowUp(raw.followUp)
+            : undefined;
+        const promptChars = followUp ? JSON.stringify(followUp).length : 0;
+        const saveFollowUp = followUp && promptChars <= checkBudget;
+        if (saveFollowUp) {
+          checkBudget -= promptChars;
+        }
         messages.unshift({
           role: raw.role,
           content,
           ...(saveChecks ? {checks} : {}),
           ...(saveComparison ? {comparison} : {}),
+          ...(saveFollowUp ? {followUp} : {}),
           ...(raw.role === 'assistant' &&
           timestamp(raw.answeredAt) &&
           raw.answeredAt <= 8_640_000_000_000_000

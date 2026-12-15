@@ -11,6 +11,7 @@ import {AiAnalystModuleView} from '../src/product/ai';
 import type {AiAnalystModuleRuntime} from '../src/product/ai/runtime';
 import {useRecommendationRuntime} from '../src/product/ai/useRecommendationRuntime';
 import type {AiLocale} from '../src/modules/ai';
+import {withChatModel} from '../src/services/llm/personalChatModels';
 
 const store = new Map<string, string>();
 const storage = {
@@ -112,6 +113,7 @@ export function ChatPreview({
     chat: async (messages, _signal, call) => {
       await new Promise<void>(resolve => setTimeout(resolve, 160));
       if (call?.phase === 'plan') {
+        console.debug('preview-plan');
         const {question} = JSON.parse(messages[1]!.content);
         if (tips.test(question)) {
           // Deliberately under-plan the request, including today so far.
@@ -147,9 +149,49 @@ export function ChatPreview({
         });
       }
       const payload = JSON.parse(messages[1]!.content);
+      if (payload.followUp) {
+        // Exercise the ordinary writer on a fresh, period-matched review.
+        // Never log question text, answers or data, even in the preview.
+        console.debug('preview-follow-up-' + call?.phase);
+        if (
+          payload.followUp.hours === '22:00–24:00' &&
+          payload.observations.some(
+            (item: {read?: {kind?: string}; result?: unknown}) =>
+              item.read?.kind === 'events' && item.result,
+          ) &&
+          /אכלתי מאוחר יותר|I ate later/.test(payload.followUp.answers.meal)
+        ) {
+          const answer = he
+            ? 'האכילה המאוחרת מוסיפה הקשר. בשני הערבים שבדקתי נרשם בולוס ב־20:30, כ־100 דקות לפני מדידה מתחת ל־70.\n\nהתיעוד חלקי ולא מוכיח מה גרם לירידות בין 22:00 לחצות. אם המדידות מתחת ל־54 אומתו, חשוב לבחון את התוכנית עם הצוות בהקדם.'
+            : 'Eating later adds context. Both evenings show a bolus log at 20:30, 100 minutes before a reading below 70.\n\nRecords are partial and cannot explain the lows from 22:00 to midnight. If readings below 54 were confirmed, review the plan promptly with your care team.';
+          // Exercise real fallback routing with synthetic rejections only.
+          return withChatModel(
+            'gpt-5.5',
+            call,
+            _signal,
+            undefined,
+            async id => {
+              if (id === 'gpt-5.5') {
+                return answer;
+              }
+              const code =
+                id === 'gpt-6.3-astra'
+                  ? 'unsupported_model'
+                  : 'provider_model_unavailable';
+              throw Object.assign(new Error('Synthetic rejection'), {
+                status: 400,
+                code,
+              });
+            },
+          );
+        }
+        return he
+          ? 'תודה, זה מוסיף הקשר. בנתוני ההדגמה אי אפשר לקבוע מה גרם לירידות.'
+          : 'Thanks for adding context. The sample data cannot show what caused these lows.';
+      }
       if (tips.test(payload.question)) {
         console.debug('preview-draft-' + call?.phase);
-        // Both drafts fail to connect the measurements or ask a question.
+        // Both drafts fail to connect the measurements.
         return he
           ? 'כדאי לבדוק אוכל ופעילות גופנית.'
           : 'Check food and exercise.';
