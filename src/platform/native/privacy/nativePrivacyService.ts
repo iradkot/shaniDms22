@@ -5,6 +5,7 @@ import {getAuth, signOut} from '@react-native-firebase/auth';
 import {sha1} from 'js-sha1';
 import {nativeAuthenticatedBackendClient} from '../../../services/backend/nativeAuthenticatedBackendClient';
 import {nativeSecureCredentialStore} from '../../../services/secureCredentialStore';
+import {purgeNativeMemoryNotes} from '../ai/nativeMemoryNotes';
 import {
   purgeAccountNightscoutCredentials,
   prepareAccountNightscoutDeletionCacheSources,
@@ -305,6 +306,7 @@ export const nativePrivacyService = {
     }
     await purgeAccountNightscoutCaches(identities);
     await purgeAccountNightscoutCredentials(uid);
+    await purgeNativeMemoryNotes(uid);
     await nativeSecureCredentialStore.remove(
       `shani.ai.openai.v2.u${sha1(uid)}`,
     );

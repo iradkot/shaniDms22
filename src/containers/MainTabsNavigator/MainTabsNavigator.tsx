@@ -97,7 +97,7 @@ const MainTabsNavigator: React.FC = () => {
             tabBarIcon: ({color, size}: {color: string; size: number}) => (
               <MaterialIcons name="smart-toy" color={color} size={size} />
             ),
-            tabBarLabel: language === 'he' ? 'המלצות AI' : 'AI recommendations',
+            tabBarLabel: language === 'he' ? 'צ׳אט AI' : 'AI chat',
             tabBarButton: makeTabBarButton(E2E_TEST_IDS.tabs.aiAnalyst),
             ...(settings.showAiAnalyst ? {} : hiddenTabOptions),
           }}

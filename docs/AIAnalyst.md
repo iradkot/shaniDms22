@@ -240,3 +240,163 @@ IOB/COB patterns:
 5. Add provider interface + `OpenAIProvider` implementation.
 6. Wire chat + briefing to provider calls.
 7. Add tests (context builder + provider request formatting stubs).
+
+## Personal chat
+
+The AI destination opens a conversation without launching a model request.
+Reports remain available from the overflow menu. The shared chat runtime
+uses the existing account and workspace memory store, conversation retention,
+cancellation, feedback, and output checks. The writer has one conversational
+goal at a time. It can combine an answer to a prior question with a request
+for further analysis. A profile review with repeated low readings can inspect
+up to two dated examples before asking about missing context.
+When the assistant asks whether a remembered routine still applies, a quick
+reply fills an editable draft. Sending remains a separate action.
+
+### Personal details on this device
+
+The chat can suggest one exact excerpt of the user's message. The planner
+can nominate a quote within its existing request. A local check rejects
+invented text, common secret formats and opt-outs. Only a deliberate save
+or manual edit creates a note. A proposed replacement shows the earlier
+text. An unsaved detail stays in the current transcript and is never added
+to a cross-thread question index. The same chat can use its recent turns
+even when personalization is disabled. A new personal chat uses approved
+details, explicit instructions and feedback tags, without copying other
+chats or previous AI answers into its context.
+
+Approved notes are separate from conversation history and scoped to the
+account and workspace. On mobile, note contents use device-only Keychain
+or Android Keystore-backed storage with a separate hash index. The web app
+uses local browser storage. The original messages and older instructions
+retain their existing storage. Deleting a note does not erase its original
+message. Clearing history keeps explicitly approved notes. Disabling memory
+stops retrieval and suggestions and keeps notes until explicitly cleared.
+
+The local selector ranks up to six notes using the topic, matching words
+and recency. It sends dated text to the answer writer when needed, without
+IDs, raw feedback, or previous questions. No approved notes go to the
+planner or public search. Temporary, routine and personal/preference notes
+need confirmation after 7, 45 and 180 days respectively. Temporary notes
+older than 30 days are excluded unless memory itself is requested.
+These are configurable product choices. The device holds at most 40 notes
+of 320 characters each. Relevant notes are sent to the AI service, so local
+storage does not mean offline inference.
+
+Regression coverage includes opt-in, edit, decline, recall after reopening,
+stale context, cross-workspace isolation, updates, disabled memory, locked
+storage and deletion. The tests use synthetic messages and mocked model
+responses. They exercise application behavior, not clinical performance.
+The design draws on [LongMemEval](https://arxiv.org/abs/2410.10813),
+[React Native security](https://reactnative.dev/docs/security) and
+[ChatGPT memory controls](https://help.openai.com/en/articles/8590148-memory-in-chatgpt).
+
+### Chat history and checks
+
+The overflow menu copies the open conversation on request. History details
+offer the same action for the retained thread. Both questions and answers
+support direct text selection and a separate selection dialog. The clipboard
+can contain personal health information. Copying does not send a message.
+New chat answers retain a timestamp, a bounded summary of actual checks
+(including skipped or unavailable reads) and public citations. Copy excludes
+unsent drafts, cross-thread context, internal prompts and raw tool payloads.
+Missing checks and known gaps in retained history are labeled explicitly.
+Longer open chats retain the earlier turns in memory for copying until the
+session closes, without extending storage or the model's conversation window.
+
+The initial structured plan can select up to four read-only operations. A
+single refinement can request more local evidence, capped at five reads total.
+After public content enters the answer no further tools are available.
+Calendar summaries cover up to 31 days per read. A day can include hourly CGM
+and a bounded timeline of logged carbs and delivered boluses. Daily Overview
+calculations distinguish complete, estimated, partial and missing insulin.
+The native adapter also exposes bounded historical pattern, event, meal,
+settings and comparison utilities. This chat is retrospective in all builds.
+It cannot write treatments or change Loop settings.
+
+For the synthetic preview start Vite and open
+`/ai-recommendations-preview.html?chat=1&locale=he`. Set `AI_PREVIEW_URL` to
+the preview HTML URL without query parameters and run
+`node scripts/check-personal-chat-mobile.cjs` with Playwright and Chrome
+available. The preview does not use a patient account, live data or an API key.
+See [backend deployment](BACKEND_DEPLOYMENT.md) for optional network tools.
+
+### Profile and outcome review
+
+In personal chat, a `review` read pairs the most recent recorded Nightscout
+default profile and prior schedule changes with two matching periods of
+completed local days. By default these are the seven days ending yesterday
+and the preceding seven. Profile access requires an acknowledgement in this
+conversation. Skipping it allows a glucose-only comparison. The app never
+uses the acknowledgement as permission to suggest dosing or therapy changes.
+
+Personal tips based on glucose or insulin history have a local plan even
+when the model asks for a summary alone. A recent week means seven complete
+local days ending yesterday. The app compares matched windows, reads the
+same period's insulin and glucose summary, and can inspect two dates with
+recurring lows. Skipping the optional profile keeps these reads available
+and disables profile-based basal estimates for this investigation. An
+explicit request for current data, a simple fact or a general explanation
+does not trigger this expansion.
+
+For these two dates the app selects up to eight low readings per day, with
+the latest earlier bolus start and carbohydrate entry in the preceding
+three hours of the same calendar day. This is a display limit. It does not
+model insulin action or establish an episode's onset. The writer receives
+the selected measurements and any gaps instead of full event lists.
+
+For supported recurring lows the writer gets one opportunity to improve a
+generic draft from the same data. If needed the app composes a local
+response from the measured hours, repeat days and any verified earlier log,
+and labels it as such in the transcript. Default answers use a short finding,
+brief evidence lines and a separate follow-up when useful. An explicit
+request for more detail allows a longer answer. Historical sensor data alone
+does not set a same-day deadline. Repeated recent readings under 54 mg/dL
+warrant prompt review if confirmed. Current danger and severe events retain
+priority over the retrospective summary. See
+[ADA 2026 section 6, recommendation 6.19 and hypoglycemia risk](https://doi.org/10.2337/dc26-S006).
+
+For a personal tips review with a verified recurring low window, the app
+offers up to three optional questions. A prior bolus or carbohydrate log
+can make reported meal timing useful. With no such log, a question about a
+meter check can help distinguish unknown and discordant readings. Recent
+answers, relevant saved context and requests to skip questions are checked
+using Hebrew and English wording. Older single-question messages still
+support editable draft replies.
+
+The user can toggle individual choices, dismiss the card, or send the
+selected answers together with optional text in the regular composer. A
+structured reply rechecks the original completed period and up to two
+example dates in the same time window. The timeline includes the preceding
+three hours within each local day. No new profile access, web search or
+external endpoint is initiated. The app skips the automatic reads for
+recognized current-risk language and opt-outs. The writer receives the
+answers separately from measured data and is asked to explain what changed.
+Only the additional free text is eligible for an optional memory suggestion.
+The copied conversation includes the questions and submitted answers.
+
+[Personal chat model routing](BACKEND_DEPLOYMENT.md#personal-chat-model-routing)
+describes the server and provider checks. The transcript distinguishes the
+answer model from a rejected route and from a locally composed answer.
+
+The inline comparison card comes from one validated Nightscout comparison.
+The two dated columns show full-day percentages on a shared 0–100% scale.
+A fourth row can compare time below 70 within one repeated-low window
+when both periods support that comparison. Missing baselines are never zero.
+Only bounded dates and metrics persist with the assistant response. Reopening
+the chat or viewing history requires no new reads. The menu expands one source
+at a time. Copied checks include all the available detail in grouped lines.
+
+The comparison measures elapsed CGM coverage in the existing AGP time windows.
+A percentage-point difference requires at least 70% coverage and at least
+three adequately covered days in each window on each side. This is a display
+filter, not a test of clinical significance. Time below 54 is included in
+time below 70. The two dates with most observed low time can be inspected
+using the event timeline. Those dates are selected examples. A default
+profile, settings changes and a temporal association cannot establish
+an active pump configuration, causality or a predicted treatment effect.
+
+On Android the chat measures overlap with the soft keyboard relative to
+the chat frame, excluding any space already reclaimed by window resizing.
+On a device check both navigation modes, multiline input, changing keyboard
+height and dismissal while a conversation is open.

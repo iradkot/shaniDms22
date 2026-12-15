@@ -17,6 +17,10 @@ import {
 } from '../../modules/ai';
 import {ProductPage, productUiTokens} from '../ui';
 import type {AiAnalystModuleRuntime} from './runtime';
+import {ChatScreen} from './ChatScreen';
+import {ChatTextSelection} from './ChatTextSelection';
+import {CopyConversationAction} from './CopyConversationAction';
+import {PersonalChatAnswer, PersonalChatSources} from './PersonalChatMessage';
 import {RecommendationLanding} from './RecommendationLanding';
 import {getReleaseSafetyPolicy, pilotAiNotice} from '../../modules/releaseSafety/policy';
 import {
@@ -49,7 +53,7 @@ const COPY = {
     openSettings: 'Open AI settings',
     context: 'What this recommendation is based on',
     recommendationTitle: 'Your recommendation',
-    newConversation: 'Recommendations',
+    newConversation: 'New chat',
     placeholder: 'Ask about your data…',
     send: 'Send',
     attach: 'Add meal photo',
@@ -87,7 +91,7 @@ const COPY = {
     openSettings: 'פתיחת הגדרות AI',
     context: 'על מה ההמלצה מבוססת',
     recommendationTitle: 'ההמלצה שלכם',
-    newConversation: 'המלצות',
+    newConversation: 'שיחה חדשה',
     placeholder: 'אפשר לשאול על הנתונים…',
     send: 'שליחה',
     attach: 'הוספת תמונת ארוחה',
@@ -126,7 +130,7 @@ const MessageBubble = ({
   readonly locale: AiLocale;
   readonly message: AiConversationMessage;
   readonly runtime?: AiAnalystModuleRuntime;
-  readonly messageIndex?: number;
+  readonly messageIndex: number;
 }) => {
   const rtl = locale === 'he';
   const copy = COPY[locale];
@@ -136,13 +140,26 @@ const MessageBubble = ({
         styles.messageBubble,
         message.role === 'user' ? styles.userMessage : styles.assistantMessage,
       ]}>
-      <Text style={[styles.messageRole, rtl && styles.rtlText]}>
-        {message.role === 'user' ? copy.you : copy.assistant}
-      </Text>
-      <Text selectable style={[styles.messageText, rtl && styles.rtlText]}>
-        {message.content}
-      </Text>
-      {message.role === 'assistant' && runtime && messageIndex !== undefined ? (
+      <View style={[styles.messageHeading, rtl && styles.rowReverse]}>
+        <Text style={[styles.messageRole, rtl && styles.rtlText]}>
+          {message.role === 'user' ? copy.you : copy.assistant}
+        </Text>
+        <ChatTextSelection
+          locale={locale}
+          message={message}
+          index={messageIndex}
+          formatted={message.role === 'assistant' && !!message.comparison}
+        />
+      </View>
+      {message.role === 'assistant' && message.comparison ? (
+        <PersonalChatAnswer message={message} locale={locale} index={messageIndex} />
+      ) : (
+        <Text accessible selectable style={[styles.messageText, rtl && styles.rtlText]}>
+          {message.content}
+        </Text>
+      )}
+      <PersonalChatSources locale={locale} sources={message.sources} />
+      {message.role === 'assistant' && runtime ? (
         <RecommendationFeedbackControl
           key={runtime.snapshot.recommendationContextKey}
           locale={locale}
@@ -177,6 +194,11 @@ const Conversation = ({
         onPress={runtime.openLanding}
         secondary
         testID="ai-open-menu"
+      />
+      <CopyConversationAction
+        locale={locale}
+        transcript={snapshot.transcript ?? snapshot}
+        busy={snapshot.busy}
       />
       {snapshot.visibleContext ? (
         <View style={styles.contextCard} testID="ai-visible-context">
@@ -405,11 +427,17 @@ const HistoryDetail = ({
       subtitle={formatDateTime(conversation.updatedAt, locale)}
       testID="ai-history-detail"
       title={conversation.title}>
+      <CopyConversationAction
+        key={conversation.id}
+        locale={locale}
+        transcript={conversation}
+      />
       {conversation.messages.map((message, index) => (
         <MessageBubble
           key={`${message.role}-${index}`}
           locale={locale}
           message={message}
+          messageIndex={index}
         />
       ))}
       <View style={[styles.detailActions, rtl && styles.rowReverse]}>
@@ -493,6 +521,7 @@ export const AiAnalystModuleView = ({
 
   useEffect(() => {
     if (
+      !runtime.sendQuestion &&
       runtime.snapshot.availability === 'missing-credentials' &&
       !settingsRedirected.current
     ) {
@@ -520,6 +549,10 @@ export const AiAnalystModuleView = ({
     );
   }, [focus, initialSpecialist, launchIdentity, locale, runtime]);
 
+  if (runtime.sendQuestion && (runtime.snapshot.personalChat ||
+      runtime.snapshot.surface.kind === 'landing' || runtime.snapshot.availability !== 'ready')) {
+    return <ChatScreen key={runtime.snapshot.recommendationContextKey} locale={locale} runtime={runtime} focus={focus} />;
+  }
   if (runtime.snapshot.availability !== 'ready') {
     return <Unavailable locale={locale} runtime={runtime} />;
   }
@@ -591,6 +624,7 @@ const styles = StyleSheet.create({
     borderColor: '#D5E5DF',
     borderWidth: 1,
   },
+  messageHeading: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'},
   messageRole: {
     color: recommendationColors.teal,
     fontSize: 11,

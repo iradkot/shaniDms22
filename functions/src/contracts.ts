@@ -1,3 +1,5 @@
+import {publicSearchQuery} from './shared/publicSearch';
+
 export type SupportedProvider = 'openai';
 export type ChatRole = 'system' | 'user' | 'assistant';
 
@@ -26,6 +28,10 @@ export interface ProviderRequest {
 
 export interface ConnectionTestRequest extends ProviderRequest {
   readonly model: string;
+}
+
+export interface SearchRequest extends ConnectionTestRequest {
+  readonly query: string;
 }
 
 export interface MealImageRequest {
@@ -171,6 +177,24 @@ export const decodeConnectionTestRequest = (
     version: version(input.version),
     provider: provider(input.provider),
     model: model(input.model, allowedModels),
+  };
+};
+
+export const decodeSearchRequest = (
+  value: unknown,
+  allowedModels: ReadonlySet<string>,
+): SearchRequest => {
+  const input = record(value);
+  exactKeys(input, ['version', 'provider', 'model', 'query']);
+  const query = publicSearchQuery(input.query);
+  if (!query) {
+    throw new ApiContractError(400, 'invalid_request', 'Public search keywords required');
+  }
+  return {
+    version: version(input.version),
+    provider: provider(input.provider),
+    model: model(input.model, allowedModels),
+    query,
   };
 };
 

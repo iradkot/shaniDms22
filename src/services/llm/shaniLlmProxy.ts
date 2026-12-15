@@ -1,5 +1,6 @@
 import {getApp} from '@react-native-firebase/app';
 import {getAuth} from '@react-native-firebase/auth';
+import {createChatSearch} from '../personalChat/search';
 import {capturePrivacyAuthorization} from '../../modules/privacy';
 
 import {defaultBackendBaseUrl, normalizeBackendBaseUrl} from '../backend/backendBaseUrl';
@@ -162,7 +163,9 @@ const errorCodeForStatus = (
   if (status === 404) {
     return 'backend_unconfigured';
   }
-  if (status === 413) return 'request_too_large';
+  if (status === 413) {
+    return 'request_too_large';
+  }
   if (status === 401 || status === 403) {
     return 'unauthorized';
   }
@@ -246,6 +249,7 @@ const proxyRequest = async (
     });
     abortScope.throwIfAborted();
     const responseText = await response.text();
+    assertOwner();
     authorize();
     abortScope.throwIfAborted();
     let decoded: Record<string, unknown>;
@@ -355,6 +359,9 @@ const validateChatRequest = (request: LlmChatRequest): void => {
 };
 
 const e2eChatResponse = (request: LlmChatRequest): LlmChatResponse => {
+  if (request.messages[0]?.content.startsWith('Select only reads')) {
+    return {content: JSON.stringify({reads: []}), raw: {stub: true}};
+  }
   const lastUserMessage = [...request.messages]
     .reverse()
     .find(message => message.role === 'user')?.content;
@@ -398,13 +405,15 @@ export class ShaniLlmProxyProvider implements LlmProvider {
           ? {}
           : {maxOutputTokens: request.maxOutputTokens}),
       },
-      request.abortSignal === undefined
-        ? {}
-        : {signal: request.abortSignal as AbortSignal},
+      {
+        ...(request.abortSignal === undefined ? {} : {signal: request.abortSignal as AbortSignal}),
+        expectedUserId: request.expectedUserId,
+      },
     );
     if (
       decoded.version !== 1 ||
       decoded.provider !== this.provider ||
+      decoded.model !== request.model.trim() ||
       typeof decoded.content !== 'string' ||
       decoded.content.trim().length === 0
     ) {
@@ -608,6 +617,14 @@ export const testLlmConnection = async (
     );
   }
 };
+
+export const searchViaProxy = (model: string, expectedUserId?: string) =>
+  createChatSearch(
+    model,
+    (path, body, signal) =>
+      proxyRequest(path, body, {signal, timeoutMs: 85_000, expectedUserId}),
+    expectedUserId,
+  );
 
 export const analyzeMealImageViaProxy = async (input: {
   readonly provider: SupportedLlmProvider;
