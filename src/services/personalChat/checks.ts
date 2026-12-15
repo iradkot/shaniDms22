@@ -100,6 +100,7 @@ function summaryFacts(result: Record<string, unknown>, he: boolean) {
   const facts = row(result.period ?? days[0]);
   const glucose = row(facts.glucoseMgDl);
   const insulin = row(facts.insulin);
+  const samples = row(facts.lowReadings).examples;
   const partial = days.some(d => row(d).partialDay === true);
   const through = partial && localTime(result.untilLocalExclusive);
   const total =
@@ -153,6 +154,12 @@ function summaryFacts(result: Record<string, unknown>, he: boolean) {
       ' g',
     ),
     metric(he ? 'מספר רשומות' : 'Logged events', facts.loggedEventsCount),
+    Array.isArray(samples) &&
+      samples.length > 0 &&
+      metric(
+        he ? 'מדידות לדוגמה מתחת ל־70' : 'Selected readings below 70',
+        samples.length,
+      ),
     facts.eventsTruncated === true && (he ? 'הוצג מדגם' : 'Examples truncated'),
   );
 }

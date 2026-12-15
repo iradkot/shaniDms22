@@ -20,6 +20,10 @@ import {
   RecommendationButton,
   recommendationColors as colors,
 } from './RecommendationControls';
+import {
+  isLowQuestion,
+  lowFollowUp,
+} from '../../services/personalChat/lowFollowUp';
 import {MemorySuggestion} from './MemoryNotes';
 import {ChatKeyboardFrame} from './ChatKeyboardFrame';
 import {PersonalChatHeader, type PersonalChatProps} from './PersonalChatHeader';
@@ -194,17 +198,12 @@ function ConfirmationReplies({
     draft ||
     error ||
     memorySuggestion ||
-    !patientMemory?.enabled ||
-    !patientMemory.notes?.length ||
     last?.role !== 'assistant'
   ) {
     return null;
   }
   const content = last.content.replace(/\*\*/g, '').trim();
-  if (
-    !/(?:עדיין|עוד רלוונטי|still)[^?!.\n]{0,95}\?$/i.test(content) ||
-    (content.match(/\?/g)?.length ?? 0) !== 1
-  ) {
+  if ((content.match(/\?/g)?.length ?? 0) !== 1) {
     return null;
   }
   const question =
@@ -212,15 +211,23 @@ function ConfirmationReplies({
       .split(/[!.\n]/)
       .pop()
       ?.trim() ?? '';
-  if (
-    !/^(?:האם |את |אתה |זה |גם היום |ה(?:שגרה|אימונים|הרגל|שעות) |עדיין |(?:is|are|do|does|have) )/i.test(
+  const rtl = locale === 'he';
+  // Offer answers only for a direct awareness question. A general yes/no
+  // (or a question about another person) must not prefill a symptom report.
+  const awareness = isLowQuestion(question, rtl);
+  const routine =
+    patientMemory?.enabled &&
+    patientMemory.notes?.length &&
+    /(?:עדיין|עוד רלוונטי|still)[^?!.\n]{0,95}\?$/i.test(content) &&
+    /^(?:האם |את |אתה |זה |גם היום |ה(?:שגרה|אימונים|הרגל|שעות) |עדיין |(?:is|are|do|does|have) )/i.test(
       question,
-    )
-  ) {
+    );
+  if (!awareness && !routine) {
     return null;
   }
-  const rtl = locale === 'he';
-  const labels = rtl
+  const labels = awareness
+    ? lowFollowUp[locale].replies
+    : rtl
     ? ['כן, כרגיל', 'זה השתנה', 'אפשר לדלג']
     : ['Yes, as usual', 'That changed', 'Skip this'];
   return (

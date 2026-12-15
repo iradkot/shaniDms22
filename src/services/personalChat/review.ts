@@ -29,20 +29,18 @@ export function expandReview(reads: readonly ChatRead[], now: Date) {
  * the user to open the timeline. The examples are for context, not a sample
  * from which to extrapolate a cause or estimate the frequency of a pattern.
  */
-export function reviewExamples(
-  read: ChatDataRequest,
-  result: unknown,
-): ChatDataRequest[] {
+export function selectLowWindow(read: ChatDataRequest, result: unknown) {
   if (
     read.kind !== 'compare' ||
     !isRecord(result) ||
     result.source !== 'Nightscout' ||
     !Array.isArray(result.windows)
   ) {
-    return [];
+    return;
   }
-  let highest = 0;
-  let dates: string[] = [];
+  let selected:
+    | {dates: string[]; window: Record<string, unknown>; percent: number}
+    | undefined;
   for (const window of result.windows) {
     if (!isRecord(window) || !isRecord(window.current)) {
       continue;
@@ -53,7 +51,7 @@ export function reviewExamples(
     if (
       quality !== 'adequate' ||
       !low ||
-      low <= highest ||
+      low <= (selected?.percent ?? 0) ||
       low > 100 ||
       !isRecord(daysWithAny) ||
       (finiteNumber(daysWithAny.below70) ?? 0) < 2 ||
@@ -70,10 +68,21 @@ export function reviewExamples(
         Number.isFinite(+parseISO(date)),
     );
     if (examples.length) {
-      highest = low;
-      dates = [...new Set(examples)].slice(0, 2);
+      selected = {
+        percent: low,
+        window,
+        dates: [...new Set(examples)].slice(0, 2),
+      };
     }
   }
+  return selected;
+}
+
+export function reviewExamples(
+  read: ChatDataRequest,
+  result: unknown,
+): ChatDataRequest[] {
+  const dates = selectLowWindow(read, result)?.dates ?? [];
   return dates.map(date => ({kind: 'events', startDate: date, endDate: date}));
 }
 

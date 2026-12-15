@@ -31,6 +31,7 @@ export interface ChatDataRequest {
 export type ChatData = (
   request: ChatDataRequest,
   signal: AbortSignal,
+  options?: {allowProfileEstimates: boolean; focusLowReadings: boolean},
 ) => Promise<unknown>;
 
 type Read<T> = (
@@ -84,7 +85,7 @@ const fresh = <T extends Omit<RecordedTreatmentRange, 'records'>>(
  */
 export const createChatData =
   (ports: ChatDataPorts): ChatData =>
-  async (request, signal) => {
+  async (request, signal, options) => {
     const asOfMs = (ports.now ?? Date.now)();
     const startMs = parseDay(request.startDate);
     const lastDay = parseDay(request.endDate);
@@ -191,7 +192,9 @@ export const createChatData =
               treatments.records,
               window,
               observedAtMs,
-              loadProfile,
+              options?.allowProfileEstimates === false
+                ? undefined
+                : loadProfile,
             )
           : {quality: 'unavailable'};
         assertActive();
@@ -203,17 +206,23 @@ export const createChatData =
           source: {glucoseSamples, insulinSummary},
         });
         insulin.push(daily.insulinSummary);
-        days.push(
-          chatDay({
-            daily,
-            glucoseSamples,
-            glucoseReadFailed: !glucose,
-            observedAtMs,
-            window,
-            treatments: treatments?.records,
-            includeEvents: request.kind === 'events',
-          }),
-        );
+        const day = chatDay({
+          daily,
+          glucoseSamples,
+          glucoseReadFailed: !glucose,
+          observedAtMs,
+          window,
+          treatments: treatments?.records,
+          includeEvents: request.kind === 'events',
+        });
+        // For targeted follow-ups send the selected samples with their prior
+        // logs, not two days of redundant hourly tables and raw event lists.
+        if (options?.focusLowReadings && request.kind === 'events') {
+          delete day.hourlyGlucoseMgDl;
+          delete day.loggedEvents;
+          delete day.eventsTruncated;
+        }
+        days.push(day);
         cursor = window.endMs;
       }
     }

@@ -8,10 +8,11 @@ const url =
   process.env.AI_PREVIEW_URL ||
   'http://127.0.0.1:5176/ai-recommendations-preview.html';
 
-async function exercise(browser, locale, width) {
+async function openPreview(browser, locale, width, fixedTime) {
   const page = await browser.newPage({
     viewport: {width, height: width === 320 ? 568 : 760},
     hasTouch: true,
+    timezoneId: 'Asia/Jerusalem',
   });
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], {
     origin: new URL(url).origin,
@@ -40,9 +41,112 @@ async function exercise(browser, locale, width) {
       path: output + '/' + locale + '-' + width + '-' + name + '.png',
     });
   };
+  if (fixedTime) {
+    await page.clock.setFixedTime(fixedTime);
+  }
   page.setDefaultTimeout(12000);
   await page.goto(url + '?chat=1&locale=' + locale);
   await find('ai-personal-chat').waitFor();
+  return {page, find, clipboard, errors, shot};
+}
+
+async function exerciseTips(browser, locale) {
+  const he = locale === 'he';
+  // Local midnight has passed, UTC midnight hasn't.
+  const {page, find, clipboard, errors, shot} = await openPreview(
+    browser,
+    locale,
+    390,
+    new Date('2026-12-15T00:30:00+02:00'),
+  );
+  const calls = [];
+  page.on('console', message => {
+    if (message.type() === 'debug') {
+      calls.push(message.text());
+    }
+  });
+  const count = name => calls.filter(call => call === name).length;
+  const input = find('ai-composer-input');
+  const question = he
+    ? 'תן לי טיפים על סמך הסוכר ואינסולין שלי מהשבוע האחרון'
+    : 'Give me tips based on my glucose and insulin from last week';
+  await input.fill(question);
+  await find('ai-send').tap();
+  const approval = find('ai-profile-approve');
+  await approval.or(find('ai-chat-copy-1')).waitFor();
+  assert.ok(
+    await approval.isVisible(),
+    'A summary-only plan skipped profile confirmation and went straight to an answer',
+  );
+  assert.equal(count('preview-profile-read'), 0);
+  await approval.tap();
+  await find('ai-chat-copy-1').waitFor();
+  assert.equal(count('preview-profile-read'), 1);
+  assert.equal(count('preview-draft-investigation'), 2);
+  const answer = await find('ai-chat-text-1').innerText();
+  assert.match(answer, /22:00/);
+  assert.match(answer, /12\.5%/);
+  assert.match(answer, he ? /מתחת ל־54/ : /below 54/i);
+  assert.match(answer, he ? /תוכנית/ : /plan/i);
+  assert.match(answer, he ? /בולוס/ : /bolus/i);
+  assert.match(answer, /100|20:30/);
+  assert.equal((answer.match(/\?/g) || []).length, 1);
+  assert.match(answer, he ? /הרגשת.*\?$/ : /feel.*\?$/i);
+  await shot('tips');
+
+  // The suggestion is editable. Only the explicit send starts a new turn.
+  const draft = he ? 'לא הרגשתי אותן ' : 'I did not feel them ';
+  await find('ai-chat-reply-1').tap();
+  assert.equal(await input.inputValue(), draft);
+  assert.ok(await input.isEditable());
+  assert.equal(await find('ai-chat-text-2').count(), 0);
+  const edited = draft + (he ? 'בכלל' : 'at all');
+  await input.fill(edited);
+  await find('ai-send').tap();
+  await find('ai-chat-copy-3').waitFor();
+  assert.equal(await find('ai-chat-text-2').innerText(), edited);
+  assert.match(
+    await find('ai-chat-text-3').innerText(),
+    he ? /שלא הרגשת/ : /didn't feel/,
+  );
+  assert.equal(count('preview-profile-read'), 1);
+  await find('ai-chat-more').tap();
+  await find('ai-copy-conversation').tap();
+  const transcript = await clipboard();
+  const checks = transcript
+    .split('\n')
+    .filter(line => line.startsWith('•') && line.includes('Nightscout'));
+  assert.equal(checks.length, 5);
+  const check = label => checks.find(line => label.test(line)) || '';
+  assert.match(check(/פרופיל|profile/i), /15 (ימים|days).*2026-12-05/);
+  assert.match(
+    check(/השוואה לפי שעות|Matched hours/),
+    /2026-12-08 – 2026-12-14.*2026-12-01 – 2026-12-07/,
+  );
+  assert.match(
+    check(/סיכום סוכר ואינסולין|Glucose and insulin summary/),
+    /2026-12-08 – 2026-12-14.*99\.4 U/,
+  );
+  const examples = checks.filter(line => /בדיקת המשך|Follow-up/.test(line));
+  assert.equal(examples.length, 2);
+  for (const date of ['2026-12-11', '2026-12-13']) {
+    const example = examples.find(line => line.includes(date)) || '';
+    assert.match(example, /51 mg\/dL/);
+    assert.match(example, /14\.2 U/);
+  }
+  assert.match(transcript, /נוסחה באפליקציה|composed locally/i);
+  assert.match(transcript, /לא נשלפו נתונים חדשים|No new data was retrieved/);
+  assert.deepEqual(errors, []);
+  await page.close();
+  console.log(locale, 'weekly tips and follow-up passed');
+}
+
+async function exercise(browser, locale, width) {
+  const {page, find, clipboard, errors, shot} = await openPreview(
+    browser,
+    locale,
+    width,
+  );
   await shot('welcome');
   await find('ai-chat-starter-0').tap();
   await find('ai-chat-copy-1').waitFor();
@@ -187,6 +291,9 @@ async function exercise(browser, locale, width) {
       : {channel: 'chrome'}),
   });
   try {
+    for (const locale of ['he', 'en']) {
+      await exerciseTips(browser, locale);
+    }
     for (const locale of ['he', 'en']) {
       for (const width of [320, 390, 768]) {
         await exercise(browser, locale, width);

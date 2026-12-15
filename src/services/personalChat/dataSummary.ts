@@ -21,6 +21,7 @@ import {
   getInsulinStartMs,
   parseInsulinNumber,
 } from '../insulin/recordedInsulin';
+import {describeLowReadings} from './lowReadings';
 
 const rounded = (amount: number | undefined) =>
   amount === undefined ? undefined : roundTo(amount, 3);
@@ -82,25 +83,40 @@ export function treatmentFacts(
     .sort((a, b) => a.at - b.at);
 }
 
-function hourlyGlucose(
-  samples: readonly TrendsGlucoseSample[],
-  window: DailyOverviewPeriod,
-  thresholds: TrendsRangeThresholds,
+interface ChatDayInput {
+  readonly daily: DailyOverview;
+  readonly window: DailyOverviewPeriod;
+  readonly glucoseSamples: readonly TrendsGlucoseSample[];
+  readonly glucoseReadFailed: boolean;
+  readonly treatments: readonly Record<string, unknown>[] | undefined;
+  readonly observedAtMs: number;
+  readonly includeEvents: boolean;
+}
+
+function eventGlucose(
+  input: ChatDayInput,
+  events: ReturnType<typeof treatmentFacts> | undefined,
 ) {
+  const {window, daily, glucoseSamples, glucoseReadFailed, observedAtMs} =
+    input;
   const hours = [];
+  const readings: TrendsGlucoseSample[] = [];
   const hour = 3_600_000;
-  const accepted = samples.filter(row => isDailyGlucoseValue(row.valueMgDl));
+  const accepted = glucoseSamples.filter(row =>
+    isDailyGlucoseValue(row.valueMgDl),
+  );
   // Include the UTC offset so both occurrences of a repeated local hour remain distinct.
   for (let startMs = window.startMs; startMs < window.endMs; startMs += hour) {
     const summary = buildTrendsDescriptiveSummary({
       samples: accepted,
-      thresholds,
+      thresholds: daily.thresholds,
       expectedSampleIntervalMs: cadence,
       period: {startMs, endMs: Math.min(startMs + hour, window.endMs)},
     });
     if (summary.sampleSet.validSampleCount > 0) {
       // Use the same deduplicated in-hour samples as the summary. Timestamps
       // are observations, not the beginning or end of an episode.
+      readings.push(...summary.sampleSet.validSamples);
       const firstAt = (value: number | undefined) => {
         const match = summary.sampleSet.validSamples.find(
           s => s.valueMgDl === value,
@@ -118,18 +134,19 @@ function hourlyGlucose(
       });
     }
   }
-  return hours;
+  return {
+    hourlyGlucoseMgDl: hours,
+    lowReadings: describeLowReadings({
+      readings,
+      daily,
+      events,
+      glucoseReadFailed,
+      observedAtMs,
+    }),
+  };
 }
 
-export function chatDay(input: {
-  readonly daily: DailyOverview;
-  readonly window: DailyOverviewPeriod;
-  readonly glucoseSamples: readonly TrendsGlucoseSample[];
-  readonly glucoseReadFailed: boolean;
-  readonly treatments: readonly Record<string, unknown>[] | undefined;
-  readonly observedAtMs: number;
-  readonly includeEvents: boolean;
-}) {
+export function chatDay(input: ChatDayInput) {
   const {daily, window, treatments, observedAtMs, includeEvents} = input;
   const events = treatments && treatmentFacts(treatments, window, observedAtMs);
   const loggedCarbs = events?.filter(event => event.carbsGrams !== undefined);
@@ -152,11 +169,7 @@ export function chatDay(input: {
       : undefined,
     ...(includeEvents
       ? {
-          hourlyGlucoseMgDl: hourlyGlucose(
-            input.glucoseSamples,
-            window,
-            daily.thresholds,
-          ),
+          ...eventGlucose(input, events),
           loggedEventsCount: events?.length,
           loggedEvents: events
             ?.slice(0, 80)

@@ -330,6 +330,31 @@ and the preceding seven. Profile access requires an acknowledgement in this
 conversation. Skipping it allows a glucose-only comparison. The app never
 uses the acknowledgement as permission to suggest dosing or therapy changes.
 
+Personal tips based on glucose or insulin history have a local plan even
+when the model asks for a summary alone. A recent week means seven complete
+local days ending yesterday. The app compares matched windows, reads the
+same period's insulin and glucose summary, and can inspect two dates with
+recurring lows. Skipping the optional profile keeps these reads available
+and disables profile-based basal estimates for this investigation. An
+explicit request for current data, a simple fact or a general explanation
+does not trigger this expansion.
+
+For these two dates the app selects up to eight low readings per day, with
+the latest earlier bolus start and carbohydrate entry in the preceding
+three hours of the same calendar day. This is a display limit. It does not
+model insulin action or establish an episode's onset. The writer receives
+the selected measurements and any gaps instead of full event lists.
+
+For supported recurring lows the writer gets one opportunity to improve a
+generic draft from the same data. If needed the app composes a local
+response from the measured hours, repeat days and any verified earlier log,
+and labels it as such in the transcript. Repeated recent readings under
+54 mg/dL prompt urgent review with the care team. See
+[ADA 2026 section 6, recommendation 6.19 and hypoglycemia risk](https://doi.org/10.2337/dc26-S006).
+A question about awareness can be answered with an editable draft. The
+app respects an existing answer or a request to skip questions. A simple
+answer continues the same conversation without another investigation.
+
 The comparison measures elapsed CGM coverage in the existing AGP time windows.
 A percentage-point difference requires at least 70% coverage and at least
 three adequately covered days in each window on each side. This is a display
