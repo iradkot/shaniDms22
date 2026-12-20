@@ -9,9 +9,13 @@ import {
   frame,
   hour,
   scale,
+  scrub,
   unscale,
 } from 'app/product/dayGraph/explorer/timeline';
 
+import {fallingTrend} from 'app/product/dayGraph/explorer/outlook';
+import {Surface} from 'app/product/dayGraph/explorer/Surface';
+import {ChartTouchSurface} from 'app/components/charts/interaction/ChartTouchSurface';
 const today = new Date(2026, 1, 5).getTime();
 const now = today + 2 * hour;
 const yesterday = today - 24 * hour;
@@ -91,6 +95,11 @@ it('renders rolling history across an empty live day and keeps the cursor across
     dayEndMs: today,
   });
   expect(text()).toContain('Lunch');
+  expect(text()).toContain('עכשיו');
+  expect(tree.root.findAllByProps({testID: 'day-graph-timeline'})).toHaveLength(
+    0,
+  );
+  press('previous');
   press('active');
   expect(text()).toContain('-0.25');
   expect(text()).toContain('17.0');
@@ -112,10 +121,79 @@ it('renders rolling history across an empty live day and keeps the cursor across
   act(() => tree.unmount());
 });
 it('keeps the lens invertible, clamps both edges and never borrows a future load', () => {
-  for (const x of [0, 0.25, 0.4, 0.5, 0.6, 0.99, 1])
-    {expect(unscale(scale(x, true), true)).toBeCloseTo(x);}
+  for (const x of [0, 0.25, 0.4, 0.5, 0.6, 0.99, 1]) {
+    expect(unscale(scale(x, true), true)).toBeCloseTo(x);
+  }
   expect(frame(0, 6 * hour, 48 * hour, 24 * hour).end).toBe(30 * hour);
   expect(frame(60 * hour, 6 * hour, 48 * hour, 24 * hour).end).toBe(48 * hour);
   expect(at([{x: now}], now - 1)).toBeUndefined();
   expect(at([{x: now}], now + hour)).toBeUndefined();
+});
+it('scrubs to now even when the window cannot move', () => {
+  const full = frame(now, 24 * hour, now, 24 * hour);
+  expect(scrub(full, 12 * hour, now, 24 * hour).cursor).toBe(now);
+  expect(scrub(full, -12 * hour, now, 24 * hour).cursor).toBe(now - 24 * hour);
+});
+it.each([false, true])(
+  'keeps a contact after vertical scroll and resumes horizontal movement (rail=%s)',
+  rail => {
+    const onChange = jest.fn(),
+      onTap = jest.fn();
+    let tree!: renderer.ReactTestRenderer;
+    act(() => {
+      tree = renderer.create(
+        <Surface
+          rail={rail}
+          width={360}
+          height={334}
+          window={frame(now - hour, 6 * hour, now, 24 * hour)}
+          showFuture={false}
+          limit={now}
+          history={24 * hour}
+          lens={false}
+          onChange={onChange}
+          onTap={onTap}>
+          {null}
+        </Surface>,
+      );
+    });
+    const handlers = tree.root.findByType(ChartTouchSurface).props;
+    const point = (locationX: number, locationY: number) => ({
+      nativeEvent: {locationX, locationY},
+    });
+    handlers.onTouchStart(point(160, 25));
+    handlers.onTouchMove(point(161, 90));
+    expect(onChange).not.toHaveBeenCalled();
+    handlers.onTouchMove(point(130, 100));
+    handlers.onTouchMove(point(120, 120));
+    handlers.onTouchEnd();
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onTap).not.toHaveBeenCalled();
+    act(() => tree.unmount());
+  },
+);
+it('projects a recent decline only after the latest relevant entry and skips missing, rising or stale samples', () => {
+  const points = [4, 3, 2].map((y, i) => ({x: now - ((2 - i) * hour) / 12, y}));
+  const result = fallingTrend(points, [], 'carb', now);
+  expect(result).toHaveLength(6);
+  expect(result[0]?.y).toBe(1);
+  expect(result[5]).toEqual({x: now + hour / 2, y: 0});
+  expect(
+    fallingTrend(
+      points,
+      [{kind: 'carb', time: now - 1, value: 15, label: 'meal'}],
+      'carb',
+      now,
+    ),
+  ).toEqual([]);
+  expect(fallingTrend(points, [], 'bolus', now + hour)).toEqual([]);
+  expect(fallingTrend(points.slice(1), [], 'carb', now)).toEqual([]);
+  expect(
+    fallingTrend(
+      points.map((p, i) => ({...p, y: i})),
+      [],
+      'bolus',
+      now,
+    ),
+  ).toEqual([]);
 });

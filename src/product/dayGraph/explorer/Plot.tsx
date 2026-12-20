@@ -1,5 +1,6 @@
 import React from 'react';
 import Svg, {Circle, Line, Path, Rect, Text as Label} from 'react-native-svg';
+import {historyWidth, horizon, type outlook} from './outlook';
 import type {LoadPoint} from '../../../utils/chartLoadSeries.utils';
 import type {TrendsRangeThresholds} from '../../../modules/trends';
 import {
@@ -59,7 +60,72 @@ function trace(
     />
   ));
 }
+// One path per colour keeps every sensor observation visible without mounting
+// hundreds of native views on each drag.
+function dots(
+  points: LoadPoint[],
+  x: (t: number) => number,
+  y: (v: number) => number,
+  color: (v: number) => string,
+  radius: number,
+) {
+  const groups = new Map<string, string[]>();
+  for (const p of points) {
+    const c = color(p.y),
+      parts = groups.get(c) ?? [];
+    parts.push('M' + fmt(x(p.x)) + ' ' + fmt(y(p.y)) + 'h0.01');
+    groups.set(c, parts);
+  }
+  return Array.from(groups, ([c, parts]) => (
+    <Path
+      key={c}
+      d={parts.join('')}
+      stroke={c}
+      strokeWidth={radius * 2}
+      strokeLinecap="round"
+      fill="none"
+    />
+  ));
+}
+function projection(
+  points: LoadPoint[],
+  anchor: LoadPoint | undefined,
+  x: (t: number) => number,
+  y: (v: number) => number,
+  c: string,
+) {
+  if (!points.length) {
+    return null;
+  }
+  const line = anchor ? [anchor, ...points] : points;
+  return (
+    <>
+      <Path
+        d={line
+          .map((p, i) => (i ? 'L' : 'M') + fmt(x(p.x)) + ' ' + fmt(y(p.y)))
+          .join('')}
+        fill="none"
+        stroke={c}
+        strokeWidth={1.6}
+        strokeDasharray="3 3"
+      />
+      {points.map(p => (
+        <Circle
+          key={p.x}
+          cx={x(p.x)}
+          cy={y(p.y)}
+          r={2.1}
+          stroke={c}
+          strokeWidth={1.4}
+          fill="#132233"
+        />
+      ))}
+    </>
+  );
+}
 interface Props {
+  preview: ReturnType<typeof outlook>;
+  showFuture: boolean;
   width: number;
   height: number;
   window: WindowState;
@@ -85,10 +151,17 @@ export function Plot({
   compare,
   combined,
   markers,
+  showFuture,
+  preview,
 }: Props) {
   const start = end - span,
     bottom = plotBottom(combined);
-  const x = (a: number) => 32 + 304 * scale((a - start) / span, lens),
+  const range = historyWidth(showFuture),
+    right = 32 + range;
+  const x = (a: number) =>
+      a > end
+        ? right + ((a - end) / horizon) * (336 - right)
+        : 32 + range * scale((a - start) / span, lens),
     cx = x(cursor);
   const inside = (p: LoadPoint) => p.x >= start && p.x <= end;
   const bg = data.glucose.filter(inside);
@@ -102,6 +175,7 @@ export function Plot({
         r.targetMaxMgDl + 25,
         ...bg.map(p => p.y),
         ...prior.map(p => p.y),
+        ...(showFuture ? preview.glucose.map(p => p.y) : []),
       ) / 25,
     ) * 25;
   const y = (v: number) => bottom - (v / max) * (bottom - 4);
@@ -114,11 +188,18 @@ export function Plot({
     t < end;
     t += step
   ) {
-    if (x(t) - x(ticks[ticks.length - 1]!) > 46 && 336 - x(t) > 46) {
+    if (x(t) - x(ticks[ticks.length - 1]!) > 46 && right - x(t) > 46) {
       ticks.push(t);
     }
   }
   ticks.push(end);
+  if (showFuture) {
+    ticks.push(end + horizon);
+  }
+  const radius = Math.max(
+    1.55,
+    Math.min(3.5, ((range * (hour / 12)) / span) * 0.36),
+  );
   const cursorGlucose = at(bg, cursor);
   return (
     <Svg
@@ -133,10 +214,20 @@ export function Plot({
         height={y(r.targetMinMgDl) - y(r.targetMaxMgDl)}
         fill="#234144"
       />
+      {showFuture && (
+        <Rect
+          x={right}
+          y={0}
+          width={336 - right}
+          height={304}
+          fill="#c1b2ff"
+          opacity={0.095}
+        />
+      )}
       {lens && (
         <Rect
-          x={105}
-          width={158}
+          x={32 + range * 0.24}
+          width={range * 0.52}
           y={0}
           height={304}
           fill={ghost}
@@ -152,7 +243,7 @@ export function Plot({
             fill={muted}
             textAnchor="middle"
             fontSize={12}>
-            {clock(t)}
+            {t > end ? '+30′' : clock(t)}
           </Label>
         </React.Fragment>
       ))}
@@ -177,7 +268,9 @@ export function Plot({
         </React.Fragment>
       ))}
       {compare && trace(prior, x, y, gap, () => ghost, true)}
-      {trace(bg, x, y, gap, v => glucoseColor(v, r))}
+      {dots(bg, x, y, () => '#132233', radius * 1.12)}
+      {dots(bg, x, y, v => glucoseColor(v, r), radius)}
+      {showFuture && projection(preview.glucose, at(bg, end), x, y, '#c1b2ff')}
       {markers.map((m, i) => {
         const cy = bottom + (m.kind === 'carb' ? 11 : 27),
           c = m.kind === 'carb' ? blue : purple;
@@ -213,7 +306,8 @@ export function Plot({
           Math.ceil(Math.max(...pts.map(p => p.y))),
         );
         const lo = Math.min(0, Math.floor(Math.min(...pts.map(p => p.y))));
-        const project = (v: number) => base - ((v - lo) * laneHeight) / (hi - lo);
+        const project = (v: number) =>
+          base - ((v - lo) * laneHeight) / (hi - lo);
         const p = at(pts, cursor);
         const bars = pts
           .map(
@@ -269,6 +363,14 @@ export function Plot({
               () => color,
               combined && i === 1,
             )}
+            {showFuture &&
+              projection(
+                preview.loads[i] ?? [],
+                at(pts, end),
+                x,
+                project,
+                color,
+              )}
             {p && (
               <Circle
                 cx={cx}

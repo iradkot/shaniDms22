@@ -34,6 +34,8 @@ import {
   stamp,
   plotBottom,
 } from './Plot';
+import type {GlucoseForecastSnapshot} from '../../../modules/glucoseForecast';
+import {historyWidth, outlook} from './outlook';
 import {Surface} from './Surface';
 import {styles as s} from './styles';
 
@@ -46,7 +48,9 @@ interface Props {
   thresholds: TrendsRangeThresholds;
   focus: number | undefined;
   preferences: DayGraphChartPreferencesRuntime | undefined;
-  onClassic: () => void;
+  forecast: GlucoseForecastSnapshot | undefined;
+  fresh: boolean;
+  onToday: () => void;
   refresh: number;
 }
 export function DayExplorer({
@@ -58,7 +62,9 @@ export function DayExplorer({
   thresholds,
   focus,
   preferences,
-  onClassic,
+  forecast,
+  fresh,
+  onToday,
   refresh,
 }: Props) {
   const he = locale === 'he',
@@ -70,12 +76,13 @@ export function DayExplorer({
   const combined = view.mode === 'mixed';
   const [history, setHistory] = useState(48 * hour);
   const [lens, setLens] = useState(false),
-    [compare, setCompare] = useState(true),
+    [compare, setCompare] = useState(false),
     [settings, setSettings] = useState(false);
   const [active, setActive] = useState(false),
     [width, setWidth] = useState(300);
   const [manual, setManual] = useState<WindowState>(),
     [midnight, setMidnight] = useState(false);
+  const [follow, setFollow] = useState(true);
   const [selected, setSelected] = useState<number>();
   const strip = useRef<ScrollView>(null);
   const {data, partial, pending} = useHistory(
@@ -89,7 +96,7 @@ export function DayExplorer({
   );
   const duration =
     view.windowHours === 'full-day' ? 24 * hour : view.windowHours * hour;
-  const window = manual
+  const baseWindow = manual
     ? frame(manual.end, manual.span, limit, history, manual.cursor)
     : midnight
     ? {
@@ -98,11 +105,28 @@ export function DayExplorer({
         cursor: day + (limit - day) / 2,
       }
     : frame(limit, duration, limit, history);
+  const window = follow
+    ? {...baseWindow, end: limit, cursor: limit}
+    : baseWindow;
   const {end, span, cursor} = window,
     start = end - span;
+  const showFuture = live && end === limit;
+  const preview = React.useMemo(
+    () =>
+      outlook(
+        data,
+        forecast,
+        limit,
+        fresh &&
+          model.dataAvailability.deviceStatus === 'available' &&
+          model.dataAvailability.treatments === 'available',
+      ),
+    [data, forecast, limit, fresh, model.dataAvailability],
+  );
   useEffect(() => {
     setSelected(undefined);
     setMidnight(false);
+    setFollow(focus === undefined);
     setManual(
       focus === undefined
         ? undefined
@@ -120,6 +144,7 @@ export function DayExplorer({
   const change = (state: WindowState) => {
     setMidnight(false);
     setSelected(undefined);
+    setFollow(state.cursor === limit);
     setManual(state);
   };
   const center = (time: number, index?: number) => {
@@ -154,7 +179,10 @@ export function DayExplorer({
     let distance = 17,
       hit = -1;
     for (const m of visible) {
-      const dx = x - 32 - 304 * scale((m.time - start) / span, lens);
+      const dx =
+        x -
+        32 -
+        historyWidth(showFuture) * scale((m.time - start) / span, lens);
       const dy = y - plotBottom(combined) - (m.kind === 'carb' ? 11 : 27);
       const d = Math.hypot(dx, dy);
       if (d < distance) {
@@ -180,11 +208,13 @@ export function DayExplorer({
     history,
     window,
     lens,
+    showFuture,
     onChange: change,
     onTap,
   };
   const plot = {
     ...shared,
+    preview,
     combined,
     compare,
     data,
@@ -193,7 +223,6 @@ export function DayExplorer({
     gap: interval * 3,
   };
   const bg = at(data.glucose, cursor),
-    old = at(data.glucose, cursor - 24 * hour),
     iob = at(data.iobPoints, cursor),
     cob = at(data.cobPoints, cursor),
     split = at(data.splitIobPoints, cursor);
@@ -256,6 +285,7 @@ export function DayExplorer({
             () => {
               view.setWindowHours(n === 24 ? 'full-day' : n);
               setManual(undefined);
+              setFollow(true);
               setSelected(undefined);
               setMidnight(false);
             },
@@ -267,6 +297,7 @@ export function DayExplorer({
           tr('מחצות', 'Day'),
           () => {
             setManual(undefined);
+            setFollow(true);
             setSelected(undefined);
             setMidnight(true);
           },
@@ -278,7 +309,8 @@ export function DayExplorer({
       </Text>
       <View style={row}>
         <Text style={[s.label, s.grow]}>
-          {tr('בסמן', 'Cursor')} · {stamp(cursor)}
+          {follow && live ? tr('עכשיו', 'Now') : tr('בסמן', 'Cursor')} ·{' '}
+          {stamp(cursor)}
         </Text>
         {button(
           'settings',
@@ -298,7 +330,7 @@ export function DayExplorer({
             )}
             {button(
               'compare',
-              tr('יממה קודם', '24h earlier'),
+              tr('השוואה לאתמול', 'Compare yesterday'),
               () => setCompare(!compare),
               compare,
             )}
@@ -318,11 +350,6 @@ export function DayExplorer({
             )}
           </View>
           <View style={row}>
-            {button(
-              'classic',
-              tr('גרף קודם · בזאל ותחזית', 'Classic · basal & forecast'),
-              onClassic,
-            )}
             {preferences?.onSave &&
               button(
                 'save',
@@ -383,13 +410,25 @@ export function DayExplorer({
           <Plot {...plot} />
         </Surface>
       </View>
-      {compare && (
-        <Text style={[s.muted, {color: ghost}]}>
-          {tr('┄ יממה קודם', '┄ 24h earlier')} ·{' '}
-          {old ? stamp(old.x) + '  ' + old.y + ' mg/dL' : '—'}{' '}
-          {bg && old ? '   Δ ' + (bg.y - old.y) : ''}
-        </Text>
-      )}
+      {showFuture &&
+        (preview.glucose.length > 0 ||
+          preview.loads.some(points => points.length)) && (
+          <Text style={s.muted} testID="explorer-outlook">
+            {[
+              preview.glucose.length
+                ? tr('צפי סוכר מ־Loop', 'Loop glucose forecast')
+                : '',
+              preview.loads.some(points => points.length)
+                ? tr(
+                    'המשך מגמת ירידה משוער בלבד · לא למינון',
+                    'Estimated decline only · not for dosing',
+                  )
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </Text>
+        )}
       <View style={row}>
         {button(
           'previous',
@@ -398,11 +437,13 @@ export function DayExplorer({
           false,
           previous < 0,
         )}
-        {button(
-          'now',
-          live ? tr('לעכשיו', 'Now') : tr('לסוף היום', 'Day end'),
-          () => center(limit),
-        )}
+        {button('now', tr('לעכשיו', 'Now'), () => {
+          if (!live) {
+            onToday();
+            return;
+          }
+          center(limit);
+        })}
         {button(
           'next',
           tr('אירוע הבא', 'Next'),

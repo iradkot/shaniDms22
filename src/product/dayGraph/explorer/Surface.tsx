@@ -1,7 +1,9 @@
 import React, {useRef} from 'react';
 import {View, type GestureResponderEvent, Platform} from 'react-native';
 import type {ChartTouchEvent} from '../../../components/charts/interaction/chartTouch.types';
-import {clamp, frame, hour, unscale, type WindowState} from './timeline';
+import {ChartTouchSurface} from '../../../components/charts/interaction/ChartTouchSurface';
+import {historyWidth} from './outlook';
+import {clamp, frame, hour, unscale, scrub, type WindowState} from './timeline';
 interface Props {
   children: React.ReactNode;
   width: number;
@@ -11,6 +13,7 @@ interface Props {
   history: number;
   lens: boolean;
   rail?: boolean;
+  showFuture: boolean;
   onChange: (state: WindowState) => void;
   onTap: (time: number, x: number, y: number) => void;
 }
@@ -21,6 +24,8 @@ interface Drag {
   distance: number;
   edge: number;
   moving: boolean;
+  vertical: boolean;
+  plotWidth: number;
 }
 export function Surface({
   children,
@@ -31,6 +36,7 @@ export function Surface({
   history,
   lens,
   rail,
+  showFuture,
   onChange,
   onTap,
 }: Props) {
@@ -77,6 +83,8 @@ export function Surface({
         ? 1
         : 0,
       moving: false,
+      vertical: false,
+      plotWidth: historyWidth(showFuture),
     };
   };
   const move = (event: ChartTouchEvent) => {
@@ -98,12 +106,22 @@ export function Surface({
       }
       d.moving = true;
       const length = clamp((span * d.distance) / distance, hour, history);
-      onChange(frame(end + (length - span) / 2, length, limit, history));
+      onChange(
+        frame(
+          d.window.cursor + length / 2,
+          length,
+          limit,
+          history,
+          d.window.cursor,
+        ),
+      );
       return;
     }
     if (!d.moving && Math.abs(dy) > 5 && Math.abs(dy) > Math.abs(dx)) {
-      drag.current = undefined;
-      return;
+      d.vertical = true;
+      if (Math.abs(dx) < 4) {
+        return;
+      }
     }
     if (!d.moving && Math.abs(dx) < 4) {
       return;
@@ -122,11 +140,16 @@ export function Surface({
     } else if (d.edge === 1) {
       const next = clamp(end + delta, end - span + hour, limit);
       onChange(frame(next, span + next - end, limit, history));
+    } else if (rail) {
+      const right = end + delta;
+      onChange(
+        frame(right, span, limit, history, right >= limit ? limit : undefined),
+      );
     } else {
       onChange(
-        frame(
-          end + (rail ? delta : (-dx * span) / (304 * (lens ? 2.6 : 1))),
-          span,
+        scrub(
+          d.window,
+          (-dx * span) / (d.plotWidth * (lens ? 2.6 : 1)),
           limit,
           history,
         ),
@@ -139,7 +162,7 @@ export function Surface({
   const finish = () => {
     const d = drag.current;
     cancel();
-    if (!d || d.moving || d.distance) {
+    if (!d || d.moving || d.distance || d.vertical) {
       return;
     }
     if (rail) {
@@ -149,13 +172,14 @@ export function Surface({
           window.span,
           limit,
           history,
+          d.x >= 351 - (171 * window.span) / history ? limit : undefined,
         ),
       );
     } else {
       onTap(
         window.end -
           window.span +
-          window.span * unscale(clamp((d.x - 32) / 304, 0, 1), lens),
+          window.span * unscale(clamp((d.x - 32) / d.plotWidth, 0, 1), lens),
         d.x,
         d.y,
       );
@@ -171,7 +195,8 @@ export function Surface({
         }
       : {};
   return (
-    <View
+    <ChartTouchSurface
+      observePinch
       testID={rail ? 'explorer-rail' : 'explorer-plot'}
       {...mouse}
       onTouchStart={begin}
@@ -179,6 +204,6 @@ export function Surface({
       onTouchEnd={finish}
       onTouchCancel={cancel}>
       <View pointerEvents="none">{children}</View>
-    </View>
+    </ChartTouchSurface>
   );
 }

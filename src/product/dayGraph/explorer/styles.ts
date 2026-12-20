@@ -1,8 +1,8 @@
 import {StyleSheet, Platform} from 'react-native';
 export const styles = StyleSheet.create({
   center: {alignItems: 'center'},
-  high: {color: '#ffde51'},
-  low: {color: '#ff7474'},
+  high: {color: '#ffc269'},
+  low: {color: '#ff8396'},
   card: {
     backgroundColor: '#18253b',
     borderColor: '#33435d',

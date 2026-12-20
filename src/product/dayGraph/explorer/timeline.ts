@@ -48,16 +48,16 @@ export function glucoseColor(v: number, r: TrendsRangeThresholds) {
       ? '#ff242e'
       : v < (r.targetMinMgDl + r.veryLowMaxMgDl) / 2
       ? '#ff4851'
-      : '#ff787e';
+      : '#ff8396';
   }
   if (v > r.targetMaxMgDl) {
     return v >= r.highMaxMgDl
       ? '#fffe00'
       : v > (r.targetMaxMgDl + r.highMaxMgDl) / 2
       ? '#ffeb28'
-      : '#ffd15b';
+      : '#ffc269';
   }
-  return '#69e4bd';
+  return '#65dec0';
 }
 export type Marker = {
   time: number;
@@ -124,4 +124,16 @@ export function at<T extends {x: number}>(series: readonly T[], time: number) {
   }
   const p = series[lo - 1];
   return p && time - p.x <= MAX_LOAD_CURSOR_DISTANCE_MS ? p : undefined;
+}
+
+// Once the window reaches either boundary the cursor can keep moving.
+// This also lets a full-width selection be scrubbed without moving its bounds.
+export function scrub(
+  view: WindowState,
+  delta: number,
+  limit: number,
+  history: number,
+) {
+  const cursor = clamp(view.cursor + delta, limit - history, limit);
+  return frame(cursor + view.span / 2, view.span, limit, history, cursor);
 }
