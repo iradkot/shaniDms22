@@ -28,6 +28,7 @@ import type {DestinationLocale} from '../destinations';
 import type {DestinationFocus} from '../shell';
 import {ProductPage, ProductSection, productUiTokens} from '../ui';
 import {PreMealAssistanceCard} from './PreMealAssistanceCard';
+import {DayExplorer} from './explorer/DayExplorer';
 import {RichDayGraphChart} from './RichDayGraphChart';
 import {buildDayGraphChartPresentation} from './DayGraphChartAdapter';
 import type {
@@ -51,6 +52,7 @@ export type DayGraphInitialFocus = Extract<
 >;
 
 export interface DayGraphModuleViewProps {
+  readonly initialChart?: 'classic' | 'explorer';
   readonly locale: DestinationLocale;
   readonly dataSource: DayGraphDataSource;
   readonly initialFocus?: DayGraphInitialFocus;
@@ -307,6 +309,7 @@ const TimelineItemRow = ({
 };
 
 export const DayGraphModuleView = ({
+  initialChart = 'explorer',
   locale,
   dataSource,
   initialFocus,
@@ -322,6 +325,8 @@ export const DayGraphModuleView = ({
   const theme = useTheme() as ThemeType;
   const phoneStyles = useMemo(() => createPhoneStyles(theme), [theme]);
   const phone = useWindowDimensions().width < PHONE_VIEWPORT_MAX_WIDTH;
+  const [classic, setClassic] = useState(initialChart === 'classic');
+  const [historyRefresh, setHistoryRefresh] = useState(0);
   const currentTimeMs = useRefreshingNow({now});
   const todayStartMs = startOfLocalDay(currentTimeMs);
   const requestedDayStartMs =
@@ -401,8 +406,12 @@ export const DayGraphModuleView = ({
     }
   }, [requestedDayStartMs, todayStartMs]);
   useEffect(() => {
-    setSelectedTimestampMs(initialFocus?.atMs);
-  }, [initialFocus?.atMs, selectedDayStartMs]);
+    setSelectedTimestampMs(
+      initialFocus?.dayStartMs === selectedDayStartMs
+        ? initialFocus?.atMs
+        : undefined,
+    );
+  }, [initialFocus?.atMs, initialFocus?.dayStartMs, selectedDayStartMs]);
   const {state: loadState, refresh} = useDayGraphSnapshot(
     dataSource,
     period,
@@ -437,6 +446,7 @@ export const DayGraphModuleView = ({
     glucoseTimestampMs: model?.glucoseSummary?.last.timestampMs,
   });
   const refreshAll = () => {
+    setHistoryRefresh(n => n + 1);
     refresh();
     if (forecast.supported) {
       forecast.refresh();
@@ -539,22 +549,58 @@ export const DayGraphModuleView = ({
         </View>
       ) : null}
       <View onLayout={handleChartLayout} testID="day-graph-chart-frame">
-        {hasChartData || hasUnavailableChartData ? (
+        {!classic || hasChartData || hasUnavailableChartData ? (
           <View testID="day-graph-glucose-chart">
-            <RichDayGraphChart
-              locale={locale}
-              model={model}
-              rangeThresholds={rangeThresholds}
-              forecast={forecast.snapshot}
-              forecastStatus={forecast.supported ? forecast.status : undefined}
-              selectedTimestampMs={selectedTimestampMs}
-              {...(availableChartHeight === undefined
-                ? {}
-                : {availableHeight: availableChartHeight})}
-              {...(chartPreferences === undefined
-                ? {}
-                : {preferences: chartPreferences})}
-            />
+            {classic ? (
+              <>
+                <Pressable
+                  testID="day-graph-open-explorer"
+                  accessibilityRole="button"
+                  onPress={() => setClassic(false)}>
+                  <Text style={phoneStyles.detailTitle}>
+                    {rtl
+                      ? 'חזרה לגרף האינטראקטיבי'
+                      : 'Back to interactive graph'}
+                  </Text>
+                </Pressable>
+                <RichDayGraphChart
+                  locale={locale}
+                  model={model}
+                  rangeThresholds={rangeThresholds}
+                  forecast={forecast.snapshot}
+                  forecastStatus={
+                    forecast.supported ? forecast.status : undefined
+                  }
+                  selectedTimestampMs={selectedTimestampMs}
+                  {...(availableChartHeight === undefined
+                    ? {}
+                    : {availableHeight: availableChartHeight})}
+                  {...(chartPreferences === undefined
+                    ? {}
+                    : {preferences: chartPreferences})}
+                />
+              </>
+            ) : (
+              <DayExplorer
+                key={chartPreferences?.scopeKey ?? 'explorer'}
+                model={model}
+                source={dataSource}
+                now={currentTimeMs}
+                locale={locale}
+                thresholds={rangeThresholds}
+                interval={expectedSampleIntervalMs}
+                focus={selectedTimestampMs}
+                preferences={chartPreferences}
+                refresh={historyRefresh}
+                onToday={() => setSelectedDayStartMs(todayStartMs)}
+                forecast={forecast.snapshot}
+                fresh={
+                  state.kind === 'ready' &&
+                  state.snapshot.freshness.kind === 'fresh' &&
+                  !state.refreshFailed
+                }
+              />
+            )}
           </View>
         ) : null}
       </View>
@@ -776,7 +822,7 @@ export const DayGraphModuleView = ({
             <Text style={styles.retryText}>{copy.retry}</Text>
           </Pressable>
         </View>
-      ) : isEmpty ? (
+      ) : isEmpty && classic ? (
         <View style={styles.stateCard} testID="day-graph-empty">
           <Text style={[styles.stateText, rtl && styles.rtlText]}>
             {copy.empty}
@@ -809,7 +855,7 @@ export const DayGraphModuleView = ({
             </View>
           ) : null}
 
-          {!phone ? summaryContent : null}
+          {!phone && classic ? summaryContent : null}
           {phone ? (
             graphContent
           ) : (
@@ -817,56 +863,62 @@ export const DayGraphModuleView = ({
               {graphContent}
             </ProductSection>
           )}
-          {phone ? summaryContent : null}
+          {phone && classic ? summaryContent : null}
 
-          {phone ? (
-            <Text
-              accessibilityRole="header"
-              style={[phoneStyles.sectionTitle, rtl && styles.rtlText]}>
-              {copy.timeline}
-            </Text>
-          ) : (
-            <ProductSection locale={locale} title={copy.timeline}>
-              {null}
-            </ProductSection>
-          )}
-          <>
-            {model.timelineItems.length === 0 ? (
-              <View style={styles.subtleCard} testID="day-graph-no-timeline">
-                <Text style={[styles.stateText, rtl && styles.rtlText]}>
-                  {copy.noTimeline}
+          {classic && (
+            <>
+              {phone ? (
+                <Text
+                  accessibilityRole="header"
+                  style={[phoneStyles.sectionTitle, rtl && styles.rtlText]}>
+                  {copy.timeline}
                 </Text>
-              </View>
-            ) : (
-              <View style={styles.timeline} testID="day-graph-timeline">
-                {model.timelineItems.map(item => (
-                  <TimelineItemRow
-                    item={item}
-                    key={glucosePointKey(
-                      item.identity.sourceId,
-                      item.identity.recordId,
-                    )}
-                    locale={locale}
-                    selected={selectedTimestampMs === item.timestampMs}
-                    onFocus={() => {
-                      setSelectedTimestampMs(item.timestampMs);
-                      pageRef.current?.scrollTo({
-                        y: chartTop.current ?? 0,
-                        animated: true,
-                      });
-                    }}
-                    onOpen={
-                      onOpenJournalEntry &&
-                      (item.kind === 'journal-meal' ||
-                        item.kind === 'journal-activity')
-                        ? () => onOpenJournalEntry(item)
-                        : undefined
-                    }
-                  />
-                ))}
-              </View>
-            )}
-          </>
+              ) : (
+                <ProductSection locale={locale} title={copy.timeline}>
+                  {null}
+                </ProductSection>
+              )}
+              <>
+                {model.timelineItems.length === 0 ? (
+                  <View
+                    style={styles.subtleCard}
+                    testID="day-graph-no-timeline">
+                    <Text style={[styles.stateText, rtl && styles.rtlText]}>
+                      {copy.noTimeline}
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={styles.timeline} testID="day-graph-timeline">
+                    {model.timelineItems.map(item => (
+                      <TimelineItemRow
+                        item={item}
+                        key={glucosePointKey(
+                          item.identity.sourceId,
+                          item.identity.recordId,
+                        )}
+                        locale={locale}
+                        selected={selectedTimestampMs === item.timestampMs}
+                        onFocus={() => {
+                          setSelectedTimestampMs(item.timestampMs);
+                          pageRef.current?.scrollTo({
+                            y: chartTop.current ?? 0,
+                            animated: true,
+                          });
+                        }}
+                        onOpen={
+                          onOpenJournalEntry &&
+                          (item.kind === 'journal-meal' ||
+                            item.kind === 'journal-activity')
+                            ? () => onOpenJournalEntry(item)
+                            : undefined
+                        }
+                      />
+                    ))}
+                  </View>
+                )}
+              </>
+            </>
+          )}
         </>
       ) : null}
       {phone ? preMealContent : null}

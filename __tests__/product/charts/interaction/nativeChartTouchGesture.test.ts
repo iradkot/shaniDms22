@@ -37,7 +37,7 @@ const event = (
   changedTouches,
 });
 
-function fixture() {
+function fixture(observePinch = false) {
   const callbacks = {
     onTouchStart: jest.fn(),
     onTouchMove: jest.fn(),
@@ -55,6 +55,7 @@ function fixture() {
   const observer = createNativeChartTouchGesture(
     scrollGesture,
     () => callbacks,
+    observePinch,
   );
   return {...observer, callbacks, manager, scrollGesture};
 }
@@ -130,7 +131,9 @@ describe('native chart touch observation', () => {
       );
     }
     expect(jsQueue).toHaveLength(1);
-    while (jsQueue.length) {jsQueue.shift()?.();}
+    while (jsQueue.length) {
+      jsQueue.shift()?.();
+    }
     expect(callbacks.onTouchMove).toHaveBeenCalledTimes(2);
     expect(callbacks.onTouchMove).toHaveBeenLastCalledWith({
       nativeEvent: expect.objectContaining({pageX: 220}),
@@ -172,6 +175,29 @@ describe('native chart touch observation', () => {
     expect(manager.fail).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps observing the explorer when only the second finger moves', () => {
+    const {gesture, manager, callbacks} = fixture(true);
+    gesture.handlers.onTouchesDown?.(event(), manager);
+    gesture.handlers.onTouchesDown?.(
+      event([point(), {...point(120), id: 2}]),
+      manager,
+    );
+    gesture.handlers.onTouchesMove?.(
+      event([point(), {...point(180), id: 2}]),
+      manager,
+    );
+    expect(callbacks.onTouchMove).toHaveBeenCalledWith(
+      expect.objectContaining({
+        nativeEvent: expect.objectContaining({
+          touches: [
+            expect.anything(),
+            expect.objectContaining({locationX: 180}),
+          ],
+        }),
+      }),
+    );
+    expect(manager.fail).not.toHaveBeenCalled();
+  });
   it('fails observation for a second finger so pinch gestures remain available', () => {
     const {gesture, callbacks, manager} = fixture();
     gesture.handlers.onTouchesDown?.(event(), manager);

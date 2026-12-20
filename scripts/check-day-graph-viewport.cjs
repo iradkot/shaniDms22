@@ -336,7 +336,7 @@ async function runCase(browser, viewport, theme, locale) {
     record.screenshots.push(path);
   };
   try {
-    await page.goto(`${baseUrl}/day-graph-viewport-preview.html?locale=${locale}&theme=${theme}&persistKey=${key}`);
+    await page.goto(`${baseUrl}/day-graph-viewport-preview.html?chart=classic&locale=${locale}&theme=${theme}&persistKey=${key}`);
     await page.locator(`${byId(`${chartId}.cob`)} svg`).waitFor({state: 'attached'});
     await settled(page);
     record.initial = await measure(page);
@@ -464,7 +464,7 @@ async function runMealCase(browser, viewport, theme) {
     record.screenshots.push(path);
   };
   try {
-    await page.goto(`${baseUrl}/day-graph-viewport-preview.html?locale=he&theme=${theme}&mealCase=cluster-boundary&persistKey=${key}`);
+    await page.goto(`${baseUrl}/day-graph-viewport-preview.html?chart=classic&locale=he&theme=${theme}&mealCase=cluster-boundary&persistKey=${key}`);
     await page.locator(`${byId(`${chartId}.carbs`)} svg`).waitFor({state: 'attached'});
     await settled(page);
     record.initial = await measure(page);

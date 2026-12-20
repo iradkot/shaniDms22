@@ -4,7 +4,7 @@ import type {ChartTouchSurfaceProps} from './chartTouch.types';
 
 /** The browser keeps its native vertical pan and ordinary touch/mouse events. */
 export const ChartTouchSurface = forwardRef<View, ChartTouchSurfaceProps>(
-  function ChartTouchSurface(props, ref) {
+  function ChartTouchSurface({observePinch: _observePinch,...props}, ref) {
     return <View {...props} ref={ref} />;
   },
 );
