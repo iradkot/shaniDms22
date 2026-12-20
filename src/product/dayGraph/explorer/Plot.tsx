@@ -138,6 +138,8 @@ interface Props {
   compare: boolean;
   combined: boolean;
   markers: Marker[];
+  related: ReadonlySet<Marker> | undefined;
+  selectedMarker: Marker | undefined;
 }
 export const plotBottom = (combined: boolean) => (combined ? 174 : 124);
 export function Plot({
@@ -151,6 +153,8 @@ export function Plot({
   compare,
   combined,
   markers,
+  related,
+  selectedMarker,
   showFuture,
   preview,
 }: Props) {
@@ -274,6 +278,8 @@ export function Plot({
       {markers.map((m, i) => {
         const cy = bottom + (m.kind === 'carb' ? 11 : 27),
           c = m.kind === 'carb' ? blue : purple;
+        const highlighted = related?.has(m) ?? selectedMarker === m;
+        const alpha = related && !highlighted ? 0.32 : 1;
         const crowded = markers.some(
           n =>
             n !== m &&
@@ -282,7 +288,24 @@ export function Plot({
         );
         return (
           <React.Fragment key={i}>
-            <Circle cx={x(m.time)} cy={cy} r={crowded ? 3.5 : 8} fill={c} />
+            {highlighted && (
+              <Circle
+                testID={'explorer-highlight-' + i}
+                cx={x(m.time)}
+                cy={cy}
+                r={crowded ? 5.5 : 9.8}
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth={1.3}
+              />
+            )}
+            <Circle
+              cx={x(m.time)}
+              cy={cy}
+              r={crowded ? 3.5 : 8}
+              fill={c}
+              opacity={alpha}
+            />
             {!crowded && (
               <Label
                 x={x(m.time)}

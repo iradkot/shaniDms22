@@ -36,6 +36,8 @@ import {
 } from './Plot';
 import type {GlucoseForecastSnapshot} from '../../../modules/glucoseForecast';
 import {historyWidth, outlook} from './outlook';
+import {activeContext} from './eventContext';
+import {ActiveEvents} from './ActiveEvents';
 import {Surface} from './Surface';
 import {styles as s} from './styles';
 
@@ -212,6 +214,7 @@ export function DayExplorer({
     onChange: change,
     onTap,
   };
+  const context = activeContext(data, cursor);
   const plot = {
     ...shared,
     preview,
@@ -219,13 +222,14 @@ export function DayExplorer({
     compare,
     data,
     markers: visible,
+    related: active ? context.markers : undefined,
+    selectedMarker:
+      events[current]?.time === cursor ? events[current] : undefined,
     thresholds,
     gap: interval * 3,
   };
-  const bg = at(data.glucose, cursor),
-    iob = at(data.iobPoints, cursor),
-    cob = at(data.cobPoints, cursor),
-    split = at(data.splitIobPoints, cursor);
+  const bg = at(data.glucose, cursor);
+  const {iob, cob} = context;
   const row = [s.row, he && s.reverse];
   const button = (
     id: string,
@@ -262,17 +266,6 @@ export function DayExplorer({
         {value ?? '—'} <Text style={s.muted}>{unit}</Text>
       </Text>
     </View>
-  );
-  const valueAt = (
-    label: string,
-    p: typeof iob,
-    unit: string,
-    digits: number,
-  ) => (
-    <Text style={s.label}>
-      {label}{' '}
-      {p ? stamp(p.x) + '  ·  ' + p.y.toFixed(digits) + ' ' + unit : '—'}
-    </Text>
   );
   const preset = ([3, 6, 12, 24] as const).find(n => n * hour === span);
   return (
@@ -461,28 +454,23 @@ export function DayExplorer({
         )}
         {button(
           'active',
-          tr('מה עדיין פעיל?', 'Still active?'),
+          tr('מה עדיין פעיל?', 'Still active?') +
+            (context.markers.size ? ' (' + context.markers.size + ')' : ''),
           () => setActive(true),
           active,
         )}
       </View>
       {active ? (
-        <View style={s.panel} testID="explorer-loads">
-          {valueAt('IOB', iob, 'U', 2)}
-          {split && split.x === iob?.x && (
-            <Text style={s.muted}>
-              {tr('בולוס', 'Bolus')} {split.bolus.toFixed(2)} U ·{' '}
-              {tr('בזאל', 'Basal')} {split.basal.toFixed(2)} U
-            </Text>
-          )}
-          {valueAt('COB', cob, 'g', 1)}
-          <Text style={s.muted}>
-            {tr(
-              'המקור מדווח יתרות כוללות ללא שיוך לאירוע. — מציין נתון חסר.',
-              'Source totals only. No per-event attribution. — means unavailable.',
-            )}
-          </Text>
-        </View>
+        <ActiveEvents
+          context={context}
+          visible={visible}
+          he={he}
+          cursor={cursor}
+          select={marker => {
+            select(events.indexOf(marker));
+            setActive(false);
+          }}
+        />
       ) : visible.length ? (
         <ScrollView
           horizontal

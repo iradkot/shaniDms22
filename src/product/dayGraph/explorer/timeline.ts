@@ -103,6 +103,15 @@ export function timeline(days: DayGraphModel[], limit: number) {
       .filter(m => m.time <= limit)
       .sort((a, b) => a.time - b.time),
     glucose: glucose.sort((a, b) => a.x - b.x),
+    bolusPoints: loads
+      .flatMap(sample =>
+        sample.date <= limit &&
+        typeof sample.iobBolus === 'number' &&
+        Number.isFinite(sample.iobBolus)
+          ? [{x: sample.date, y: sample.iobBolus, basal: sample.iobBasal}]
+          : [],
+      )
+      .sort((a, b) => a.x - b.x),
     ...buildChartLoadSeries(loads, [
       new Date(limit - 73 * hour),
       new Date(limit),

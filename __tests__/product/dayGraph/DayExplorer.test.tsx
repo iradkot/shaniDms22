@@ -104,6 +104,15 @@ it('renders rolling history across an empty live day and keeps the cursor across
   expect(text()).toContain('-0.25');
   expect(text()).toContain('17.0');
   expect(text()).toContain('-0.75');
+  expect(text()).toContain('Lunch');
+  expect(text()).toContain('2.3 U');
+  expect(text()).toContain('32 g');
+  expect(tree.root.findByProps({testID: 'explorer-highlight-1'})).toBeTruthy();
+  press('related-0');
+  expect(
+    tree.root.findByProps({testID: 'explorer-card-1'}).props.accessibilityState
+      .selected,
+  ).toBe(true);
   press('settings');
   press('combined');
   press('lens');
