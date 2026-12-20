@@ -81,6 +81,7 @@ describe('DayGraphModuleView', () => {
         tree = renderer.create(
           withTheme(
             <DayGraphModuleView
+              initialChart="classic"
               dataSource={source(async () => snapshot)}
               locale="he"
               now={() => start + 2 * HOUR}
@@ -135,6 +136,7 @@ describe('DayGraphModuleView', () => {
         tree = renderer.create(
           withTheme(
             <DayGraphModuleView
+              initialChart="classic"
               dataSource={source(async () => snapshot)}
               locale="he"
               now={() => start + 2 * HOUR}
@@ -202,6 +204,7 @@ describe('DayGraphModuleView', () => {
         tree = renderer.create(
           withTheme(
             <DayGraphModuleView
+              initialChart="classic"
               dataSource={source(async () => snapshot)}
               locale="he"
               now={() => start + 2 * HOUR}
@@ -260,6 +263,7 @@ describe('DayGraphModuleView', () => {
       tree = renderer.create(
         withTheme(
           <DayGraphModuleView
+            initialChart="classic"
             dataSource={source(load)}
             locale="he"
             now={() => start + 2 * HOUR}
@@ -324,6 +328,7 @@ describe('DayGraphModuleView', () => {
       tree = renderer.create(
         withTheme(
           <DayGraphModuleView
+            initialChart="classic"
             dataSource={source(load)}
             locale="en"
             now={() => start + 12 * HOUR}
@@ -422,6 +427,7 @@ describe('DayGraphModuleView', () => {
       tree = renderer.create(
         withTheme(
           <DayGraphModuleView
+            initialChart="classic"
             dataSource={source(load)}
             expectedSampleIntervalMs={5 * MINUTE}
             initialFocus={{kind: 'day', dayStartMs}}
@@ -496,6 +502,7 @@ describe('DayGraphModuleView', () => {
       tree = renderer.create(
         withTheme(
           <DayGraphModuleView
+            initialChart="classic"
             dataSource={source(load)}
             initialFocus={{kind: 'day', dayStartMs}}
             locale="he"
@@ -537,6 +544,7 @@ describe('DayGraphModuleView', () => {
       tree = renderer.create(
         withTheme(
           <DayGraphModuleView
+            initialChart="classic"
             dataSource={dataSource}
             initialFocus={{kind: 'day', dayStartMs}}
             locale="en"

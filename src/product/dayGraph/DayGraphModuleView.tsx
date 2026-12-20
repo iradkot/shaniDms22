@@ -28,6 +28,7 @@ import type {DestinationLocale} from '../destinations';
 import type {DestinationFocus} from '../shell';
 import {ProductPage, ProductSection, productUiTokens} from '../ui';
 import {PreMealAssistanceCard} from './PreMealAssistanceCard';
+import {DayExplorer} from './explorer/DayExplorer';
 import {RichDayGraphChart} from './RichDayGraphChart';
 import {buildDayGraphChartPresentation} from './DayGraphChartAdapter';
 import type {
@@ -51,6 +52,7 @@ export type DayGraphInitialFocus = Extract<
 >;
 
 export interface DayGraphModuleViewProps {
+  readonly initialChart?: 'classic' | 'explorer';
   readonly locale: DestinationLocale;
   readonly dataSource: DayGraphDataSource;
   readonly initialFocus?: DayGraphInitialFocus;
@@ -307,6 +309,7 @@ const TimelineItemRow = ({
 };
 
 export const DayGraphModuleView = ({
+  initialChart = 'explorer',
   locale,
   dataSource,
   initialFocus,
@@ -322,6 +325,8 @@ export const DayGraphModuleView = ({
   const theme = useTheme() as ThemeType;
   const phoneStyles = useMemo(() => createPhoneStyles(theme), [theme]);
   const phone = useWindowDimensions().width < PHONE_VIEWPORT_MAX_WIDTH;
+  const [classic, setClassic] = useState(initialChart === 'classic');
+  const [historyRefresh, setHistoryRefresh] = useState(0);
   const currentTimeMs = useRefreshingNow({now});
   const todayStartMs = startOfLocalDay(currentTimeMs);
   const requestedDayStartMs =
@@ -437,6 +442,7 @@ export const DayGraphModuleView = ({
     glucoseTimestampMs: model?.glucoseSummary?.last.timestampMs,
   });
   const refreshAll = () => {
+    setHistoryRefresh(n => n + 1);
     refresh();
     if (forecast.supported) {
       forecast.refresh();
@@ -539,22 +545,52 @@ export const DayGraphModuleView = ({
         </View>
       ) : null}
       <View onLayout={handleChartLayout} testID="day-graph-chart-frame">
-        {hasChartData || hasUnavailableChartData ? (
+        {!classic || hasChartData || hasUnavailableChartData ? (
           <View testID="day-graph-glucose-chart">
-            <RichDayGraphChart
-              locale={locale}
-              model={model}
-              rangeThresholds={rangeThresholds}
-              forecast={forecast.snapshot}
-              forecastStatus={forecast.supported ? forecast.status : undefined}
-              selectedTimestampMs={selectedTimestampMs}
-              {...(availableChartHeight === undefined
-                ? {}
-                : {availableHeight: availableChartHeight})}
-              {...(chartPreferences === undefined
-                ? {}
-                : {preferences: chartPreferences})}
-            />
+            {classic ? (
+              <>
+                <Pressable
+                  testID="day-graph-open-explorer"
+                  accessibilityRole="button"
+                  onPress={() => setClassic(false)}>
+                  <Text style={phoneStyles.detailTitle}>
+                    {rtl
+                      ? 'חזרה לגרף האינטראקטיבי'
+                      : 'Back to interactive graph'}
+                  </Text>
+                </Pressable>
+                <RichDayGraphChart
+                  locale={locale}
+                  model={model}
+                  rangeThresholds={rangeThresholds}
+                  forecast={forecast.snapshot}
+                  forecastStatus={
+                    forecast.supported ? forecast.status : undefined
+                  }
+                  selectedTimestampMs={selectedTimestampMs}
+                  {...(availableChartHeight === undefined
+                    ? {}
+                    : {availableHeight: availableChartHeight})}
+                  {...(chartPreferences === undefined
+                    ? {}
+                    : {preferences: chartPreferences})}
+                />
+              </>
+            ) : (
+              <DayExplorer
+                key={chartPreferences?.scopeKey ?? 'explorer'}
+                model={model}
+                source={dataSource}
+                now={currentTimeMs}
+                locale={locale}
+                thresholds={rangeThresholds}
+                interval={expectedSampleIntervalMs}
+                focus={selectedTimestampMs}
+                preferences={chartPreferences}
+                refresh={historyRefresh}
+                onClassic={() => setClassic(true)}
+              />
+            )}
           </View>
         ) : null}
       </View>
@@ -776,7 +812,7 @@ export const DayGraphModuleView = ({
             <Text style={styles.retryText}>{copy.retry}</Text>
           </Pressable>
         </View>
-      ) : isEmpty ? (
+      ) : isEmpty && (classic || selectedDayStartMs !== todayStartMs) ? (
         <View style={styles.stateCard} testID="day-graph-empty">
           <Text style={[styles.stateText, rtl && styles.rtlText]}>
             {copy.empty}
