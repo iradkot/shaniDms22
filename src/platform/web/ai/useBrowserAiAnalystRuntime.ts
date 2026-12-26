@@ -537,9 +537,21 @@ export const useBrowserAiAnalystRuntime = (input: {
     storage: input.storage,
     ...(accountScope === undefined ? {} : {accountScope,
       legacyScopeId: `${accountScope.productUserId}-${accountScope.workspaceId}`}),
-    chat: async (chatMessages, signal) => {
+    chatTools: {
+      ...(input.evidenceProvider?.chatData ? {data: input.evidenceProvider.chatData} : {}),
+      ...(input.evidenceProvider?.chatInsights ? {insights: input.evidenceProvider.chatInsights} : {}),
+      search: input.service.searchForAccount?.(accountScope?.productUserId) ?? input.service.search,
+      external: input.service.endpointReader?.(accountScope?.productUserId),
+      assertCurrentSource: () => input.evidenceProvider?.assertCurrentSource?.(),
+    },
+    chat: async (chatMessages, signal, call) => {
       input.evidenceProvider?.assertCurrentSource?.();
-      const answer = await input.service.chat(chatMessages, signal);
+      const answer = await input.service.chat(
+        chatMessages,
+        signal,
+        accountScope?.productUserId,
+        call,
+      );
       input.evidenceProvider?.assertCurrentSource?.();
       return answer;
     },

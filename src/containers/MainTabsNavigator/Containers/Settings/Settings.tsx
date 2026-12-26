@@ -107,7 +107,7 @@ const Settings: React.FC = () => {
 
   const openAiModelOptions = useMemo(
     () => [
-      {id: 'gpt-5.5', label: 'gpt-5.5 (latest default)'} as const,
+      {id: 'gpt-5.5', label: 'gpt-5.5'} as const,
       {id: 'gpt-4o-mini', label: 'gpt-4o-mini (fast + cheap)'} as const,
       {id: 'gpt-4o', label: 'gpt-4o (best general)'} as const,
       {id: 'gpt-4.1-mini', label: 'gpt-4.1-mini (strong + efficient)'} as const,
@@ -603,7 +603,7 @@ const Settings: React.FC = () => {
             key: 'showSportTracking', testID: E2E_TEST_IDS.settings.toggleSportTab},
           {icon: 'notification', label: tr(language, 'settings.tabNotifications'),
             key: 'showNotifications', testID: E2E_TEST_IDS.settings.toggleNotificationsTab},
-          {icon: 'smart-toy', label: language === 'he' ? 'המלצות AI' : 'AI recommendations',
+          {icon: 'smart-toy', label: language === 'he' ? 'צ׳אט AI' : 'AI chat',
             key: 'showAiAnalyst', testID: E2E_TEST_IDS.settings.toggleAiAnalystTab},
         ] as const).map(tab => {
           const Icon = tab.icon === 'notification' ? ADIcon : MaterialIcons;

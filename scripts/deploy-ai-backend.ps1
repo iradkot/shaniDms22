@@ -22,6 +22,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 $workspacePath = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $sourcePath = Join-Path $workspacePath 'functions'
 $functionName = 'shaniApi'
+$allowedModels = 'gpt-5.5,gpt-6.2-sol,gpt-6.3-astra'
 $serviceAccountId = 'shani-api-runtime'
 $serviceAccountEmail = "$serviceAccountId@$ProjectId.iam.gserviceaccount.com"
 $member = "serviceAccount:$serviceAccountEmail"
@@ -72,7 +73,7 @@ Write-Host "Target: $ProjectId / $Region / $functionName"
 Write-Host "Source: $sourcePath"
 Write-Host "Runtime identity: $serviceAccountEmail"
 Write-Host "KMS_KEY_NAME=$kmsKeyName"
-Write-Host 'ALLOWED_LLM_MODELS=gpt-5.5'
+Write-Host "ALLOWED_LLM_MODELS=$allowedModels"
 Write-Host "ALLOWED_CORS_ORIGINS=$corsValue"
 
 # Read-only inventory comes before every mutation. No Firebase-wide deploy is used.
@@ -156,7 +157,7 @@ if (-not $kmsBinding -and $PSCmdlet.ShouldProcess($kmsKeyName, "Grant encrypt/de
     '--role=roles/cloudkms.cryptoKeyEncrypterDecrypter', '--condition=None') | Out-Null
 }
 
-$envValues = "^|^KMS_KEY_NAME=$kmsKeyName|ALLOWED_LLM_MODELS=gpt-5.5|ALLOWED_CORS_ORIGINS=$corsValue|GCLOUD_PROJECT=$ProjectId"
+$envValues = "^|^KMS_KEY_NAME=$kmsKeyName|ALLOWED_LLM_MODELS=$allowedModels|ALLOWED_CORS_ORIGINS=$corsValue|GCLOUD_PROJECT=$ProjectId"
 if ($PSCmdlet.ShouldProcess("$ProjectId/$Region/$functionName", 'Verify backend and deploy only shaniApi as a public HTTP service protected by Firebase authentication')) {
   & $npmCommand '--prefix' $sourcePath 'run' 'verify'
   if ($LASTEXITCODE -ne 0) { throw 'Backend verification failed; shaniApi was not deployed.' }

@@ -153,6 +153,11 @@ export const PrivacyView = ({
           {paragraph}
         </Text>
       ))}
+      <Text testID="privacy-chat-sources" style={[styles.body, he && styles.rtl]}>
+        {he
+          ? 'בצ׳אט אפשר לאשר חיפוש נפרד באינטרנט. רק מילות החיפוש שאישרת נשלחות דרך OpenAI לספקי החיפוש. כשמוסיפים מקור מידע ציבורי, השרת קורא את הכתובת שנשמרה ללא פרטי החשבון או השיחה ומשתף את התוצאה המסוננת עם OpenAI. אפשר להסיר מקורות ולכבות חיפוש בתפריט הצ׳אט.'
+          : 'Each web search in chat requires approval. Only the approved keywords are submitted for research through OpenAI and its search providers. For a public data source you add, our server reads the saved URL without sending your account or chat to that source. Filtered results are shared with OpenAI. Remove sources or turn off search in the chat menu.'}
+      </Text>
       {android ? (
         <Text
           testID="privacy-meal-widget"

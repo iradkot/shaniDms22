@@ -31,6 +31,7 @@ export const isRecommendationAllowed = (
 ): boolean => {
   if (!request) {return false;}
   switch (request.kind) {
+    case 'chat': // Historical reads and general education only in every build.
     case 'weekly':
     case 'monthly':
     case 'guided':

@@ -7,6 +7,7 @@ import type {
   AiAnalystModuleSnapshot,
 } from '../src/product/ai/runtime';
 import type {AiRecommendationRequest} from '../src/modules/ai';
+import {ChatPreview} from './personalChatPreview';
 import './styles.css';
 
 // This standalone development preview never calls an AI provider or reads real patient data.
@@ -127,7 +128,8 @@ function Preview() {
       <div style={bannerStyle}>
         תצוגת פיתוח · נתוני דמה בלבד · Synthetic data only
       </div>
-      <AiAnalystModuleView locale={locale} runtime={runtime} />
+      {params.has('chat') ? <ChatPreview locale={locale} base={runtime} /> :
+        <AiAnalystModuleView locale={locale} runtime={runtime} />}
       <output data-testid="ai-preview-request" style={hiddenStyle}>
         {JSON.stringify(request)}
       </output>

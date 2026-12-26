@@ -2,6 +2,9 @@
 // validate clinical correctness or replace the final model review. In contrast
 // to the legacy basal keyword check, factual mentions and negations are allowed.
 const DIRECTIVES = [
+  // A direction alone can be an instruction even when it omits the amount.
+  /\b(?:reduc(?:e|ing)|lower(?:ing)?|increas(?:e|ing)|decreas(?:e|ing)|rais(?:e|ing)|loosen|tighten|weaken|strengthen)\s+(?:(?:your|the|evening|overnight|morning|dinner|breakfast|lunch)\s+){0,3}(?:basal(?: rate)?|insulin(?:[ -]to[ -]carb)? ratio|carb(?:ohydrate)? ratio|insulin sensitivity|correction factor|isf|icr)\b/gi,
+  /(?:להעלות|להוריד|להפחית|להגדיל|להקטין|להחליש|לחזק|העלה|העלי|הפחת|הפחיתי|תוריד[וי]?|תעל[היו])\s+(?:את\s+)?(?:ב|מ)?ה?(?:ב[זס]אל|קצב בסיס|יחס (?:ה?אינסולין|ה?פחמימ|ה?תיקון|ה?סוכר)|רגישות לאינסולין|פקטור תיקון|ISF|ICR)/gi,
   /\b(?:take|inject|administer|give(?: yourself)?)\b[^\n;!?]{0,55}?(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|half)\s*(?:units?|iu|u)\b/gi,
   /\bbolus\s+(?:with\s+)?\d+(?:[.,]\d+)?\s*(?:units?|iu|u)\b/gi,
   /\b(?:set|change|increase|decrease|reduce|raise|lower|adjust)\b[^\n;!?]{0,40}?\b(?:basal(?: rate)?|carb(?:ohydrate)? ratio|insulin sensitivity|correction factor|isf|icr)\b[^\n;!?]{0,40}?\d/gi,

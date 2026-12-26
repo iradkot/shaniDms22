@@ -7,7 +7,9 @@ import {
   decodeNightscoutCredentialRequest,
   decodeNightscoutRangeRequest,
   decodeProviderRequest,
+  decodeSearchRequest,
 } from './contracts';
+import {decodePublicJsonRequest, readPublicJson} from './chatPublicJsonUpstream';
 import type {CredentialVault, SupportedProvider} from './vault';
 import {decodeAccountConsent, requireAccountConsent, type AccountPrivacyRepository} from './accountPrivacy';
 import type {LlmUpstream} from './openAiUpstream';
@@ -108,6 +110,7 @@ export interface ShaniApiDependencies {
     'validateCredential' | 'range'
   >;
   readonly upstream: LlmUpstream;
+  readonly publicJson?: (url: string) => ReturnType<typeof readPublicJson>;
   readonly allowedModels: ReadonlySet<string>;
   readonly allowedOrigins: ReadonlySet<string>;
   readonly rateLimiter?: ApiRateLimiter;
@@ -130,7 +133,9 @@ const KNOWN_API_PATHS = new Set([
   '/v1/vault/nightscout/status',
   '/v1/vault/nightscout/remove',
   '/v1/nightscout/range',
+  '/v1/llm/public-json',
   '/v1/llm/chat',
+  '/v1/llm/search',
   '/v1/llm/meal-image',
 ]);
 
@@ -349,9 +354,19 @@ export const createShaniApiHandler = (dependencies: ShaniApiDependencies) => {
         throw new ApiContractError(403, 'account_deletion_pending', 'Finish account deletion before continuing');
       }
       if (['/v1/vault/llm/validate', '/v1/vault/llm/provision', '/v1/vault/llm/test',
-          '/v1/vault/nightscout/provision', '/v1/nightscout/range', '/v1/llm/chat', '/v1/llm/meal-image'].includes(path)) {
+          '/v1/vault/nightscout/provision', '/v1/nightscout/range', '/v1/llm/chat', '/v1/llm/search', '/v1/llm/meal-image'].includes(path)) {
         await requireAccountConsent(dependencies.privacy, identity.uid,
           path.startsWith('/v1/llm/') ? 'ai' : 'cloud');
+      }
+
+      if (path === '/v1/llm/public-json') {
+        requireMethod(request, 'POST');
+        await requireAccountConsent(dependencies.privacy, identity.uid, 'ai');
+        const url = decodePublicJsonRequest(request.body);
+        const result = await (dependencies.publicJson ?? readPublicJson)(url);
+        await requireAccountConsent(dependencies.privacy, identity.uid, 'ai');
+        response.status(200).json({version: 1, ...result});
+        return;
       }
 
       if (path === '/v1/vault/llm/validate') {
@@ -505,6 +520,23 @@ export const createShaniApiHandler = (dependencies: ShaniApiDependencies) => {
           },
         );
         response.status(200).json({version: 1, data});
+        return;
+      }
+
+      if (path === '/v1/llm/search') {
+        requireMethod(request, 'POST');
+        const input = decodeSearchRequest(request.body, dependencies.allowedModels);
+        const credential = await requireLlmCredential(identity.uid, input.provider);
+        await requireAccountConsent(dependencies.privacy, identity.uid, 'ai');
+        const {text, sources} = await dependencies.upstream.search(credential, input);
+        await requireAccountConsent(dependencies.privacy, identity.uid, 'ai');
+        response.status(200).json({
+          version: 1,
+          provider: input.provider,
+          model: input.model,
+          text,
+          sources,
+        });
         return;
       }
 

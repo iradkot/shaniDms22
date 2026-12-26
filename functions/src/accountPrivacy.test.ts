@@ -91,6 +91,10 @@ const fixture = (overrides: Partial<ShaniApiDependencies> = {}) => {
         calls.push('chat');
         return 'response';
       },
+      search: async () => {
+        calls.push('search');
+        return {text: 'response', sources: []};
+      },
       analyzeMealImage: async () => 'response',
     },
     allowedModels: new Set(['test-model']),
@@ -233,4 +237,33 @@ test('rotating anonymous receipts cannot bypass the recovery budget', async () =
     version: 1, receipt: 'a'.repeat(64),
   }, false)).code, 200);
   assert.equal(lookups, 3);
+});
+
+test('public JSON needs authentication and AI consent before and after the anonymous read', async () => {
+  const path = '/v1/llm/public-json';
+  const body = {version: 1, url: 'https://weather.example/now'};
+  const calls: string[] = [];
+  let revoke = false;
+  const f = fixture({
+    publicJson: async url => {
+      calls.push(url);
+      if (revoke) {
+        await f.privacy.writeConsent('owner-A', {
+          policyVersion: PRIVACY_POLICY_VERSION, cloudSync: true, aiProcessing: false, updatedAtMs: 2,
+        });
+      }
+      return {data: {temperature: 28}, partial: false};
+    },
+  });
+  assert.equal((await f.request(path, body, false)).code, 401);
+  assert.equal((await f.request(path, body)).code, 403);
+  f.grant();
+  assert.equal((await f.request(path, {...body, token: 'x'})).code, 400);
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await f.request(path, body)).value, {
+    version: 1, data: {temperature: 28}, partial: false,
+  });
+  assert.deepEqual(calls, [body.url]);
+  revoke = true;
+  assert.equal((await f.request(path, body)).code, 403);
 });

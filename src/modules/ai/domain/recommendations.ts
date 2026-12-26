@@ -1,7 +1,7 @@
 import type {AiConversationFocus, AiLocale} from './types';
 
 export interface AiRecommendationRequest {
-  readonly kind: 'now' | 'meal' | 'weekly' | 'monthly' | 'guided';
+  readonly kind: 'chat' | 'now' | 'meal' | 'weekly' | 'monthly' | 'guided';
   readonly horizon?: 'weekly' | 'monthly';
   readonly mealSize?: 'small' | 'medium' | 'large';
   readonly focus?: 'food' | 'routine' | 'care-team';
@@ -22,7 +22,27 @@ export interface AiRecommendationFeedback {
   readonly comment?: string;
 }
 
+export const MAX_MEMORY_NOTES = 40;
+export const MAX_MEMORY_NOTE_LENGTH = 320;
+export type AiMemoryCategory =
+  | 'personal'
+  | 'preference'
+  | 'routine'
+  | 'temporary';
+
+export interface AiMemoryNote {
+  readonly id: string;
+  readonly text: string;
+  readonly updatedAt: number;
+  readonly category: AiMemoryCategory;
+}
+
+export type AiMemorySuggestion = Pick<AiMemoryNote, 'text' | 'category'> & {
+  readonly replacesId?: string;
+};
+
 export interface AiPatientMemorySnapshot {
+  readonly notes?: readonly AiMemoryNote[];
   readonly enabled: boolean;
   readonly instructions: string;
   readonly feedbackCount: number;

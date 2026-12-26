@@ -1,3 +1,5 @@
+import type {ChatTranscript} from './chatTranscript';
+import type {ChatEndpoint} from '../../services/personalChat/external';
 import type {
   AiConversationFocus,
   AiConversationMessage,
@@ -7,6 +9,8 @@ import type {
   AiRecommendationStart,
   AiRecommendationFeedback,
   AiPatientMemorySnapshot,
+  AiMemoryNote,
+  AiMemorySuggestion,
 } from '../../modules/ai';
 
 export type AiAnalystAvailability =
@@ -21,9 +25,18 @@ export type AiAnalystSurface =
   | {readonly kind: 'history-detail'; readonly conversationId: string};
 
 export interface AiAnalystModuleSnapshot {
+  readonly personalChat?: boolean;
+  /** Full current session when it is longer than the retained history. */
+  readonly transcript?: ChatTranscript;
+  readonly searchQuery?: string;
+  readonly chatSources?: {
+    endpoints: readonly ChatEndpoint[];
+    webEnabled: boolean;
+  };
   readonly recommendationContextKey?: string;
   readonly messageFeedback?: Readonly<Record<number, AiRecommendationFeedback>>;
   readonly patientMemory?: AiPatientMemorySnapshot;
+  readonly memorySuggestion?: AiMemorySuggestion;
   readonly memoryBusy?: boolean;
   readonly memoryError?: string;
   readonly availability: AiAnalystAvailability;
@@ -62,6 +75,11 @@ export interface AiAnalystModuleRuntime {
     readonly instructions: string;
   }): Promise<void>;
   clearPatientMemory?(): Promise<void>;
+  saveMemoryNote?(
+    note: Pick<AiMemoryNote, 'text' | 'category'> & {id?: string},
+  ): Promise<void>;
+  deleteMemoryNote?(id: string): Promise<void>;
+  dismissMemorySuggestion?(): void;
   readonly snapshot: AiAnalystModuleSnapshot;
   setDraft(value: string): void;
   start(input: {
@@ -70,6 +88,13 @@ export interface AiAnalystModuleRuntime {
     readonly focus?: AiConversationFocus;
   }): Promise<void>;
   send(): Promise<void>;
+  sendQuestion?(question: string): Promise<void>;
+  confirmProfile?(approved: boolean): void;
+  confirmSearch?(approved: boolean): void;
+  saveChatSources?(
+    endpoints: readonly ChatEndpoint[],
+    webEnabled: boolean,
+  ): Promise<void>;
   retry(): Promise<void>;
   cancel(): void;
   openLanding(): void;

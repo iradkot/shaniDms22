@@ -7,6 +7,7 @@ export type LlmChatMessage = {
 
 export type LlmChatRequest = {
   model: string;
+  expectedUserId?: string;
   messages: LlmChatMessage[];
   temperature?: number;
   maxOutputTokens?: number;

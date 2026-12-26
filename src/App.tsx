@@ -530,8 +530,8 @@ const AppInner: () => React.ReactElement = () => {
                           <Stack.Screen
                             options={titledHeader(
                               language === 'he'
-                                ? 'המלצות AI'
-                                : 'AI recommendations',
+                                ? 'צ׳אט AI'
+                                : 'AI chat',
                             )}
                             name={LOOP_ADJUSTMENT_ASSIST_SCREEN}
                             getComponent={() =>

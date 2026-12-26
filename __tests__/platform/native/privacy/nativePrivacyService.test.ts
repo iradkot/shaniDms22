@@ -7,6 +7,7 @@ const mockPrepare = jest.fn();
 const mockPurgeProfiles = jest.fn(async (..._args: unknown[]) => {});
 const mockPurgeCaches = jest.fn(async (..._args: unknown[]) => {});
 const mockBlockImages = jest.fn(async (..._args: unknown[]) => {});
+const mockPurgeNotes = jest.fn(async (..._args: unknown[]) => {});
 const mockRemoveSecret = jest.fn(async (..._args: unknown[]) => {});
 const mockClearSource = jest.fn();
 const mockNativeCleanup = jest.fn(async (..._args: unknown[]) => {});
@@ -21,6 +22,7 @@ const cloudConsent = {policyVersion: PRIVACY_POLICY_VERSION, cloudSync: true, ai
 jest.mock('@react-native-firebase/auth', () => ({getAuth: () => mockAuth, signOut: () => mockSignOut()}));
 jest.mock('@react-native-firebase/firestore', () => ({getFirestore: () => ({}), terminate: () => mockTerminate(), clearPersistence: () => mockClearPersistence()}));
 jest.mock('../../../../src/services/backend/nativeAuthenticatedBackendClient', () => ({nativeAuthenticatedBackendClient: {requestJson: (...args: unknown[]) => mockRequest(...args)}}));
+jest.mock('../../../../src/platform/native/ai/nativeMemoryNotes', () => ({purgeNativeMemoryNotes: (...args: unknown[]) => mockPurgeNotes(...args)}));
 jest.mock('../../../../src/services/secureCredentialStore', () => ({nativeSecureCredentialStore: {remove: (...args: unknown[]) => mockRemoveSecret(...args)}}));
 jest.mock('../../../../src/services/nightscoutProfiles', () => ({prepareAccountNightscoutDeletionCacheSources: (...args: unknown[]) => mockPrepare(...args), purgeAccountNightscoutCredentials: (...args: unknown[]) => mockPurgeProfiles(...args)}));
 jest.mock('../../../../src/services/nightscoutAccountCleanup', () => ({purgeAccountNightscoutCaches: (...args: unknown[]) => mockPurgeCaches(...args)}));
@@ -232,7 +234,7 @@ test('native teardown still runs before a fallible source capture or cloud opera
   mockPrepare.mockRejectedValueOnce(new Error('source metadata failure'));
   await expect(nativePrivacyService.deleteAccount('owner-A')).rejects.toThrow('source metadata failure');
   expect(mockNativeCleanup).toHaveBeenCalledWith('owner-A', []);
-  expect(mockNativeCleanup.mock.invocationCallOrder[0]).toBeLessThan(mockPrepare.mock.invocationCallOrder[0]);
+  expect(mockNativeCleanup.mock.invocationCallOrder[0]).toBeLessThan(mockPrepare.mock.invocationCallOrder[0]!);
   expect(mockRequest).toHaveBeenCalledTimes(1);
   expect(await nativePrivacyService.recoveryOwner()).toBe('owner-A');
 });
@@ -258,6 +260,8 @@ test('authorized deletion completes while signed out and preserves the other acc
   expect(mockRequest.mock.calls[0][0]).toBe('/v1/account/delete/finish');
   expect(mockPurgeCaches).toHaveBeenCalledWith([sourceIdentity]);
   expect(mockPurgeProfiles).toHaveBeenCalledWith('owner-A');
+  expect(mockPurgeNotes).toHaveBeenCalledWith('owner-A');
+  expect(mockBlockLocal.mock.invocationCallOrder[0]).toBeLessThan(mockPurgeNotes.mock.invocationCallOrder[0]!);
   expect(await AsyncStorage.getItem('journal:v1:owner-A:workspace')).toBeNull();
   expect(await AsyncStorage.getItem('journal:v1:owner-B:workspace')).toBe('{}');
   expect(await nativePrivacyService.recoveryOwner()).toBeNull();
@@ -310,7 +314,7 @@ test('cloud-complete recovery rebuilds a missing source manifest before profile 
   await nativePrivacyService.deleteAccount('owner-A');
   expect(mockPrepare).toHaveBeenCalledWith('owner-A');
   expect(mockPurgeCaches).toHaveBeenCalledWith([sourceIdentity]);
-  expect(mockPrepare.mock.invocationCallOrder[0]).toBeLessThan(mockPurgeProfiles.mock.invocationCallOrder[0]);
+  expect(mockPrepare.mock.invocationCallOrder[0]).toBeLessThan(mockPurgeProfiles.mock.invocationCallOrder[0]!);
   expect(mockRequest).not.toHaveBeenCalled();
 });
 
@@ -327,4 +331,15 @@ test('failed Firebase persistence clearing retains receipts and cache identities
   expect(mockPurgeCaches).toHaveBeenNthCalledWith(2, [sourceIdentity]);
   expect(await nativePrivacyService.recoveryOwner()).toBeNull();
   expect(await AsyncStorage.getItem('privacy.deletion.sources:owner-A')).toBeNull();
+});
+
+test('failed memory cleanup keeps the local deletion receipt for retry', async () => {
+  await storePendingDeletion('cloud-complete');
+  mockPurgeNotes.mockRejectedValueOnce(new Error('notes locked'));
+  await expect(nativePrivacyService.deleteAccount('owner-A')).rejects.toThrow('notes locked');
+  expect(await nativePrivacyService.recoveryOwner()).toBe('owner-A');
+  expect(mockClearPersistence).not.toHaveBeenCalled();
+  await nativePrivacyService.deleteAccount('owner-A');
+  expect(mockPurgeNotes).toHaveBeenCalledTimes(2);
+  expect(await nativePrivacyService.recoveryOwner()).toBeNull();
 });

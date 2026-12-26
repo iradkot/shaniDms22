@@ -42,6 +42,7 @@ test('uses Responses API without exposing the credential in its body', async () 
   const body = JSON.parse(String(calls[0]?.init?.body));
   assert.equal(JSON.stringify(body).includes('private-provider-key'), false);
   assert.equal(body.instructions, 'Use evidence only.');
+  assert.equal(body.store, false);
   assert.equal(body.input[1].content[0].type, 'output_text');
 });
 
@@ -122,6 +123,9 @@ const providerFailures = [
   {status: 401, error: {code: 'insufficient_permissions'}, expectedStatus: 403, code: 'provider_permission_denied'},
   {status: 403, error: {code: 'permission_denied'}, expectedStatus: 403, code: 'provider_permission_denied'},
   {status: 404, error: {code: 'model_not_found'}, expectedStatus: 400, code: 'provider_model_unavailable'},
+  {status: 400, error: {code: 'model_not_available'}, expectedStatus: 400, code: 'provider_model_unavailable'},
+  {status: 400, error: {code: 'invalid_request_error', param: 'model'}, expectedStatus: 400, code: 'upstream_rejected'},
+  {status: 400, error: {code: 'rate_limit_exceeded', param: 'model'}, expectedStatus: 429, code: 'rate_limited'},
   {status: 429, error: {type: 'insufficient_quota'}, expectedStatus: 429, code: 'provider_quota_exceeded'},
   {status: 429, error: {code: 'credit_balance_exhausted'}, expectedStatus: 429, code: 'provider_quota_exceeded'},
   {status: 429, error: {code: 'organization_spend_limit_exceeded'}, expectedStatus: 429, code: 'provider_quota_exceeded'},
@@ -260,4 +264,128 @@ test('model-list access alone does not prove usable Responses access', async () 
   assert.deepEqual(await upstream.validateCredential('key'), {valid: true});
   await assert.rejects(upstream.testConnection('key', 'gpt-5-mini'),
     (error: unknown) => error instanceof UpstreamError && error.code === 'provider_quota_exceeded');
+});
+
+const searchRequest = {
+  version: 1 as const,
+  provider: 'openai' as const,
+  model: 'gpt-5-mini',
+  query: 'Type 1 diabetes CGM research',
+};
+
+const searchResponse = (annotations: unknown[], searched = true) => ({
+  status: 'completed',
+  output: [
+    ...(searched ? [{type: 'web_search_call', status: 'completed'}] : []),
+    {
+      type: 'message',
+      role: 'assistant',
+      content: [{
+        type: 'output_text',
+        text: 'Study [source](https://example.org/study) [fake](https://unverified.test/)',
+        annotations,
+      }],
+    },
+  ],
+});
+
+const citation = {type: 'url_citation', title: 'Study', url: 'https://example.org/study'};
+
+test('search forces a separate bounded public request and keeps only annotated HTTPS sources', async () => {
+  let count = 0;
+  const upstream = new OpenAiUpstream(async (url, init) => {
+    count++;
+    assert.equal(url, 'https://api.openai.com/v1/responses');
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.input, searchRequest.query);
+    assert.deepEqual(body.tools, [{type: 'web_search'}]);
+    assert.equal(body.tool_choice, 'required');
+    assert.equal(body.store, false);
+    assert.equal(body.max_tool_calls, 3);
+    assert.ok(body.max_output_tokens > 0);
+    assert.equal(JSON.stringify(body).includes('private'), false);
+    assert.equal('previous_response_id' in body, false);
+    return response(200, searchResponse([
+      citation, citation,
+      {...citation, type: 'file_citation', url: 'https://example.org/other'},
+      {...citation, url: 'javascript:alert(1)'},
+      {...citation, url: 'https://user:key@example.org/'},
+      {...citation, url: 'https://127.0.0.1'},
+      {...citation, url: 'https://device.local/'},
+    ]));
+  });
+  assert.deepEqual(await upstream.search('private-key', searchRequest), {
+    text: 'Study [1]',
+    sources: [{title: 'Study', url: citation.url}],
+  });
+  assert.equal(count, 1);
+});
+
+test('search rejects text without a completed search or real citations and never silently retries', async () => {
+  for (const result of [
+    response(200, searchResponse([])),
+    response(200, searchResponse([citation], false)),
+    response(200, {...searchResponse([citation]), status: 'incomplete'}),
+    response(200, searchResponse([{...citation, url: 'http://example.org/study'}])),
+    response(400, {error: {message: 'web search unavailable for private model'}}),
+  ]) {
+    let count = 0;
+    const upstream = new OpenAiUpstream(async () => {
+      count++;
+      return result;
+    });
+    await assert.rejects(upstream.search('key', searchRequest), (error: unknown) =>
+      error instanceof UpstreamError &&
+      (error.code === 'search_unavailable' || error.code === 'upstream_rejected') &&
+      !error.message.includes('private'));
+    assert.equal(count, 1);
+  }
+});
+
+test('Sol and Astra use bounded reasoning with no temperature or provider storage', async () => {
+  for (const [model, effort, limit] of [
+    ['gpt-6.2-sol', 'low', 4096],
+    ['gpt-6.3-astra', 'medium', 8192],
+  ] as const) {
+    const calls: Record<string, unknown>[] = [];
+    const upstream = new OpenAiUpstream(async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      calls.push(body);
+      return response(200, body.tools
+        ? searchResponse([citation])
+        : {status: 'completed', output_text: 'ok'});
+    });
+    assert.equal(await upstream.chat('key', {...request, model, maxOutputTokens: 16384}), 'ok');
+    await upstream.search('key', {...searchRequest, model});
+    assert.equal(calls.length, 2);
+    for (const body of calls) {
+      assert.equal(body.model, model);
+      assert.deepEqual(body.reasoning, {effort});
+      assert.equal(body.max_output_tokens, limit);
+      assert.equal(body.temperature, undefined);
+      assert.equal(body.store, false);
+    }
+    assert.equal(calls[1]?.input, searchRequest.query);
+    assert.equal(calls[1]?.tool_choice, 'required');
+  }
+});
+
+test('never retries ambiguous personal chat responses or returns a truncated answer', async () => {
+  for (const reply of [
+    response(200, {status: 'incomplete', output_text: 'partial'}),
+    response(200, {status: 'completed', output: []}),
+    response(200, {status: 'failed', output_text: 'partial'}),
+    response(503, {error: {message: 'not ready'}}),
+    response(400, {error: {message: 'max_output_tokens not supported'}}),
+  ]) {
+    for (const model of ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-5.5']) {
+      let calls = 0;
+      const upstream = new OpenAiUpstream(async () => {
+        calls++;
+        return reply;
+      });
+      await assert.rejects(upstream.chat('key', {...request, model}));
+      assert.equal(calls, 1);
+    }
+  }
 });

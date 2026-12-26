@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
 import type {AiLocale, AiRecommendationFeedback} from '../../modules/ai';
+import {SavedMemoryNotes} from './MemoryNotes';
 import type {AiAnalystModuleRuntime} from './runtime';
 import {
   RecommendationButton,
@@ -10,12 +11,15 @@ import {
 const COPY = {
   he: {
     memoryTitle: 'מה חשוב שנזכור?',
-    memoryDescription: 'העדפות והנחיות אישיות לשיחות הבאות',
-    memoryEnabled: 'לזכור את ההעדפות שלי',
+    memoryDescription: 'פרטים אישיים והעדפות לשיחות הבאות',
+    memoryEnabled: 'שימוש בזיכרון אישי',
     memoryLabel: 'הנחיות אישיות',
     memoryPlaceholder: 'למשל: אני צמחוני, מעדיף תשובות קצרות ועובד במשמרות',
     memoryHint:
-      'נשמר במכשיר ובסביבת העבודה הזו. מידע רלוונטי נשלח ל־AI להתאמת ההמלצות. אפשר לערוך או לנקות בכל רגע.',
+      'הזיכרון נשמר במכשיר הזה ויכול לכלול מידע רפואי. כשהוא פעיל, פרטים רלוונטיים, העדפות ומשוב יישלחו ל־AI. כיבוי שומר את הפרטים במכשיר. היסטוריית השיחות נפרדת.',
+    clearWarning: 'למחוק את כל הפרטים, ההעדפות והמשוב מהזיכרון? השיחות יישארו.',
+    cancel: 'ביטול',
+    confirm: 'מחיקת כל הזיכרון',
     save: 'שמירת העדפות',
     clear: 'ניקוי הזיכרון האישי',
     saved: 'נשמר',
@@ -43,14 +47,17 @@ const COPY = {
   },
   en: {
     memoryTitle: 'What should we remember?',
-    memoryDescription:
-      'Your preferences and instructions for future conversations',
-    memoryEnabled: 'Remember my preferences',
+    memoryDescription: 'Personal details and preferences for future chats',
+    memoryEnabled: 'Use personal memory',
     memoryLabel: 'Personal instructions',
     memoryPlaceholder:
       'For example: I am vegetarian, prefer short answers, and work shifts',
     memoryHint:
-      'Saved on this device for this Workspace. Relevant details are sent to the AI to personalize recommendations. Edit or clear anytime.',
+      'Memory is saved on this device and may contain health information. When enabled, relevant details, preferences and feedback are shared with AI. Disabling memory retains your saved details. Chat history is separate.',
+    clearWarning:
+      'Delete all saved details, preferences and feedback? Your chats will remain.',
+    cancel: 'Cancel',
+    confirm: 'Delete all memory',
     save: 'Save preferences',
     clear: 'Clear personal memory',
     saved: 'Saved',
@@ -91,10 +98,12 @@ export const PatientMemoryControl = ({
   const [expanded, setExpanded] = useState(false);
   const [enabled, setEnabled] = useState(memory?.enabled ?? true);
   const [instructions, setInstructions] = useState(memory?.instructions ?? '');
+  const [confirmClear, setConfirmClear] = useState(false);
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState<'saved' | 'cleared' | 'error'>();
   const pendingRef = useRef(false);
   useEffect(() => {
+    setConfirmClear(false);
     setEnabled(memory?.enabled ?? true);
     setInstructions(memory?.instructions ?? '');
   }, [memory?.enabled, memory?.instructions]);
@@ -106,6 +115,7 @@ export const PatientMemoryControl = ({
       return;
     }
     pendingRef.current = true;
+    setConfirmClear(false);
     setPending(true);
     setStatus(undefined);
     try {
@@ -131,7 +141,10 @@ export const PatientMemoryControl = ({
         accessibilityRole="button"
         accessibilityState={{expanded}}
         aria-expanded={expanded}
-        onPress={() => setExpanded(!expanded)}
+        onPress={() => {
+          setExpanded(!expanded);
+          setConfirmClear(false);
+        }}
         style={[styles.memoryHeading, rtl && styles.reverse]}
         testID="ai-memory-toggle">
         <View style={styles.grow}>
@@ -152,6 +165,7 @@ export const PatientMemoryControl = ({
             accessibilityState={{checked: enabled, disabled: busy}}
             disabled={busy}
             onPress={() => {
+              setConfirmClear(false);
               setEnabled(!enabled);
               setStatus(undefined);
             }}
@@ -166,6 +180,9 @@ export const PatientMemoryControl = ({
               />
             </View>
           </Pressable>
+          <Text style={[styles.hint, rtl && styles.rtl]}>
+            {copy.memoryHint}
+          </Text>
           <Text style={[styles.label, rtl && styles.rtl]}>
             {copy.memoryLabel}
           </Text>
@@ -173,9 +190,10 @@ export const PatientMemoryControl = ({
             accessibilityLabel={copy.memoryLabel}
             editable={!busy}
             multiline
-            maxLength={1000}
+            maxLength={3000}
             value={instructions}
             onChangeText={value => {
+              setConfirmClear(false);
               setInstructions(value);
               setStatus(undefined);
             }}
@@ -184,27 +202,55 @@ export const PatientMemoryControl = ({
             style={[styles.input, rtl && styles.rtl]}
             testID="ai-memory-instructions"
           />
-          <Text style={[styles.hint, rtl && styles.rtl]}>
-            {copy.memoryHint}
-          </Text>
+          {confirmClear ? (
+            <Text
+              accessibilityRole="alert"
+              style={[styles.hint, rtl && styles.rtl]}>
+              {copy.clearWarning}
+            </Text>
+          ) : null}
           <View style={[styles.actions, rtl && styles.reverse]}>
-            <RecommendationButton
-              label={busy ? copy.saving : copy.save}
-              disabled={busy}
-              onPress={() => {
-                save(false);
-              }}
-              testID="ai-memory-save"
-            />
-            <RecommendationButton
-              label={copy.clear}
-              disabled={busy}
-              onPress={() => {
-                save(true);
-              }}
-              secondary
-              testID="ai-memory-clear"
-            />
+            {confirmClear ? (
+              <>
+                <RecommendationButton
+                  label={copy.cancel}
+                  disabled={busy}
+                  onPress={() => setConfirmClear(false)}
+                  testID="ai-memory-clear-cancel"
+                />
+                <RecommendationButton
+                  label={copy.confirm}
+                  disabled={busy}
+                  onPress={() => save(true)}
+                  secondary
+                  testID="ai-memory-clear-confirm"
+                />
+              </>
+            ) : (
+              <>
+                <RecommendationButton
+                  label={busy ? copy.saving : copy.save}
+                  disabled={busy}
+                  onPress={() => {
+                    save(false);
+                  }}
+                  testID="ai-memory-save"
+                />
+                <RecommendationButton
+                  label={copy.clear}
+                  disabled={busy}
+                  onPress={() => {
+                    if (runtime.deleteMemoryNote) {
+                      setConfirmClear(true);
+                    } else {
+                      save(true);
+                    }
+                  }}
+                  secondary
+                  testID="ai-memory-clear"
+                />
+              </>
+            )}
           </View>
           {status || runtime.snapshot.memoryError ? (
             <Text
@@ -222,6 +268,14 @@ export const PatientMemoryControl = ({
                   ? copy.cleared
                   : copy.saved)}
             </Text>
+          ) : null}
+          {!confirmClear && memory ? (
+            <SavedMemoryNotes
+              key={String(enabled && memory.enabled)}
+              enabled={enabled}
+              locale={locale}
+              runtime={runtime}
+            />
           ) : null}
         </View>
       ) : null}

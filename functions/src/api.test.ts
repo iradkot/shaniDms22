@@ -15,7 +15,7 @@ import {
   type ApiRequest,
   type ApiResponse,
 } from './api';
-import type {ChatRequest, MealImageRequest} from './contracts';
+import type {ChatRequest, MealImageRequest, SearchRequest} from './contracts';
 import type {LlmUpstream, ProviderValidation} from './openAiUpstream';
 import type {CredentialVault, SupportedProvider} from './vault';
 import type {
@@ -71,6 +71,7 @@ class FakeUpstream implements LlmUpstream {
   validation: ProviderValidation = {valid: true};
   validateCalls: string[] = [];
   chatCalls: {credential: string; request: ChatRequest}[] = [];
+  searchCalls: {credential: string; request: SearchRequest}[] = [];
   imageCalls: {credential: string; request: MealImageRequest}[] = [];
   connectionCalls: {credential: string; model: string}[] = [];
 
@@ -86,6 +87,11 @@ class FakeUpstream implements LlmUpstream {
   async chat(credential: string, request: ChatRequest): Promise<string> {
     this.chatCalls.push({credential, request});
     return 'safe answer';
+  }
+
+  async search(credential: string, input: SearchRequest) {
+    this.searchCalls.push({credential, request: input});
+    return {text: 'Evidence [1]', sources: [{url: 'https://example.org/source', title: 'Source'}]};
   }
 
   async analyzeMealImage(
@@ -777,4 +783,38 @@ test('rejects either stale Nightscout identity before calling the upstream', asy
     });
   }
   assert.deepEqual(setup.nightscoutCalls.range, []);
+});
+
+test('public search needs AI consent, a vaulted key and one filtered query', async () => {
+  const input = {version: 1, provider: 'openai', model: 'gpt-5-mini', query: 'CGM research'};
+  const path = '/v1/llm/search';
+  const denied = dependencies({...grantedPrivacy(), readConsent: async () => null});
+  const consentResponse = new CapturedResponse();
+  await denied.handler(request(path, input), consentResponse);
+  assert.equal(consentResponse.statusCode, 403);
+  assert.deepEqual(denied.upstream.searchCalls, []);
+
+  const setup = dependencies();
+  const missing = new CapturedResponse();
+  await setup.handler(request(path, input), missing);
+  assert.equal(missing.statusCode, 409);
+  await setup.vault.put('user-1', 'openai', 'private-provider-key');
+  for (const extra of [
+    {messages: []}, {query: 'Glucose 123 mg/dL'}, {query: 'My insulin'},
+    {query: 'user@example.com'}, {query: 'https://private.test'}, {model: 'other'},
+    {query: 'sk-private-key'}, {query: '0521234567'}, {query: 'סוכר 123'},
+  ]) {
+    const rejected = new CapturedResponse();
+    await setup.handler(request(path, {...input, ...extra}), rejected);
+    assert.equal(rejected.statusCode, 400);
+  }
+  assert.deepEqual(setup.upstream.searchCalls, []);
+  const success = new CapturedResponse();
+  await setup.handler(request(path, input), success);
+  assert.equal(success.statusCode, 200);
+  assert.deepEqual(setup.upstream.searchCalls, [{credential: 'private-provider-key', request: input}]);
+  assert.deepEqual(success.body, {
+    version: 1, provider: 'openai', model: 'gpt-5-mini', text: 'Evidence [1]',
+    sources: [{url: 'https://example.org/source', title: 'Source'}],
+  });
 });

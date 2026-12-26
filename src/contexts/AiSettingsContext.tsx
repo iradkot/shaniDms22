@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import {DEFAULT_OPENAI_MODEL} from '../../functions/src/shared/chatModels';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {sha1} from 'js-sha1';
 import {withLocalAccountWrite} from '../modules/privacy/localAccountCleanup';
@@ -69,13 +70,12 @@ const LEGACY_STORAGE_KEY = 'ai.settings.v1';
 const LEGACY_CREDENTIAL_SERVICE = 'shani.ai.openai';
 const LEGACY_QUARANTINE_SERVICE = 'shani.ai.openai.quarantine.v1';
 const LEGACY_QUARANTINE_KEY = 'ai.settings.legacyQuarantine.v1';
-const LATEST_OPENAI_MODEL = 'gpt-5.5';
 
 const DEFAULT_SETTINGS: AiSettings = {
   enabled: true,
   provider: 'openai',
   apiKey: '',
-  openAiModel: LATEST_OPENAI_MODEL,
+  openAiModel: DEFAULT_OPENAI_MODEL,
   personality: 'nice',
 };
 
@@ -100,7 +100,7 @@ type CredentialIntent = 'provision' | 'remove';
 const storedSettings = (settings: AiSettings): StoredAiSettings => ({
   enabled: settings.enabled,
   provider: 'openai',
-  openAiModel: LATEST_OPENAI_MODEL,
+  openAiModel: DEFAULT_OPENAI_MODEL,
   personality: settings.personality,
 });
 
@@ -119,7 +119,7 @@ const decodeStoredSettings = (
   return {
     ...(typeof value.enabled === 'boolean' ? {enabled: value.enabled} : {}),
     provider: 'openai',
-    openAiModel: LATEST_OPENAI_MODEL,
+    openAiModel: DEFAULT_OPENAI_MODEL,
     ...(personality === 'tachles' ||
     personality === 'nice' ||
     personality === 'buddha'
@@ -427,7 +427,7 @@ export const AiSettingsProvider = ({
           ...DEFAULT_SETTINGS,
           ...preferences,
           apiKey: '',
-          openAiModel: LATEST_OPENAI_MODEL,
+          openAiModel: DEFAULT_OPENAI_MODEL,
         };
 
         if (ownerUserId === null) {
@@ -500,7 +500,7 @@ export const AiSettingsProvider = ({
           ...prev,
           [key]: value,
           openAiModel:
-            key === 'openAiModel' ? LATEST_OPENAI_MODEL : prev.openAiModel,
+            key === 'openAiModel' ? DEFAULT_OPENAI_MODEL : prev.openAiModel,
         } as AiSettings;
 
         if (key !== 'apiKey') {

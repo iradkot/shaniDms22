@@ -1,5 +1,9 @@
 import {isRecord} from '../../../modules/shared/values';
 import {basalScheduleSeconds} from '../../../services/insulin/estimatedBasalProfile';
+import {
+  decodeChatProfile,
+  type ChatProfile,
+} from '../../../services/personalChat/profile';
 import {WebApiError, type AuthenticatedWebApiClient} from '../api';
 import {
   parseInsulinNumber,
@@ -923,13 +927,34 @@ export class BrowserNightscoutClient {
     );
   }
 
+  /** Keep chat-only schedules in memory for the current read, outside the basal cache. */
+  async readChatProfiles(
+    startMs: number,
+    throughMs: number,
+    signal: AbortSignal,
+  ): Promise<readonly ChatProfile[]> {
+    const result = await this.readRange(
+      'profile',
+      startMs,
+      throughMs + 1,
+      decodeChatProfile,
+      signal,
+      'chat-profile-history',
+    );
+    return result.records;
+  }
+
   private async readRange<T>(
     resource: BrowserNightscoutResource,
     startMs: number,
     endMs: number,
     decode: (value: unknown) => T | null,
     signal?: AbortSignal,
-    cacheVariant?: 'recorded-v2' | 'profile-history' | 'chart-delivery-v2',
+    cacheVariant?:
+      | 'recorded-v2'
+      | 'profile-history'
+      | 'chart-delivery-v2'
+      | 'chat-profile-history',
   ): Promise<BrowserNightscoutRange<T>> {
     if (
       !Number.isSafeInteger(startMs) ||
@@ -938,6 +963,8 @@ export class BrowserNightscoutClient {
     ) {
       throw new Error('Nightscout range is invalid.');
     }
+    const chatProfiles = cacheVariant === 'chat-profile-history';
+    const profileHistory = cacheVariant === 'profile-history' || chatProfiles;
     const key =
       cacheKey(
         this.options.workspaceId,
@@ -957,9 +984,7 @@ export class BrowserNightscoutClient {
             workspaceId: this.options.workspaceId,
             startMs,
             endMs,
-            ...(cacheVariant === 'profile-history'
-              ? {profileHistory: true}
-              : {}),
+            ...(profileHistory ? {profileHistory: true} : {}),
           },
           ...(signal === undefined ? {} : {signal}),
         }),
@@ -978,7 +1003,7 @@ export class BrowserNightscoutClient {
         throw new Error('Nightscout returned malformed treatment records.');
       }
       if (
-        cacheVariant === 'profile-history' &&
+        profileHistory &&
         (value.length >= 10_001 || records.length !== value.length)
       ) {
         throw new Error(
@@ -986,6 +1011,13 @@ export class BrowserNightscoutClient {
         );
       }
       const fetchedAtMs = this.now();
+      if (chatProfiles) {
+        return {
+          records,
+          freshness: {kind: 'fresh', fetchedAtMs},
+          complete: true,
+        };
+      }
       await this.storeCache(key, {
         schemaVersion: 2,
         sourceId: this.options.sourceId,
@@ -1020,6 +1052,9 @@ export class BrowserNightscoutClient {
           this.rebootstrapRequested = true;
           this.options.onRebootstrapRequired?.();
         }
+        throw error;
+      }
+      if (chatProfiles) {
         throw error;
       }
       const cached = decodeStoredRange(await this.options.storage.getItem(key));

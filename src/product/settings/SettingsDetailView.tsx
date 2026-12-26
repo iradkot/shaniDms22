@@ -65,6 +65,8 @@ const COPY = {
     aiTitle: 'AI credential',
     aiDescription:
       'Advisory only. The AI cannot change therapy or Nightscout data.',
+    chatModels:
+      'Chat uses GPT-6.2 Sol. Research uses GPT-6.3 Astra and may cost more. GPT-5.5 is the fallback. The chat menu shows which model answered.',
     configured:
       'An OpenAI key is saved securely. Test the connection to check that AI is available.',
     pending:
@@ -76,7 +78,7 @@ const COPY = {
     test: 'Test AI connection',
     connected: 'OpenAI responded successfully. The AI connection works.',
     testNote:
-      'The test sends a short message with no health data. OpenAI may charge a small API usage fee.',
+      'The test checks the default model with a short message and no health data. A small API fee may apply.',
     createKey: 'Open OpenAI key page',
     billing: 'OpenAI API billing',
     setup:
@@ -109,6 +111,8 @@ const COPY = {
     cancel: 'ביטול',
     aiTitle: 'מפתח AI',
     aiDescription: 'לייעוץ בלבד. ה־AI לא משנה טיפול או מידע ב־Nightscout.',
+    chatModels:
+      'הצ׳אט משתמש ב־GPT-6.2 Sol וב־GPT-6.3 Astra לחקירה שעשויה לעלות יותר. אם אין גישה למודל, הצ׳אט ינסה את GPT-5.5. בתפריט הצ׳אט אפשר לראות איזה מודל ענה.',
     configured: 'מפתח OpenAI שמור באופן מאובטח. בדיקת חיבור תוודא שה־AI זמין.',
     pending: 'השינוי במפתח ממתין לסנכרון. הפעולה עדיין לא הושלמה.',
     existingConnection: 'המפתח הקודם נשאר זמין עד שהחלפתו תצליח.',
@@ -117,7 +121,7 @@ const COPY = {
     test: 'בדיקת חיבור AI',
     connected: 'OpenAI ענתה בהצלחה. חיבור ה־AI עובד.',
     testNote:
-      'הבדיקה שולחת הודעה קצרה ללא מידע רפואי. ייתכן חיוב API קטן מצד OpenAI.',
+      'הבדיקה שולחת למודל ברירת המחדל הודעה קצרה ללא מידע רפואי. ייתכן חיוב API קטן.',
     createKey: 'פתיחת עמוד המפתחות של OpenAI',
     billing: 'חיוב OpenAI API',
     setup:
@@ -303,6 +307,9 @@ export const SettingsDetailView = ({
           <View style={styles.card}>
             <Text style={[styles.description, rtl && styles.rtlText]}>
               {copy.aiDescription}
+            </Text>
+            <Text style={[styles.note, rtl && styles.rtlText]}>
+              {copy.chatModels}
             </Text>
             <Text style={[styles.value, rtl && styles.rtlText]}>
               {syncing

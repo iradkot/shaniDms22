@@ -1,3 +1,12 @@
+import {sanitizeChatChecks} from '../personalChat/checks';
+import {sanitizeComparison} from '../personalChat/comparison';
+import {sanitizeFollowUp} from '../personalChat/followUp';
+import {selectQuestions} from '../personalChat/preferences';
+import {isPublicCitationUrl} from '../personalChat/search';
+import {
+  sanitizeChatEndpoints,
+  type ChatEndpoint,
+} from '../personalChat/external';
 import {isRecord as record} from '../../modules/shared/values';
 import type {AiRecommendationRequest} from '../../modules/ai/domain/recommendations';
 import type {
@@ -17,6 +26,7 @@ import {
 export interface RecommendationQuestion {
   readonly text: string;
   readonly at: number;
+  readonly conversationId?: string;
 }
 
 export interface RecommendationFeedback {
@@ -32,6 +42,8 @@ export interface RecommendationFeedback {
 
 export interface RecommendationMemory {
   readonly schemaVersion: 1;
+  readonly endpoints?: readonly ChatEndpoint[];
+  readonly webEnabled?: boolean;
   readonly enabled: boolean;
   readonly historyImported: boolean;
   readonly instructions: string;
@@ -128,7 +140,7 @@ const requestMetadata = (
   if (
     !record(value) ||
     typeof value.kind !== 'string' ||
-    !['now', 'meal', 'weekly', 'monthly', 'guided'].includes(value.kind)
+    !['chat', 'now', 'meal', 'weekly', 'monthly', 'guided'].includes(value.kind)
   ) {
     return undefined;
   }
@@ -204,7 +216,12 @@ const sanitize = (value: unknown): RecommendationMemory => {
       const question = text(item.text, 1000);
       if (question && !seenQuestions.has(question)) {
         seenQuestions.add(question);
-        questions.push({text: question, at: Number(item.at)});
+        const conversationId = text(item.conversationId, 160);
+        questions.push({
+          text: question,
+          at: Number(item.at),
+          ...(conversationId ? {conversationId} : {}),
+        });
       }
       if (questions.length >= 60) {
         break;
@@ -259,6 +276,8 @@ const sanitize = (value: unknown): RecommendationMemory => {
   const seenConversations = new Set<string>();
   const messagePositions = new Map<string, Map<number, number>>();
   let historyChars = 0;
+  // Keep a separate bounded allowance so evidence never displaces messages.
+  let checkBudget = 200_000;
   if (Array.isArray(value.conversations)) {
     const sorted = value.conversations
       .filter(record)
@@ -295,10 +314,64 @@ const sanitize = (value: unknown): RecommendationMemory => {
         if (!content) {
           continue;
         }
-        if (conversationChars + content.length > 40_000) {
+        const sources =
+          raw.role === 'assistant' && Array.isArray(raw.sources)
+            ? raw.sources
+                .slice(0, 6)
+                .flatMap((link: unknown) =>
+                  record(link) &&
+                  text(link.title, 200) &&
+                  isPublicCitationUrl(link.url)
+                    ? [{title: text(link.title, 200), url: link.url}]
+                    : [],
+                )
+            : [];
+        const sourceChars = sources.reduce(
+          (sum, link) => sum + link.title.length + link.url.length,
+          0,
+        );
+        if (conversationChars + content.length + sourceChars > 40_000) {
           break;
         }
-        messages.unshift({role: raw.role, content});
+        conversationChars += sourceChars;
+        const checks =
+          raw.role === 'assistant' ? sanitizeChatChecks(raw.checks) : [];
+        const checkChars = checks.reduce((sum, line) => sum + line.length, 0);
+        const saveChecks = checks.length > 0 && checkChars <= checkBudget;
+        if (saveChecks) {
+          checkBudget -= checkChars;
+        }
+        const comparison =
+          raw.role === 'assistant' && checkBudget > 0
+            ? sanitizeComparison(raw.comparison)
+            : undefined;
+        const chartChars = comparison ? JSON.stringify(comparison).length : 0;
+        const saveComparison = comparison && chartChars <= checkBudget;
+        if (saveComparison) {
+          checkBudget -= chartChars;
+        }
+        const followUp =
+          raw.role === 'assistant' && checkBudget > 0
+            ? sanitizeFollowUp(raw.followUp)
+            : undefined;
+        const promptChars = followUp ? JSON.stringify(followUp).length : 0;
+        const saveFollowUp = followUp && promptChars <= checkBudget;
+        if (saveFollowUp) {
+          checkBudget -= promptChars;
+        }
+        messages.unshift({
+          role: raw.role,
+          content,
+          ...(saveChecks ? {checks} : {}),
+          ...(saveComparison ? {comparison} : {}),
+          ...(saveFollowUp ? {followUp} : {}),
+          ...(raw.role === 'assistant' &&
+          timestamp(raw.answeredAt) &&
+          raw.answeredAt <= 8_640_000_000_000_000
+            ? {answeredAt: raw.answeredAt}
+            : {}),
+          ...(sources.length ? {sources} : {}),
+        });
         originalPositions.unshift(firstIndex + index);
         conversationChars += content.length;
       }
@@ -320,6 +393,9 @@ const sanitize = (value: unknown): RecommendationMemory => {
         createdAt: Number(item.createdAt),
         updatedAt: Number(item.updatedAt),
         messages,
+        ...(item.truncated === true || messages.length < item.messages.length
+          ? {truncated: true}
+          : {}),
         ...(recommendation ? {recommendation} : {}),
         ...(recommendationFocus ? {recommendationFocus} : {}),
       });
@@ -383,6 +459,8 @@ const sanitize = (value: unknown): RecommendationMemory => {
   }
   return {
     schemaVersion: 1,
+    endpoints: sanitizeChatEndpoints(value.endpoints),
+    webEnabled: value.webEnabled !== false,
     enabled: typeof value.enabled === 'boolean' ? value.enabled : true,
     historyImported: value.historyImported === true,
     instructions: text(value.instructions, 3000),
@@ -418,8 +496,13 @@ export const createRecommendationMemoryStore = (input: {
     let raw = await input.storage.getItem(key);
     let ownerScope = input.scopeId;
     if (raw === null && input.accountScope && input.legacyScopeId) {
-      raw = await readProvenLegacyAccountStore(input.storage,
-        `shani.ai.recommendations.v1:${encodeURIComponent(input.legacyScopeId)}`, input.accountScope);
+      raw = await readProvenLegacyAccountStore(
+        input.storage,
+        `shani.ai.recommendations.v1:${encodeURIComponent(
+          input.legacyScopeId,
+        )}`,
+        input.accountScope,
+      );
       ownerScope = input.legacyScopeId;
     }
     if (uid !== undefined) {
@@ -430,8 +513,10 @@ export const createRecommendationMemoryStore = (input: {
     }
     try {
       const parsed: unknown = JSON.parse(raw);
-      return record(parsed) && parsed.ownerScope === ownerScope &&
-        (parsed.ownerProductUserId === undefined || parsed.ownerProductUserId === uid)
+      return record(parsed) &&
+        parsed.ownerScope === ownerScope &&
+        (parsed.ownerProductUserId === undefined ||
+          parsed.ownerProductUserId === uid)
         ? sanitize(parsed)
         : blank();
     } catch {
@@ -446,19 +531,26 @@ export const createRecommendationMemoryStore = (input: {
       .catch(() => undefined)
       .then(async () => {
         const next = sanitize(mutator(await readStored()));
-        const serialized = JSON.stringify({...next, ownerScope: input.scopeId,
-          ...(input.accountScope === undefined ? {} : {
-            ownerProductUserId: input.accountScope.productUserId,
-            workspaceId: input.accountScope.workspaceId,
-          }),
+        const serialized = JSON.stringify({
+          ...next,
+          ownerScope: input.scopeId,
+          ...(input.accountScope === undefined
+            ? {}
+            : {
+                ownerProductUserId: input.accountScope.productUserId,
+                workspaceId: input.accountScope.workspaceId,
+              }),
         });
         if (serialized.length > MAX_STORAGE_CHARS) {
           throw new Error(
             'Recommendation memory exceeds the supported storage size.',
           );
         }
-        await withLocalAccountWrite(input.storage, input.accountScope?.productUserId,
-          () => input.storage.setItem(key, serialized));
+        await withLocalAccountWrite(
+          input.storage,
+          input.accountScope?.productUserId,
+          () => input.storage.setItem(key, serialized),
+        );
         return next;
       });
     const settled = run.then(
@@ -495,6 +587,7 @@ export const createRecommendationMemoryStore = (input: {
 export const buildRecommendationPatientContext = (
   memory: RecommendationMemory,
   locale: AiLocale,
+  question?: string,
 ): string => {
   if (!memory.enabled) {
     return '';
@@ -513,7 +606,16 @@ export const buildRecommendationPatientContext = (
       }: ${JSON.stringify(safe.instructions)}`,
     );
   }
-  for (const item of safe.feedback.slice(0, 8)) {
+  // A personal chat is history only. Its raw exchanges must not re-enter
+  // a separate guided report through the older feedback or question index.
+  const personalChats = new Set(
+    safe.conversations
+      .filter(item => item.recommendation?.kind === 'chat')
+      .map(item => item.id),
+  );
+  for (const item of safe.feedback
+    .filter(entry => !personalChats.has(entry.conversationId))
+    .slice(0, 8)) {
     const line = `${
       he ? 'משוב שהמטופל נתן' : 'Patient feedback'
     }: ${JSON.stringify({
@@ -529,10 +631,16 @@ export const buildRecommendationPatientContext = (
     }
     parts.push(line);
   }
-  for (const item of safe.questions.slice(0, 10)) {
+  const questions = safe.questions.filter(
+    entry => !entry.conversationId || !personalChats.has(entry.conversationId),
+  );
+  const selected = question
+    ? selectQuestions(questions, question)
+    : questions.slice(0, 10);
+  for (const item of selected) {
     const line = `${
       he ? 'שאלה קודמת מהמטופל' : 'Previous patient question'
-    }: ${JSON.stringify(item)}`;
+    }: ${JSON.stringify({text: item.text, at: item.at})}`;
     if (parts.join('\n').length + line.length > 9500) {
       break;
     }

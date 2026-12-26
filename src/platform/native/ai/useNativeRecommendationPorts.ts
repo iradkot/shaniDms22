@@ -1,5 +1,12 @@
+import {nativeMemoryNotes} from './nativeMemoryNotes';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {useSyncExternalStore} from 'react';
+import {glucoseRangeThresholds} from '../../../modules/settings';
+import {useGlucoseSettings} from '../../../contexts/GlucoseSettingsContext';
+import {createNativeChatSearch} from './nativeChatSearch';
+import {createNativeChatInsights} from './nativeChatInsights';
+import {createNativeChatData} from './nativeChatData';
+import {createNativeChatEndpointReader} from './nativeChatEndpointReader';
 import {
   getNightscoutConfigurationRevision,
   subscribeNightscoutConfiguration,
@@ -13,6 +20,7 @@ import {loadNativeRecordedTreatmentSummary} from '../../../services/aiRecommenda
 import type {AiWorkspaceScope} from '../../../services/aiMemory/aiWorkspaceScope';
 import {aiWorkspaceStorageKey} from '../../../services/aiMemory/aiWorkspaceScope';
 import {loadAiAnalystHistory} from '../../../services/aiAnalyst/aiAnalystHistory';
+import {withChatModel} from '../../../services/llm/personalChatModels';
 import {createLlmProvider} from '../../../services/llm/llmClient';
 import {buildNativeRecommendationEvidence} from './nativeRecommendationEvidence';
 import {nativeCurrentDataSource} from '../../../services/currentData/nativeCurrentDataSource';
@@ -34,6 +42,7 @@ export function useNativeRecommendationPorts(
   locale: 'he' | 'en',
 ): RecommendationRuntimePorts {
   const {settings} = useAiSettings();
+  const {settings: glucoseSettings} = useGlucoseSettings();
   const configurationRevision = useSyncExternalStore(
     subscribeNightscoutConfiguration,
     getNightscoutConfigurationRevision,
@@ -50,24 +59,46 @@ export function useNativeRecommendationPorts(
       ? aiWorkspaceStorageKey('recommendations', workspace)
       : null,
     storage: AsyncStorage,
+    noteVault: nativeMemoryNotes,
+    chatTools: workspace
+      ? {
+          data: createNativeChatData(
+            workspace,
+            assertCurrentSource,
+            glucoseRangeThresholds(glucoseSettings),
+          ),
+          insights: createNativeChatInsights(workspace, assertCurrentSource),
+          search: createNativeChatSearch(settings, workspace.productUserId),
+          external: createNativeChatEndpointReader(workspace.productUserId),
+          assertCurrentSource,
+        }
+      : {},
     ...(workspace === null ? {} : {accountScope: workspace}),
-    chat: async (messages, signal) => {
-      assertCurrentSource();
-      if (!workspace || !settings.enabled) {
-        throw new Error('AI unavailable');
-      }
-      const result = await createLlmProvider(settings).sendChat({
-        model: settings.openAiModel,
-        messages: [...messages],
-        maxOutputTokens: 2500,
-        abortSignal: signal,
-      });
-      assertCurrentSource();
-      if (!result.content.trim()) {
-        throw new Error('Empty recommendation');
-      }
-      return result.content;
-    },
+    chat: (messages, signal, call) =>
+      withChatModel(
+        settings.openAiModel,
+        call,
+        signal,
+        workspace?.productUserId,
+        async (model, maxOutputTokens) => {
+          assertCurrentSource();
+          if (!workspace || !settings.enabled) {
+            throw new Error('AI unavailable');
+          }
+          const result = await createLlmProvider(settings).sendChat({
+            model,
+            expectedUserId: workspace.productUserId,
+            messages: [...messages],
+            maxOutputTokens,
+            abortSignal: signal,
+          });
+          assertCurrentSource();
+          if (!result.content.trim()) {
+            throw new Error('Empty recommendation');
+          }
+          return result.content;
+        },
+      ),
     loadLegacyHistory: async () =>
       workspace
         ? decodeAiConversationHistory(await loadAiAnalystHistory(workspace))
