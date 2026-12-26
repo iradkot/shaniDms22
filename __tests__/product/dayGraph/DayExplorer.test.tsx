@@ -1,3 +1,4 @@
+import type {GlucoseForecastSnapshot} from 'app/modules/glucoseForecast';
 import React from 'react';
 import renderer, {act} from 'react-test-renderer';
 import {Pressable, Text} from 'react-native';
@@ -205,4 +206,137 @@ it('projects a recent decline only after the latest relevant entry and skips mis
       now,
     ),
   ).toEqual([]);
+});
+
+it('opens coincident boluses individually, follows basal changes and clears future readings on return', async () => {
+  const time = now - hour;
+  const loadDayGraph = async (
+    period: DayGraphPeriod,
+  ): Promise<DayGraphSnapshot> =>
+    period.dayStartMs !== today
+      ? fixture(period)
+      : {
+          ...fixture(period),
+          glucoseSamples: [
+            {
+              identity: {sourceId: 's', recordId: 'live'},
+              timestampMs: now,
+              valueMgDl: 99,
+            },
+          ],
+          basalSchedule: [{secondsFromMidnight: 0, rateUnitsPerHour: 0.6}],
+          insulinEvents: [
+            {kind: 'bolus', timestampMs: time, units: 1},
+            {kind: 'bolus', timestampMs: time, units: 2},
+            {
+              kind: 'temp-basal',
+              startMs: time,
+              endMs: now - 1,
+              rateUnitsPerHour: 0.75,
+            },
+            {kind: 'suspend', startMs: now - 1, endMs: now + 10000},
+          ],
+        };
+  const loadGlucoseForecast = async (): Promise<GlucoseForecastSnapshot> => ({
+    version: 1,
+    generatedAtMs: now,
+    glucoseTimestampMs: now,
+    history: [{ts: now, sgv: 120}],
+    context: {
+      iobUnits: 0,
+      cobGrams: 0,
+      historyDays: 14,
+      matchedExamples: 28,
+      features: [],
+    },
+    series: [
+      {
+        id: 'loop',
+        label: 'Loop',
+        sourceTimestampMs: now,
+        points: [5, 15, 30].map(minutes => ({
+          ts: now + minutes * 60000,
+          sgv: 120 + minutes,
+          lower: 95,
+          upper: 175,
+        })),
+        calibration: {
+          status: 'calibrated',
+          sampleCount: 25,
+          within20Percent: 76,
+          coveragePercent: 88,
+        },
+      },
+    ],
+  });
+  let tree!: renderer.ReactTestRenderer;
+  await act(async () => {
+    tree = renderer.create(
+      withTheme(
+        <DayGraphModuleView
+          locale="he"
+          now={() => now}
+          dataSource={{loadDayGraph, loadGlucoseForecast}}
+        />,
+      ),
+    );
+  });
+  const basal = () =>
+    tree.root.findByProps({testID: 'explorer-basal'}).props.children;
+  expect(basal()).toContain('0 U/h');
+  const press = (id: string) =>
+    act(() => {
+      tree.root.findByProps({testID: 'explorer-' + id}).props.onPress();
+    });
+  press('range-3');
+  const surface = tree.root.findAllByType(Surface)[0]!;
+  const badge = tree.root.findByProps({testID: 'explorer-marker-0'});
+  act(() => surface.props.onTap(time, badge.props.x + 16, badge.props.y + 10));
+  press('choice-1');
+  expect(
+    tree.root.findByProps({testID: 'explorer-card-1'}).props.accessibilityState
+      .selected,
+  ).toBe(true);
+  expect(basal()).toContain('0.75 U/h');
+  press('previous');
+  expect(
+    tree.root.findByProps({testID: 'explorer-card-0'}).props.accessibilityState
+      .selected,
+  ).toBe(true);
+  act(() => surface.props.onTap(time - 1, 80, 15));
+  expect(basal()).toContain('0.6 U/h');
+  press('now');
+  act(() => surface.props.onTap(now, 305, 50));
+  const text = () =>
+    tree.root
+      .findAllByType(Text)
+      .flatMap(t => t.props.children)
+      .join(' ');
+  expect(text()).toContain('צפי Loop');
+  expect(text()).toContain('135');
+  expect(basal()).not.toContain('U/h');
+  press('forecast-next');
+  expect(text()).toContain('150');
+  press('forecast-back');
+  expect(text()).toContain('135');
+  press('now');
+  expect(text()).toContain('99');
+  expect(basal()).toContain('0 U/h');
+  const handlers = surface.findByType(ChartTouchSurface).props;
+  const point = (x: number) => ({
+    nativeEvent: {locationX: (x * surface.props.width) / 360, locationY: 50},
+  });
+  act(() => {
+    handlers.onTouchStart(point(274));
+    handlers.onTouchMove(point(335));
+    handlers.onTouchEnd();
+  });
+  expect(text()).toContain('150');
+  act(() => {
+    handlers.onTouchStart(point(335));
+    handlers.onTouchMove(point(274));
+    handlers.onTouchEnd();
+  });
+  expect(text()).toContain('99');
+  act(() => tree.unmount());
 });

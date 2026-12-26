@@ -70,3 +70,12 @@ export function outlook(
       : [[], []],
   };
 }
+
+// Snap to a supplied reading, including "now" at the left boundary.
+export function forecastAt(points: LoadPoint[], limit: number, time: number) {
+  return points.reduce<LoadPoint | undefined>(
+    (best, p) =>
+      Math.abs(p.x - time) < Math.abs((best?.x ?? limit) - time) ? p : best,
+    undefined,
+  );
+}

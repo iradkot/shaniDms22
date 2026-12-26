@@ -20,22 +20,21 @@ import {
   at,
   frame,
   hour,
-  scale,
+  type Marker,
   glucoseColor,
   type WindowState,
 } from './timeline';
-import {
-  Plot,
-  Navigator,
-  blue,
-  purple,
-  ghost,
-  clock,
-  stamp,
-  plotBottom,
-} from './Plot';
+import {Plot, Navigator, blue, purple, ghost, clock, stamp} from './Plot';
 import type {GlucoseForecastSnapshot} from '../../../modules/glucoseForecast';
-import {historyWidth, outlook} from './outlook';
+import {basalAt, basalColor} from './BasalLane';
+import {markerGroups, plotHeight} from './layout';
+import {
+  historyWidth,
+  horizon,
+  futureWidth,
+  forecastAt,
+  outlook,
+} from './outlook';
 import {activeContext} from './eventContext';
 import {ActiveEvents} from './ActiveEvents';
 import {Surface} from './Surface';
@@ -85,6 +84,8 @@ export function DayExplorer({
   const [manual, setManual] = useState<WindowState>(),
     [midnight, setMidnight] = useState(false);
   const [follow, setFollow] = useState(true);
+  const [cluster, setCluster] = useState<Marker[]>([]);
+  const [forecastTime, setForecastTime] = useState<number>();
   const [selected, setSelected] = useState<number>();
   const strip = useRef<ScrollView>(null);
   const {data, partial, pending} = useHistory(
@@ -107,10 +108,8 @@ export function DayExplorer({
         cursor: day + (limit - day) / 2,
       }
     : frame(limit, duration, limit, history);
-  const window = follow
-    ? {...baseWindow, end: limit, cursor: limit}
-    : baseWindow;
-  const {end, span, cursor} = window,
+  const past = follow ? {...baseWindow, end: limit, cursor: limit} : baseWindow;
+  const {end, span} = past,
     start = end - span;
   const showFuture = live && end === limit;
   const preview = React.useMemo(
@@ -125,8 +124,19 @@ export function DayExplorer({
       ),
     [data, forecast, limit, fresh, model.dataAvailability],
   );
-  useEffect(() => {
+  const prediction = showFuture
+    ? preview.glucose.find(p => p.x === forecastTime)
+    : undefined;
+  const cursor = prediction?.x ?? past.cursor;
+  const window = {...past, cursor};
+  const canForecast = live && preview.glucose.length > 0;
+  const resetSelection = () => {
     setSelected(undefined);
+    setCluster([]);
+    setForecastTime(undefined);
+  };
+  useEffect(() => {
+    resetSelection();
     setMidnight(false);
     setFollow(focus === undefined);
     setManual(
@@ -145,8 +155,12 @@ export function DayExplorer({
   }, [focus, day]);
   const change = (state: WindowState) => {
     setMidnight(false);
-    setSelected(undefined);
-    setFollow(state.cursor === limit);
+    resetSelection();
+    if (canForecast && state.cursor > limit) {
+      setForecastTime(forecastAt(preview.glucose, limit, state.cursor)?.x);
+      setActive(false);
+    }
+    setFollow(state.cursor >= limit);
     setManual(state);
   };
   const center = (time: number, index?: number) => {
@@ -177,31 +191,33 @@ export function DayExplorer({
       });
     }
   }, [index, width, active]);
+  const groups = markerGroups(visible, window, lens, showFuture, combined);
+  const choices =
+    groups.find(g => g.items[0] === cluster[0] && g.items.length > 1)?.items ??
+    [];
   const onTap = (time: number, x: number, y: number) => {
-    let distance = 17,
-      hit = -1;
-    for (const m of visible) {
-      const dx =
-        x -
-        32 -
-        historyWidth(showFuture) * scale((m.time - start) / span, lens);
-      const dy = y - plotBottom(combined) - (m.kind === 'carb' ? 11 : 27);
-      const d = Math.hypot(dx, dy);
-      if (d < distance) {
-        distance = d;
-        hit = events.indexOf(m);
-      }
-    }
-    if (hit >= 0) {
-      select(hit);
+    const hit = groups
+      .filter(g => Math.abs(g.x - x) <= 18 && Math.abs(g.y - y) <= 12)
+      .sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0];
+    if (hit) {
       setActive(false);
+      if (hit.items.length > 1) {
+        setCluster(hit.items);
+        return;
+      }
+      select(events.indexOf(hit.items[0]!));
+    } else if (showFuture && canForecast && x > 32 + historyWidth(true)) {
+      change({
+        ...window,
+        cursor: limit + (horizon * (x - 32 - historyWidth(true))) / futureWidth,
+      });
     } else {
       center(time);
     }
   };
   const height = Math.min(
-    (width * 334) / 360,
-    Math.max(246, useWindowDimensions().height - 570),
+    (width * plotHeight) / 360,
+    Math.max(304, useWindowDimensions().height - 570),
   );
   const shared = {
     width,
@@ -211,6 +227,7 @@ export function DayExplorer({
     window,
     lens,
     showFuture,
+    canForecast,
     onChange: change,
     onTap,
   };
@@ -221,15 +238,36 @@ export function DayExplorer({
     combined,
     compare,
     data,
-    markers: visible,
+    groups,
     related: active ? context.markers : undefined,
     selectedMarker:
       events[current]?.time === cursor ? events[current] : undefined,
     thresholds,
     gap: interval * 3,
   };
-  const bg = at(data.glucose, cursor);
-  const {iob, cob} = context;
+  const bg = prediction ?? at(data.glucose, cursor);
+  const iob = prediction
+    ? preview.loads[0]?.find(p => p.x === cursor)
+    : context.iob;
+  const cob = prediction
+    ? preview.loads[1]?.find(p => p.x === cursor)
+    : context.cob;
+  const basal = basalAt(data.basal, cursor);
+  const sourceLabel =
+    basal?.source === 'tempBasal'
+      ? tr('זמני', 'Temp')
+      : basal?.source === 'suspendPump'
+      ? tr('השהיה', 'Suspended')
+      : basal
+      ? tr('פרופיל', 'Profile')
+      : '';
+  const forecastIndex = prediction ? preview.glucose.indexOf(prediction) : -1;
+  const stepForecast = (step: number) =>
+    change({
+      ...window,
+      cursor: preview.glucose[forecastIndex + step]?.x ?? limit,
+    });
+
   const row = [s.row, he && s.reverse];
   const button = (
     id: string,
@@ -267,6 +305,27 @@ export function DayExplorer({
       </Text>
     </View>
   );
+  const eventCard = (m: Marker, i: number, id: string) => (
+    <Pressable
+      key={i}
+      accessibilityRole="button"
+      accessibilityState={{selected: index === i}}
+      testID={id}
+      style={[s.event, index === i && s.eventSelected]}
+      onPress={() => select(events.indexOf(m))}>
+      <Text style={s.label}>
+        #{i + 1} · {clock(m.time)}
+      </Text>
+      <Text style={[s.label, {color: m.kind === 'carb' ? blue : purple}]}>
+        {m.value + (m.kind === 'carb' ? ' g' : ' U')}
+      </Text>
+      {m.label ? (
+        <Text numberOfLines={1} style={s.muted}>
+          {m.label}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
   const preset = ([3, 6, 12, 24] as const).find(n => n * hour === span);
   return (
     <View testID="day-explorer" style={s.card}>
@@ -279,7 +338,7 @@ export function DayExplorer({
               view.setWindowHours(n === 24 ? 'full-day' : n);
               setManual(undefined);
               setFollow(true);
-              setSelected(undefined);
+              resetSelection();
               setMidnight(false);
             },
             !midnight && preset === n,
@@ -291,7 +350,7 @@ export function DayExplorer({
           () => {
             setManual(undefined);
             setFollow(true);
-            setSelected(undefined);
+            resetSelection();
             setMidnight(true);
           },
           midnight,
@@ -302,8 +361,12 @@ export function DayExplorer({
       </Text>
       <View style={row}>
         <Text style={[s.label, s.grow]}>
-          {follow && live ? tr('עכשיו', 'Now') : tr('בסמן', 'Cursor')} ·{' '}
-          {stamp(cursor)}
+          {prediction
+            ? tr('צפי Loop', 'Loop forecast')
+            : follow && live
+            ? tr('עכשיו', 'Now')
+            : tr('בסמן', 'Cursor')}{' '}
+          · {stamp(cursor)}
         </Text>
         {button(
           'settings',
@@ -372,13 +435,13 @@ export function DayExplorer({
       )}
       <View style={row}>
         {metric(
-          tr('סוכר', 'Glucose'),
+          prediction ? tr('צפי סוכר', 'Forecast') : tr('סוכר', 'Glucose'),
           bg?.y.toString(),
           'mg/dL',
-          bg ? glucoseColor(bg.y, thresholds) : ghost,
+          prediction ? ghost : bg ? glucoseColor(bg.y, thresholds) : ghost,
         )}
-        {metric('IOB', iob?.y.toFixed(2), 'U', purple)}
-        {metric('COB', cob?.y.toFixed(1), 'g', blue)}
+        {metric(prediction ? 'IOB ≈' : 'IOB', iob?.y.toFixed(2), 'U', purple)}
+        {metric(prediction ? 'COB ≈' : 'COB', cob?.y.toFixed(1), 'g', blue)}
       </View>
       <View style={row}>
         <Text style={[s.label, s.grow, {color: blue}]}>
@@ -390,6 +453,15 @@ export function DayExplorer({
         <Text style={[s.label, s.grow, s.low]}>{tr('נמוך', 'Low')}</Text>
         <Text style={[s.label, s.grow, s.high]}>{tr('גבוה', 'High')}</Text>
       </View>
+      <Text testID="explorer-basal" style={[s.label, {color: basalColor}]}>
+        {[
+          tr('בזאל', 'Basal'),
+          sourceLabel,
+          basal ? Number(basal.rate.toFixed(3)) + ' U/h' : '—',
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </Text>
       {combined && <Text style={s.muted}>IOB ━ U COB ┄ g</Text>}
       <View
         onLayout={event => {
@@ -403,6 +475,38 @@ export function DayExplorer({
           <Plot {...plot} />
         </Surface>
       </View>
+      {choices.length > 0 && (
+        <View style={s.panel}>
+          <View style={row}>
+            <Text style={[s.label, s.grow]}>
+              {choices.length} {tr('אירועים בקבוצה', 'grouped events')}
+            </Text>
+            {button('close-group', tr('סגירה', 'Close'), () => setCluster([]))}
+          </View>
+          <ScrollView horizontal testID="explorer-group">
+            {choices.map((m, i) =>
+              eventCard(m, visible.indexOf(m), 'explorer-choice-' + i),
+            )}
+          </ScrollView>
+        </View>
+      )}
+      {showFuture && canForecast && (
+        <View style={row}>
+          {prediction &&
+            button('forecast-back', tr('צפי קודם', 'Earlier'), () =>
+              stepForecast(-1),
+            )}
+          {button(
+            'forecast-next',
+            prediction
+              ? tr('צפי הבא', 'Later')
+              : tr('מעבר לצפי סוכר', 'Explore forecast'),
+            () => stepForecast(1),
+            false,
+            forecastIndex === preview.glucose.length - 1,
+          )}
+        </View>
+      )}
       {showFuture &&
         (preview.glucose.length > 0 ||
           preview.loads.some(points => points.length)) && (
@@ -455,9 +559,12 @@ export function DayExplorer({
         {button(
           'active',
           tr('מה עדיין פעיל?', 'Still active?') +
-            (context.markers.size ? ' (' + context.markers.size + ')' : ''),
+            (!prediction && context.markers.size
+              ? ' (' + context.markers.size + ')'
+              : ''),
           () => setActive(true),
           active,
+          !!prediction,
         )}
       </View>
       {active ? (
@@ -477,28 +584,7 @@ export function DayExplorer({
           ref={strip}
           showsHorizontalScrollIndicator={false}
           testID="explorer-cards">
-          {visible.map((m, i) => (
-            <Pressable
-              key={i}
-              accessibilityRole="button"
-              accessibilityState={{selected: index === i}}
-              testID={'explorer-card-' + i}
-              style={[s.event, index === i && s.eventSelected]}
-              onPress={() => select(events.indexOf(m))}>
-              <Text style={s.label}>
-                #{i + 1} · {clock(m.time)}
-              </Text>
-              <Text
-                style={[s.label, {color: m.kind === 'carb' ? blue : purple}]}>
-                {m.value + (m.kind === 'carb' ? ' g' : ' U')}
-              </Text>
-              {m.label ? (
-                <Text numberOfLines={1} style={s.muted}>
-                  {m.label}
-                </Text>
-              ) : null}
-            </Pressable>
-          ))}
+          {visible.map((m, i) => eventCard(m, i, 'explorer-card-' + i))}
         </ScrollView>
       ) : (
         <Text style={s.muted}>
@@ -513,7 +599,7 @@ export function DayExplorer({
             n + tr(' ש׳', 'h'),
             () => {
               setHistory(n * hour);
-              setSelected(undefined);
+              resetSelection();
               if (manual) {
                 change(frame(end, span, limit, n * hour, cursor));
               }

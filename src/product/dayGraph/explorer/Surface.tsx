@@ -2,7 +2,8 @@ import React, {useRef} from 'react';
 import {View, type GestureResponderEvent, Platform} from 'react-native';
 import type {ChartTouchEvent} from '../../../components/charts/interaction/chartTouch.types';
 import {ChartTouchSurface} from '../../../components/charts/interaction/ChartTouchSurface';
-import {historyWidth} from './outlook';
+import {plotHeight} from './layout';
+import {futureWidth, horizon, historyWidth} from './outlook';
 import {clamp, frame, hour, unscale, scrub, type WindowState} from './timeline';
 interface Props {
   children: React.ReactNode;
@@ -14,6 +15,7 @@ interface Props {
   lens: boolean;
   rail?: boolean;
   showFuture: boolean;
+  canForecast?: boolean;
   onChange: (state: WindowState) => void;
   onTap: (time: number, x: number, y: number) => void;
 }
@@ -37,6 +39,7 @@ export function Surface({
   lens,
   rail,
   showFuture,
+  canForecast,
   onChange,
   onTap,
 }: Props) {
@@ -58,7 +61,7 @@ export function Surface({
     const y =
       (bounds
         ? ((pt as {clientY?: number}).clientY ?? pt.pageY ?? 0) - bounds.top
-        : pt.locationY ?? 0) * (rail ? ratio : 334 / height);
+        : pt.locationY ?? 0) * (rail ? ratio : plotHeight / height);
     return {
       x,
       y,
@@ -146,10 +149,28 @@ export function Surface({
         frame(right, span, limit, history, right >= limit ? limit : undefined),
       );
     } else {
+      const boundary = 32 + d.plotWidth;
+      const speed = span / (d.plotWidth * (lens ? 2.6 : 1));
+      const direct = d.plotWidth === historyWidth(true) && d.x >= boundary - 5;
+      const pastCursor = Math.min(limit, d.window.cursor);
+      const travel =
+        -dx + (Math.max(0, d.window.cursor - limit) * futureWidth) / horizon;
+      const overrun = travel - (limit - pastCursor) / speed;
+      if (canForecast && (direct || overrun > 0)) {
+        const offset = direct ? x - boundary : overrun;
+        const cursor =
+          offset >= 0
+            ? limit + Math.min(1, offset / futureWidth) * horizon
+            : limit -
+              span +
+              span * unscale(clamp((x - 32) / d.plotWidth, 0, 1), lens);
+        onChange({end: limit, span, cursor});
+        return;
+      }
       onChange(
         scrub(
-          d.window,
-          (-dx * span) / (d.plotWidth * (lens ? 2.6 : 1)),
+          {...d.window, cursor: pastCursor},
+          travel * speed,
           limit,
           history,
         ),

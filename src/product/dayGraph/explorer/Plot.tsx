@@ -1,3 +1,5 @@
+import {BasalLane} from './BasalLane';
+import {plotHeight, plotBottom, type markerGroups} from './layout';
 import React from 'react';
 import Svg, {Circle, Line, Path, Rect, Text as Label} from 'react-native-svg';
 import {historyWidth, horizon, type outlook} from './outlook';
@@ -137,11 +139,11 @@ interface Props {
   lens: boolean;
   compare: boolean;
   combined: boolean;
-  markers: Marker[];
+  groups: ReturnType<typeof markerGroups>;
   related: ReadonlySet<Marker> | undefined;
   selectedMarker: Marker | undefined;
 }
-export const plotBottom = (combined: boolean) => (combined ? 174 : 124);
+
 export function Plot({
   width,
   height,
@@ -152,7 +154,7 @@ export function Plot({
   lens,
   compare,
   combined,
-  markers,
+  groups,
   related,
   selectedMarker,
   showFuture,
@@ -204,13 +206,14 @@ export function Plot({
     1.55,
     Math.min(3.5, ((range * (hour / 12)) / span) * 0.36),
   );
-  const cursorGlucose = at(bg, cursor);
+  const cursorGlucose =
+    cursor > end ? preview.glucose.find(p => p.x === cursor) : at(bg, cursor);
   return (
     <Svg
       width={width}
       height={height}
       preserveAspectRatio="none"
-      viewBox="0 0 360 334">
+      viewBox={`0 0 360 ${plotHeight}`}>
       <Rect
         x={32}
         width={304}
@@ -223,7 +226,7 @@ export function Plot({
           x={right}
           y={0}
           width={336 - right}
-          height={304}
+          height={359}
           fill="#c1b2ff"
           opacity={0.095}
         />
@@ -233,17 +236,17 @@ export function Plot({
           x={32 + range * 0.24}
           width={range * 0.52}
           y={0}
-          height={304}
+          height={359}
           fill={ghost}
           opacity={0.09}
         />
       )}
       {ticks.map(t => (
         <React.Fragment key={t}>
-          <Line x1={x(t)} x2={x(t)} y1={5} y2={304} stroke="#354459" />
+          <Line x1={x(t)} x2={x(t)} y1={5} y2={359} stroke="#354459" />
           <Label
             x={x(t)}
-            y={325}
+            y={380}
             fill={muted}
             textAnchor="middle"
             fontSize={12}>
@@ -275,54 +278,10 @@ export function Plot({
       {dots(bg, x, y, () => '#132233', radius * 1.12)}
       {dots(bg, x, y, v => glucoseColor(v, r), radius)}
       {showFuture && projection(preview.glucose, at(bg, end), x, y, '#c1b2ff')}
-      {markers.map((m, i) => {
-        const cy = bottom + (m.kind === 'carb' ? 11 : 27),
-          c = m.kind === 'carb' ? blue : purple;
-        const highlighted = related?.has(m) ?? selectedMarker === m;
-        const alpha = related && !highlighted ? 0.32 : 1;
-        const crowded = markers.some(
-          n =>
-            n !== m &&
-            n.kind === m.kind &&
-            Math.abs(x(n.time) - x(m.time)) < 16,
-        );
-        return (
-          <React.Fragment key={i}>
-            {highlighted && (
-              <Circle
-                testID={'explorer-highlight-' + i}
-                cx={x(m.time)}
-                cy={cy}
-                r={crowded ? 5.5 : 9.8}
-                fill="none"
-                stroke="#ffffff"
-                strokeWidth={1.3}
-              />
-            )}
-            <Circle
-              cx={x(m.time)}
-              cy={cy}
-              r={crowded ? 3.5 : 8}
-              fill={c}
-              opacity={alpha}
-            />
-            {!crowded && (
-              <Label
-                x={x(m.time)}
-                y={cy + 4}
-                fontSize={11}
-                fill="#091427"
-                textAnchor="middle">
-                {i + 1}
-              </Label>
-            )}
-          </React.Fragment>
-        );
-      })}
       {[data.iobPoints, data.cobPoints].map((series, i) => {
         const pts = series.filter(inside),
           color = i ? blue : purple;
-        const base = combined || i ? 303 : 226,
+        const base = combined || i ? 319 : 242,
           laneHeight = combined ? 88 : 64;
         const hi = Math.max(
           i ? 50 : 5,
@@ -331,7 +290,10 @@ export function Plot({
         const lo = Math.min(0, Math.floor(Math.min(...pts.map(p => p.y))));
         const project = (v: number) =>
           base - ((v - lo) * laneHeight) / (hi - lo);
-        const p = at(pts, cursor);
+        const p =
+          cursor > end
+            ? preview.loads[i]?.find(v => v.x === cursor)
+            : at(pts, cursor);
         const bars = pts
           .map(
             a =>
@@ -407,13 +369,58 @@ export function Plot({
           </React.Fragment>
         );
       })}
-      <Line x1={cx} x2={cx} y1={2} y2={307} stroke="white" strokeWidth={1.25} />
+      <BasalLane
+        segments={data.basal}
+        start={start}
+        end={end}
+        cursor={cursor}
+        x={x}
+      />
+      <Line x1={cx} x2={cx} y1={2} y2={362} stroke="white" strokeWidth={1.25} />
+      {groups.map(({x: mx, y: cy, items, first}) => {
+        const c = items[0]!.kind === 'carb' ? blue : purple;
+        const highlighted = items.some(
+          m => related?.has(m) ?? selectedMarker === m,
+        );
+        const alpha = related && !highlighted ? 0.38 : 1;
+        const count = items.length;
+        const w = count > 1 || first >= 99 ? 32 : 20;
+        return (
+          <React.Fragment key={first}>
+            <Rect
+              testID={
+                highlighted
+                  ? 'explorer-highlight-' + first
+                  : 'explorer-marker-' + first
+              }
+              x={mx - w / 2}
+              y={cy - 10}
+              width={w}
+              height={20}
+              rx={10}
+              fill={c}
+              opacity={alpha}
+              stroke={highlighted ? 'white' : '#112138'}
+              strokeWidth={highlighted ? 2 : 1}
+            />
+            <Label
+              x={mx}
+              y={cy + 4}
+              fontSize={count >= 100 ? 10 : 12}
+              fontWeight="bold"
+              fill="#091427"
+              textAnchor="middle">
+              {count > 1 ? '×' + count : first + 1}
+            </Label>
+          </React.Fragment>
+        );
+      })}
       {cursorGlucose && (
         <Circle
           cx={cx}
           cy={y(cursorGlucose.y)}
           r={5}
-          fill={glucoseColor(cursorGlucose.y, r)}
+          fill={cursor > end ? ghost : glucoseColor(cursorGlucose.y, r)}
           stroke="white"
         />
       )}

@@ -1,3 +1,7 @@
+import {
+  buildBasalDeliveryTimeline,
+  type BasalDeliverySegment,
+} from '../../../utils/insulin.utils/basalDeliveryTimeline';
 import type {DayGraphModel} from '../../../modules/dayGraph';
 import type {TrendsRangeThresholds} from '../../../modules/trends';
 import {
@@ -66,10 +70,25 @@ export type Marker = {
   label: string;
 };
 export function timeline(days: DayGraphModel[], limit: number) {
+  const basal: BasalDeliverySegment[] = [];
   const markers: Marker[] = [];
   const glucose: LoadPoint[] = [];
   const loads = days.flatMap(day => {
     const data = buildDayGraphChartPresentation(day);
+    if (data.availability.basal) {
+      const segments = buildBasalDeliveryTimeline({
+        basalProfile: data.basalProfileData,
+        insulinData: data.insulinData,
+        startDate: data.xDomain[0],
+        endDate: new Date(Math.min(limit + 1, day.period.dayEndMs)),
+      });
+      basal.push(
+        ...segments.filter(
+          segment =>
+            segment.source !== 'scheduled' || data.basalProfileData.length > 0,
+        ),
+      );
+    }
     for (const item of data.foodItems) {
       markers.push({
         time: item.timestamp,
@@ -99,6 +118,7 @@ export function timeline(days: DayGraphModel[], limit: number) {
     }));
   });
   return {
+    basal: basal.sort((a, b) => a.startMs - b.startMs),
     markers: markers
       .filter(m => m.time <= limit)
       .sort((a, b) => a.time - b.time),

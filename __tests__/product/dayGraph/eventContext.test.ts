@@ -19,6 +19,7 @@ const bolus = (minutes: number): Marker => ({
   value: 1,
 });
 const data: Series = {
+  basal: [],
   glucose: [],
   markers: [
     bolus(380),
