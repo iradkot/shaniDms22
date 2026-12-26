@@ -7,6 +7,9 @@ import {DayGraphCalendarModal} from 'app/product/dayGraph/DayGraphCalendarModal'
 import type {DayGraphPeriod} from 'app/modules/dayGraph';
 import {withTheme} from '../../mocks/withTheme';
 
+jest.mock('app/product/dayGraph/explorer/DayExplorer', () => ({
+  DayExplorer: () => null,
+}));
 jest.mock('app/product/dayGraph/RichDayGraphChart', () => ({
   RichDayGraphChart: () => null,
 }));

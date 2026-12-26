@@ -165,6 +165,7 @@ const ViewportPreview = () => {
             renderHub={() => <Text>{locale === 'he' ? 'מרכז' : 'Hub'}</Text>}
             renderDestination={() => preferencesReady ? (
               <DayGraphModuleView
+                initialChart={query.get('chart') === 'classic' ? 'classic' : 'explorer'}
                 locale={locale}
                 dataSource={dataSource}
                 initialFocus={{kind: 'day', dayStartMs: DAY_START_MS}}

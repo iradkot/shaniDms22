@@ -45,6 +45,7 @@ const MIN_MOVE_PX = 0.5;
 export function createNativeChartTouchGesture(
   scrollGesture: NativeGesture,
   getCallbacks: () => ChartTouchCallbacks,
+  observePinch = false,
 ) {
   const contact = makeMutable<NativeContact>({
     active: false,
@@ -127,7 +128,7 @@ export function createNativeChartTouchGesture(
     if (
       pending &&
       x !== undefined &&
-      Math.abs(x - current.sentX) >= MIN_MOVE_PX
+      (pending.numberOfTouches === 2 || Math.abs(x - current.sentX) >= MIN_MOVE_PX)
     ) {
       contact.value = {...current, pendingMove: null, sentX: x};
       runOnJS(deliverMove)(contactSequence, pending);
@@ -143,7 +144,7 @@ export function createNativeChartTouchGesture(
     .onTouchesDown((event, manager) => {
       'worklet';
       const current = contact.value;
-      if (event.numberOfTouches !== 1) {
+      if (event.numberOfTouches !== 1 && !(observePinch && event.numberOfTouches === 2)) {
         contact.value = {...current, active: false};
         if (current.active) {
           runOnJS(deliver)('cancel', current.sequence, event);
@@ -167,7 +168,7 @@ export function createNativeChartTouchGesture(
       if (!current.active) {
         return;
       }
-      if (event.numberOfTouches !== 1) {
+      if (event.numberOfTouches !== 1 && !(observePinch && event.numberOfTouches === 2)) {
         contact.value = {...current, active: false};
         runOnJS(deliver)('cancel', current.sequence, event);
         manager.fail();
@@ -177,7 +178,7 @@ export function createNativeChartTouchGesture(
       if (x === undefined) {return;}
       if (current.moveInFlight) {
         contact.value = {...current, pendingMove: event};
-      } else if (Math.abs(x - current.sentX) >= MIN_MOVE_PX) {
+      } else if (event.numberOfTouches === 2 || Math.abs(x - current.sentX) >= MIN_MOVE_PX) {
         contact.value = {...current, moveInFlight: true, sentX: x};
         runOnJS(deliverMove)(current.sequence, event);
       }

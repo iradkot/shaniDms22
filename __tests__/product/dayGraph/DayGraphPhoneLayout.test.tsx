@@ -75,6 +75,7 @@ describe('Day Graph first native phone layout', () => {
         withTheme(
           <Profiler id="page" onRender={onRender}>
             <DayGraphModuleView
+              initialChart="classic"
               locale="he"
               dataSource={{loadDayGraph: load}}
               now={now}
@@ -161,6 +162,7 @@ describe('Day Graph first native phone layout', () => {
       tree = renderer.create(
         withTheme(
           <DayGraphModuleView
+            initialChart="classic"
             locale="en"
             dataSource={{loadDayGraph: load}}
             now={now}
@@ -205,6 +207,7 @@ describe('Day Graph first native phone layout', () => {
       tree = renderer.create(
         withTheme(
           <DayGraphModuleView
+            initialChart="classic"
             locale="en"
             dataSource={{loadDayGraph: async period => snapshot(period)}}
             now={now}

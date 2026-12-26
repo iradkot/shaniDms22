@@ -7,7 +7,7 @@ import type {ChartTouchCallbacks, ChartTouchSurfaceProps} from './chartTouch.typ
 
 export const ChartTouchSurface = forwardRef<View, ChartTouchSurfaceProps>(
   function ChartTouchSurface(
-    {onTouchStart, onTouchMove, onTouchEnd, onTouchCancel, ...props},
+    {observePinch, onTouchStart, onTouchMove, onTouchEnd, onTouchCancel, ...props},
     ref,
   ) {
     const scrollGesture = useContext(ChartScrollContext);
@@ -16,9 +16,9 @@ export const ChartTouchSurface = forwardRef<View, ChartTouchSurfaceProps>(
     const observer = useMemo(
       () =>
         scrollGesture
-          ? createNativeChartTouchGesture(scrollGesture, () => callbacks.current)
+          ? createNativeChartTouchGesture(scrollGesture, () => callbacks.current,observePinch)
           : null,
-      [scrollGesture],
+      [scrollGesture,observePinch],
     );
     useEffect(() => {
       observer?.resume();

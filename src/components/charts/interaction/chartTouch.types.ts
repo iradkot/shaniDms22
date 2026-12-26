@@ -29,4 +29,4 @@ export type ChartTouchSurfaceProps = Omit<
   ViewProps,
   keyof ChartTouchCallbacks
 > &
-  ChartTouchCallbacks;
+  ChartTouchCallbacks & {observePinch?: boolean};
