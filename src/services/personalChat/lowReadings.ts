@@ -9,7 +9,7 @@ import {AGP_COMPARISON_WINDOWS} from '../agpComparisonIntelligence/comparisonWin
 import type {treatmentFacts} from './dataSummary';
 
 // Bound the log context for display. This is not an insulin action window.
-const lookbackMinutes = 180;
+export const lookbackMinutes = 180;
 const maxExamples = 8;
 
 /** Input readings are the ordered, validated samples from this day's hours.

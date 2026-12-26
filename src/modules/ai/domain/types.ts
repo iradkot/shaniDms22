@@ -94,6 +94,7 @@ export interface ChatFollowUp {
     | 'meal'
     | 'activity'
     | 'verification'
+    | 'profileChange'
   )[];
 }
 

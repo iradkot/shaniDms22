@@ -15,7 +15,7 @@ const advice =
 const changeQuestion =
   /(?:מה|איך|שווה|האם) (?:כדאי |אפשר |לי |אני צריך ){0,2}(?:לשנות|לשפר|לעשות)|\b(?:should|can|could) I (?:change|improve|adjust|do)\b/i;
 const diabetes =
-  /סוכר|גלוקוז|אינסולין|זמן בטווח|היפו|בזאל|בולוס|תוכ?נית ה?טיפול|הגדרות ה?לופ|נתונים שלי|\b(?:glucose|blood sugar|insulin|basal|bolus|lows|highs|cgm|tir|time in range|loop settings|my data)\b/i;
+  /סוכר|גלוקוז|אינסולין|זמן בטווח|היפו|בזאל|בולוס|תוכ?נית ה?טיפול|(?:הגדרות (?:תוכ?נית )?|תוכ?נית )(?:של )?ה?(?:לופ|loop)|נתונים שלי|\b(?:glucose|blood sugar|insulin|basal|bolus|lows|highs|cgm|tir|time in range|loop settings|my data)\b/i;
 const personal =
   /שלי|אצלי|על סמך|לפי ה?נתוני|שווה לי|\b(?:my|mine|I|based on)\b/i;
 const followUp =

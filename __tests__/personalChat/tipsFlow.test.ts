@@ -382,3 +382,43 @@ it.each(['בלי בדיקה נוספת', 'יש לי היפו עכשיו'])(
     expect(chat.mock.calls.map(call => call[2]?.phase)).toEqual(['chat']);
   },
 );
+
+it('anchors a colloquial Loop request to the chart and preserves a post-period default profile change', async () => {
+  const {input, chat, payload} = fixture(
+    'הייתי מתמקד בין 18:00 ל־22:00. זה נושא לצוות המטפל.',
+  );
+  const content =
+    'תעבור על ההגדרות תכנית של הלופ שלי ותגיד לי מה לדעתך שווה לי לשנות?';
+  chat.mockResolvedValueOnce(
+    JSON.stringify({reads: [{kind: 'review', days: 7}]}),
+  );
+  const result = await runPersonalChat({
+    ...input,
+    messages: [{role: 'user', content}],
+    tools: {
+      ...input.tools,
+      insights: {
+        description: 'profile',
+        read: async () => ({
+          source: 'Nightscout default profile records',
+          changes: [{effectiveFrom: '2026-12-15T10:00:00', field: 'basal'}],
+        }),
+      },
+    },
+  });
+  expect(result.followUp?.questions).toEqual([
+    'profileChange',
+    'meal',
+    'activity',
+  ]);
+  expect(result.followUp?.hours).toEqual(result.comparison?.window?.hours);
+  expect(result.answer).toContain('22:00 ל־24:00');
+  expect(result.answer).toContain('אחרי תקופת ההשוואה');
+  expect(result.answer).not.toMatch(/18:00|צוות/);
+  expect(payload(1).focus.priorLogs).toEqual({
+    assessed: 3,
+    bolus: 3,
+    carbs: 0,
+    both: 0,
+  });
+});

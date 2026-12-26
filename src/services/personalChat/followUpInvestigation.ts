@@ -48,6 +48,8 @@ export function followUpInstructions(
   return [
     'This is the reply to the in-app questions. Address what changed in the interpretation based on the answers, or why it remains uncertain. Prioritize any current safety concern in the extra text. No new questions, parallel offers, repeated summary or settings recommendations.',
     'Use only new observations for measurements in the original period and followUp.hours. If unavailable, explicitly say what cannot be checked. Distinguish the person’s recollection from the logs. Never generalize an answer to specific dates or assume all days matched.',
+    answers.profileChange &&
+      'Use the reply about whether the profile was active. A sync alone cannot establish a settings change. Never attribute earlier readings to a later change.',
     answers.meal &&
       'Compare the reported eating pattern with the timing of logged carbs and bolus starts before the selected readings. A log does not verify eating time or amount.',
     answers.activity &&

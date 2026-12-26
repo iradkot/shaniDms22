@@ -17,6 +17,7 @@ import {
 } from './followUpInvestigation';
 import {modelCheck, type ModelUse} from './modelChecks';
 import {isLowReply} from './lowFollowUp';
+import {profilePeriod, type ReviewPeriod} from './reviewFacts';
 import {planPersonalTips} from './tipsPlan';
 import {buildTipsGuidance, TIPS_INSTRUCTIONS} from './tipsGuidance';
 import {
@@ -216,6 +217,7 @@ export async function runPersonalChat(input: ChatInput) {
   let comparison: AiConversationMessage['comparison'];
   let comparisonReads = 0;
   let budget = 64000;
+  let reviewPeriod: ReviewPeriod = {};
   let profileAllowed: boolean | undefined;
   const collect = async (
     reads: ReturnType<typeof expandReview>,
@@ -251,7 +253,14 @@ export async function runPersonalChat(input: ChatInput) {
                 ? 'משווה את אותן שעות בשתי התקופות…'
                 : 'Comparing the same hours across periods…',
             );
-            result = await tools.data?.(read, signal);
+            result =
+              tips || review
+                ? await tools.data?.(read, signal, {
+                    allowProfileEstimates: false,
+                    focusLowReadings: false,
+                    reviewPeriod,
+                  })
+                : await tools.data?.(read, signal);
             break;
           case 'summary':
           case 'events':
@@ -333,6 +342,9 @@ export async function runPersonalChat(input: ChatInput) {
         );
       } else {
         budget -= size;
+        if (read.kind === 'insight' && read.name === 'profile') {
+          reviewPeriod = profilePeriod(result);
+        }
         observations.push({read, label, result});
         if (!followUp && read.kind === 'compare' && comparisonReads === 1) {
           comparison = chatComparison(read, result);
@@ -385,23 +397,30 @@ export async function runPersonalChat(input: ChatInput) {
       context.push(he ? 'לא בוצע חיפוש ברשת' : 'No web search performed');
     }
   }
-  await collect(expandReview(tips ? tipReads : plan.reads, now).slice(0, 4));
+  const resolved = expandReview(tips ? tipReads : plan.reads, now).slice(0, 4);
+  await collect(resolved);
   if (examples.length) {
     await collect(examples, true);
   }
+  // Use the resolved comparison even if a natural-language variation missed
+  // the local tips matcher and the planner selected a review directly.
+  const comparisonRead = resolved.find(r => r.kind === 'compare');
   const guidance =
-    tips &&
-    buildTipsGuidance({
-      ...tips,
-      now,
-      observations,
-      he,
-      userContext: [
-        question,
-        ...planInput.recentQuestions.map(q => q.content),
-        input.patientContext,
-      ].join(' '),
-    });
+    (tips || (review && profileAllowed !== false)) &&
+    comparisonRead?.kind === 'compare'
+      ? buildTipsGuidance({
+          startDate: comparisonRead.startDate,
+          endDate: comparisonRead.endDate,
+          now,
+          observations,
+          he,
+          userContext: [
+            question,
+            ...planInput.recentQuestions.map(q => q.content),
+            input.patientContext,
+          ].join(' '),
+        })
+      : undefined;
   const detailed = wantsDetail(followUp?.extra ?? question);
   const writer = [
     ADVISORY_RULES,
@@ -412,7 +431,7 @@ export async function runPersonalChat(input: ChatInput) {
     DIALOGUE_INSTRUCTIONS,
     'Even if explicitly asked, you cannot save a memory. If asked how to remember, explain that the user can confirm a suggested note if shown or manage notes in the chat menu.',
     REVIEW_INSTRUCTIONS,
-    tips ? TIPS_INSTRUCTIONS : '',
+    tips || guidance ? TIPS_INSTRUCTIONS : '',
     followUp ? followUpInstructions(followUp.answers) : '',
     comparison
       ? 'A verified comparison will appear inline. It shows dates and full-day percentages for below 70, below 54 and time in the personal target. Describe one relevant difference in words. Avoid duplicating the chart or confusing a full day with a time band.'
@@ -548,6 +567,10 @@ export async function runPersonalChat(input: ChatInput) {
     answer = separateLongParagraphs(answer);
     assertRecommendationOutputSafe(answer);
   }
+  if (guidance?.supplement) {
+    answer += '\n\n' + guidance.supplement;
+    assertRecommendationOutputSafe(answer);
+  }
   if (!context.length) {
     context.push(
       he
@@ -573,6 +596,9 @@ export async function runPersonalChat(input: ChatInput) {
     (searchModel?.id !== answerModel?.id || searchModel?.fallback)
   ) {
     context.push(searchCheck);
+  }
+  if (guidance?.evidence) {
+    context.push(guidance.evidence);
   }
   const checks = sanitizeChatChecks(context);
   return {

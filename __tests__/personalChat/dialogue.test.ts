@@ -165,7 +165,7 @@ it('inspects at most two in-range days with recurring lows before composing a re
     const {input, data, phases, payload} = fixture(
       'בדוק את התוכנית שלי',
       {reads: [{kind: 'review', days: 7}]},
-      'בדקתי גם שני ערבים מתוך השבוע.',
+      'בין 22:00 ל־24:00 נמדד סוכר מתחת ל־70 בארבעה ימים.',
     );
     const compare = createChatComparison(
       {
@@ -205,6 +205,8 @@ it('inspects at most two in-range days with recurring lows before composing a re
       {kind: 'events', startDate: '2026-12-13', endDate: '2026-12-13'},
     ]);
     expect(payload(1).observations).toHaveLength(4);
+    expect(out.followUp?.hours).toEqual('22:00–24:00');
+    expect(payload(1).focus.hours).toBe(out.comparison?.window?.hours);
     expect(phases()).toEqual(['plan', 'investigation']);
     expect(out.checks.filter(line => line.includes('בדיקת המשך'))).toHaveLength(
       2,

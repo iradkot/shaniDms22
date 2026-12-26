@@ -10,6 +10,7 @@ const topics: readonly Topic[] = [
   'meal',
   'activity',
   'verification',
+  'profileChange',
 ];
 const validDate = (v: unknown): v is string =>
   typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && +parseISO(v) > 0;
@@ -48,6 +49,8 @@ export function sanitizeFollowUp(value: unknown): ChatFollowUp | undefined {
 const declined =
   /(?:בלי|ללא) שאלות|אל תשאל|לא (?:רוצה|מעוניי?(?:ן|נת)) (?:לענות|שאלות)|לא זוכר|אין לי מה להוסיף|\b(?:no (?:more |follow[- ]?up )?questions|prefer not to answer|(?:do not|don['’]t) (?:ask|remember|want to answer))\b/i;
 const answered: Record<Topic, RegExp> = {
+  profileChange:
+    /שיניתי|עדכנתי|רק סנכרון|שינוי בפועל|changed my settings|sync only|changed in Loop/i,
   awareness:
     /הרגשתי|מרגיש[ה]? (?:את ה)?(?:יריד|היפו)|תסמינ|רק חלק מהן|\b(?:feel|felt|symptoms?|only some)\b/i,
   meal: /אכלתי|דילגתי על (?:האוכל|ה?ארוחה)|הארוחה (?:התעכבה|איחרה)|אכלת כרגיל|אוכל(?:ת)? (?:פחות|כרגיל|מאוחר)|\b(?:ate|skipped (?:a )?(?:meal|lunch|dinner|breakfast)|did(?:n['’]t| not) eat|eat as usual|delayed (?:my |a )?meal)\b/i,
@@ -64,23 +67,27 @@ export function buildChatFollowUp({
   endDate,
   hours,
   hasPriorLog,
+  profileChange,
   userContext,
 }: Omit<ChatFollowUp, 'questions'> & {
   hasPriorLog: boolean;
+  profileChange?: boolean;
   userContext: string;
 }): ChatFollowUp | undefined {
   if (declined.test(userContext)) {
     return;
   }
   const candidates: Topic[] = [
-    'awareness',
+    profileChange ? 'profileChange' : 'awareness',
     hasPriorLog ? 'meal' : 'verification',
     'activity',
   ];
   if (hasPriorLog && answered.awareness.test(userContext)) {
     candidates.push('verification');
   }
-  const questions = candidates.filter(id => !answered[id].test(userContext));
+  const questions = candidates
+    .filter(id => !answered[id].test(userContext))
+    .slice(0, 3);
   return sanitizeFollowUp({startDate, endDate, hours, questions});
 }
 
@@ -89,6 +96,14 @@ export function followUpPrompts(value: ChatFollowUp, locale: string) {
   const awareness = lowFollowUp[he ? 'he' : 'en'];
   const overnight = value.hours === '00:00–06:00';
   const copy = {
+    profileChange: {
+      question: he
+        ? 'השינוי האחרון בפרופיל נכנס לתוקף גם ב־Loop?'
+        : 'Did the latest recorded profile change take effect in Loop?',
+      choices: he
+        ? ['כן, שיניתי', 'רק סנכרון', 'לא בטוח/ה']
+        : ['Changed in Loop', 'Sync only', 'Not sure'],
+    },
     awareness: {question: awareness.question, choices: awareness.replies},
     meal: {
       question: he

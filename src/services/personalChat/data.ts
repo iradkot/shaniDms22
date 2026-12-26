@@ -18,6 +18,7 @@ import {
   yieldForNavigation,
 } from '../insulin/loadDailyInsulinComparison';
 import {summarizeInsulinWindow} from '../insulin/summarizeInsulinWindow';
+import type {ReviewPeriod} from './reviewFacts';
 import {createChatComparison} from './dataComparison';
 import {chatDay, chatPeriod, treatmentFacts} from './dataSummary';
 
@@ -35,6 +36,7 @@ export type ChatData = (
     allowProfileEstimates: boolean;
     focusLowReadings: boolean;
     eventHours?: string;
+    reviewPeriod?: ReviewPeriod;
   },
 ) => Promise<unknown>;
 
@@ -109,7 +111,11 @@ export const createChatData =
     const endMs = Math.min(moveLocalDay(lastDay, 1), asOfMs);
     const comparison =
       request.kind === 'compare'
-        ? createChatComparison({startMs, endMs}, ports.thresholds)
+        ? createChatComparison(
+            {startMs, endMs},
+            ports.thresholds,
+            options?.reviewPeriod,
+          )
         : undefined;
     const assertActive = () => {
       assertDailyReadActive(signal);

@@ -1,12 +1,14 @@
 import {differenceInCalendarDays, format, parseISO} from 'date-fns';
 import {finiteNumber, isRecord} from '../../modules/shared/values';
 import {buildChatFollowUp} from './followUp';
+import {changeLine, referenceGap} from './reviewFacts';
 import {selectLowWindow} from './review';
 
 export const TIPS_INSTRUCTIONS = [
   'Personal history tips: give a concrete next step tied to the strongest measured pattern, the matched comparison where supported and what could change the interpretation. Do the available analysis yourself. No generic checklist, invitation to investigate, or instructions to open a timeline.',
   'Start with the main pattern or change, never a routine referral. When available, use focus hours, number of days (never count episodes) and one example. Omit unrelated carb totals and bolus counts. Never infer or prescribe a setting. Treat past CGM samples as historical. For recurrent readings below 54, briefly note the importance of prompt plan review if confirmed. No bold warning or arbitrary deadline based only on historical samples. If there is evidence of current danger or a severe event, prioritize safety. Never assume safety from missing data.',
   'A lowReadings example is a measurement, not onset. A prior bolus start or carb entry is a same-day log within three hours, not proof of delivery, intake, active insulin or cause. Never claim no event from missing records. Specify the timing of one real example. Identify partial basal records if relevant.',
+  'When focus is present, use ONLY the selected hours as your primary window. Include the exact start and end clock strings. Rank supported explanations by the available evidence, giving a counterexample or a missing piece that would distinguish them. Never assign causal probabilities. Use priorLogs counts from adequately covered days with a complete same-day three-hour lookback before the first low sample in the window. Missing entries are unknown. The app appends profile timing and population reference gaps separately. Do not repeat those. Avoid canned referrals and preserve urgent safety guidance.',
   'When focus is supplied, finish with the finding. The app handles any follow-up questions separately. Do not include questions or offers in the answer. In Hebrew express ranges with the words מ־ and עד using only supplied values.',
 ].join('\n');
 
@@ -168,15 +170,36 @@ export function buildTipsGuidance(input: TipsInput) {
   // The count is for the whole period. It cannot diagnose an emergency
   // now, nor tell us whether the sensor readings were confirmed.
   const repeatedVeryLowReadings = recent && below54 >= 2;
+  const profile = selected.window.profileComparison;
+  const supplement = [
+    changeLine(profile, endDate, he),
+    referenceGap(all?.current, span, he, userContext),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  const priorLogs = row(selected.window.priorLogs);
+  const {assessed, bolus, carbs} = priorLogs;
+  const evidence =
+    typeof assessed === 'number' &&
+    assessed >= 2 &&
+    typeof bolus === 'number' &&
+    typeof carbs === 'number'
+      ? he
+        ? `ב־${assessed} ימים שנבדקו, בשלוש השעות לפני המדידה הנמוכה הראשונה בחלון נרשם בולוס ב־${bolus} ימים ופחמימות ב־${carbs}.`
+        : `In the three hours before the first low sample in this window, ${bolus} of ${assessed} assessed days had a bolus log and ${carbs} had a carb entry.`
+      : undefined;
   const followUp = buildChatFollowUp({
     startDate,
     endDate,
     hours,
-    hasPriorLog: !!event,
+    hasPriorLog:
+      !!event || Number(priorLogs.bolus) > 0 || Number(priorLogs.carbs) > 0,
+    profileChange: !!row(profile).change,
     userContext,
   });
   const focus = {
     hours,
+    priorLogs,
     daysBelow70: days,
     percentBelow70: selected.percent,
     previousPercentBelow70: before,
@@ -232,8 +255,8 @@ export function buildTipsGuidance(input: TipsInput) {
     : '';
   const review = repeatedVeryLowReadings
     ? he
-      ? 'אם אומתו, חשוב לבחון בהקדם את התוכנית עם הצוות.'
-      : 'If confirmed, review the plan promptly with your diabetes team.'
+      ? 'אם אומתו, חשוב לבחון בהקדם את התוכנית.'
+      : 'If confirmed, review the plan promptly.'
     : '';
   const limit = partial
     ? he
@@ -244,7 +267,7 @@ export function buildTipsGuidance(input: TipsInput) {
     : 'These records cannot show the cause.';
   const localAnswer = [
     title,
-    [finding, sequence, limit]
+    [finding, evidence, sequence, limit]
       .filter(Boolean)
       .map(line => '• ' + line)
       .join('\n'),
@@ -253,7 +276,20 @@ export function buildTipsGuidance(input: TipsInput) {
     .filter(Boolean)
     .join('\n\n');
   const needsRewrite = (answer: string) =>
-    (hours !== '00:00–24:00' && !answer.includes(hours.slice(0, 5))) ||
+    (hours !== '00:00–24:00' &&
+      (!answer.includes(hours.slice(0, 5)) ||
+        !answer.includes(hours.slice(-5)) ||
+        rows(compare.windows).some(
+          w =>
+            typeof w.localHours === 'string' &&
+            w.localHours !== hours &&
+            w.localHours !== '00:00–24:00' &&
+            answer.includes(w.localHours.slice(0, 5)) &&
+            answer.includes(w.localHours.slice(-5)),
+        ))) ||
+    /זה נושא לצוות|רק הצוות המטפל|that.s (?:up to|for) (?:your|the) (?:team|doctor)/i.test(
+      answer,
+    ) ||
     !/70|%/.test(answer) ||
     (below54 > 0 && !answer.includes('54')) ||
     // Do not require a same-day deadline or give it emphasis when the
@@ -270,5 +306,5 @@ export function buildTipsGuidance(input: TipsInput) {
         (!answer.includes(event.time) &&
           !answer.includes(String(event.minutes))))) ||
     /[?؟]/.test(answer);
-  return {focus, followUp, localAnswer, needsRewrite};
+  return {focus, followUp, localAnswer, needsRewrite, supplement, evidence};
 }

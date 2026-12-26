@@ -16,6 +16,8 @@ import {
   type TrendsRangeThresholds,
 } from '../../modules/trends';
 import {AGP_COMPARISON_WINDOWS} from '../agpComparisonIntelligence/comparisonWindows';
+import {aroundChange, type ReviewPeriod} from './reviewFacts';
+import {lookbackMinutes} from './lowReadings';
 import type {treatmentFacts} from './dataSummary';
 
 const metrics = [
@@ -59,13 +61,20 @@ function addWindow(
   samples: readonly TrendsGlucoseSample[],
   events: ReturnType<typeof treatmentFacts> | undefined,
   thresholds: TrendsRangeThresholds,
+  review?: {
+    days: {at: number; observed: number; low: number}[];
+    logs: {assessed: number; bolus: number; carbs: number; both: number};
+    dayStart: number;
+    previous: boolean;
+  },
 ) {
+  let firstLow: number | undefined;
   const durations = values(() => 0);
   const elapsed = measureElapsedCoverage(
     samples,
     period,
     cadence,
-    ({valueMgDl}, ms) => {
+    ({valueMgDl, timestampMs}, ms) => {
       if (!ms) {
         return;
       }
@@ -80,12 +89,45 @@ function addWindow(
       // The fixed nested bands are independent of the user's personal targets.
       if (valueMgDl < 70) {
         durations.below70 += ms;
+        if (timestampMs >= period.startMs) {
+          firstLow ??= timestampMs;
+        }
       }
       if (valueMgDl < 54) {
         durations.below54 += ms;
       }
     },
   );
+  if (review && elapsed.coverageQuality === 'adequate') {
+    review.days.push({
+      at: review.dayStart,
+      observed: elapsed.observedMs,
+      low: durations.below70,
+    });
+    const at = firstLow;
+    if (
+      !review.previous &&
+      events &&
+      at !== undefined &&
+      at - review.dayStart >= lookbackMinutes * 60000
+    ) {
+      const preceding = events.filter(
+        e => e.at >= at - lookbackMinutes * 60000 && e.at < at,
+      );
+      const bolus = preceding.some(e => !!e.bolusUnits);
+      const carbs = preceding.some(e => !!e.carbsGrams);
+      review.logs.assessed++;
+      if (bolus) {
+        review.logs.bolus++;
+      }
+      if (carbs) {
+        review.logs.carbs++;
+      }
+      if (bolus && carbs) {
+        review.logs.both++;
+      }
+    }
+  }
   to.possibleMs += period.endMs - period.startMs;
   to.observedMs += elapsed.observedMs;
   if (elapsed.observedMs) {
@@ -156,6 +198,7 @@ function describe(t: Totals, logsComplete: boolean) {
 export function createChatComparison(
   period: DailyOverviewPeriod,
   thresholds: TrendsRangeThresholds,
+  reviewPeriod?: ReviewPeriod,
 ) {
   assertTrendsRangeThresholds(thresholds);
   const days = differenceInCalendarDays(period.endMs, period.startMs);
@@ -178,6 +221,8 @@ export function createChatComparison(
     previous: totals(),
     current: totals(),
     lowDays: [] as LowDay[],
+    days: [] as Parameters<typeof aroundChange>[0],
+    logs: {assessed: 0, bolus: 0, carbs: 0, both: 0},
   }));
   return {
     startMs,
@@ -205,6 +250,14 @@ export function createChatComparison(
           samples,
           events,
           thresholds,
+          reviewPeriod
+            ? {
+                days: w.days,
+                logs: w.logs,
+                dayStart: day.startMs,
+                previous: isPrevious,
+              }
+            : undefined,
         );
         if (!isPrevious && lowDay) {
           w.lowDays.push(lowDay);
@@ -232,6 +285,11 @@ export function createChatComparison(
         const after = describe(w.current, current.daysWithLogRead === days);
         return {
           localHours: w.localHours,
+          ...(reviewPeriod &&
+            after.quality === 'adequate' && {
+              priorLogs: w.logs,
+              profileComparison: aroundChange(w.days, reviewPeriod),
+            }),
           previous: before,
           current: {
             ...after,

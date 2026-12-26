@@ -379,6 +379,24 @@ The copied conversation includes the questions and submitted answers.
 describes the server and provider checks. The transcript distinguishes the
 answer model from a rejected route and from a locally composed answer.
 
+Personal Loop reviews use the chart's selected hours for the answer and
+questions. For sufficiently covered days the app counts prior bolus and
+carbohydrate records in the three hours before the first low sample in the
+window. It skips missing logs and lookbacks crossing midnight. Absence of
+a log cannot establish that no insulin was delivered or food was eaten.
+
+Each review checks the latest recorded profile change against completed
+days in the comparison. It excludes the change day and compares contiguous
+pairs with adequate sensor coverage, stopping at gaps and earlier recorded
+changes. At least three pairs are required. These are descriptive results.
+A default profile record does not establish activation or cause.
+
+The full-day reference gap uses observed minutes below each threshold minus
+the corresponding fraction of covered time, divided by requested days.
+[ADA 2026 section 6, recommendation 6.3c](https://doi.org/10.2337/dc26-S006)
+provides general references for most nonpregnant adults. Nested times are
+never added. No insulin adjustment range is derived from these gaps.
+
 The inline comparison card comes from one validated Nightscout comparison.
 The two dated columns show full-day percentages on a shared 0–100% scale.
 A fourth row can compare time below 70 within one repeated-low window
