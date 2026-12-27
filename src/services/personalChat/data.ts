@@ -18,6 +18,14 @@ import {
   yieldForNavigation,
 } from '../insulin/loadDailyInsulinComparison';
 import {summarizeInsulinWindow} from '../insulin/summarizeInsulinWindow';
+import {
+  fresh,
+  nightEnd,
+  overnightHours,
+  readGlucoseDays,
+  type ChatGlucoseRange,
+} from './glucoseDays';
+import {lookbackMinutes} from './lowReadings';
 import type {ReviewPeriod} from './reviewFacts';
 import {createChatComparison} from './dataComparison';
 import {chatDay, chatPeriod, treatmentFacts} from './dataSummary';
@@ -50,14 +58,7 @@ interface ChatDataPorts {
   readonly assertCurrentSource: () => void;
   readonly thresholds: TrendsRangeThresholds;
   readonly now?: () => number;
-  readonly glucose: Read<
-    Omit<RecordedTreatmentRange, 'records'> & {
-      readonly records: readonly {
-        readonly date: number;
-        readonly sgv: number;
-      }[];
-    }
-  >;
+  readonly glucose: Read<ChatGlucoseRange>;
   readonly treatments: Read<RecordedTreatmentRange>;
   readonly profile: Read<EstimatedBasalProfile | undefined>;
 }
@@ -74,15 +75,6 @@ function parseDay(date: string) {
   throw new RangeError('Use a valid local date (YYYY-MM-DD).');
 }
 
-const fresh = <T extends Omit<RecordedTreatmentRange, 'records'>>(
-  range: T | undefined,
-) =>
-  range?.freshness.kind === 'fresh' &&
-  Number.isFinite(range.freshness.fetchedAtMs) &&
-  range.complete !== false
-    ? range
-    : undefined;
-
 /**
  * Request only historical measurements, with a single cutoff across the turn.
  * Read one week at a time to fit both Nightscout transports, then reuse the
@@ -95,11 +87,15 @@ export const createChatData =
     const asOfMs = (ports.now ?? Date.now)();
     const startMs = parseDay(request.startDate);
     const lastDay = parseDay(request.endDate);
+    const overnight =
+      request.kind !== 'summary' && options?.eventHours === overnightHours;
+    const calendarEnd = moveLocalDay(lastDay, 1);
+    const cutoff = overnight ? nightEnd(lastDay) : calendarEnd;
     if (
       (request.kind !== 'summary' &&
         request.kind !== 'events' &&
         request.kind !== 'compare') ||
-      (request.kind === 'compare' && moveLocalDay(lastDay, 1) > asOfMs) ||
+      (request.kind === 'compare' && cutoff > asOfMs) ||
       lastDay < startMs ||
       lastDay >= asOfMs ||
       lastDay > moveLocalDay(startMs, request.kind === 'events' ? 0 : 30)
@@ -108,13 +104,14 @@ export const createChatData =
         'Request 1 to 31 days of history or one day of events.',
       );
     }
-    const endMs = Math.min(moveLocalDay(lastDay, 1), asOfMs);
+    const endMs = Math.min(cutoff, asOfMs);
     const comparison =
       request.kind === 'compare'
         ? createChatComparison(
-            {startMs, endMs},
+            {startMs, endMs: calendarEnd},
             ports.thresholds,
             options?.reviewPeriod,
+            overnight,
           )
         : undefined;
     const assertActive = () => {
@@ -129,16 +126,24 @@ export const createChatData =
     let cursor = firstDay;
     while (cursor < endMs) {
       assertActive();
-      const until = Math.min(moveLocalDay(cursor, 7), endMs);
-      const [glucose, treatments] = await Promise.all([
-        ports
-          .glucose(cursor - cadence, until - 1, signal)
-          .then(fresh)
-          .catch(() => undefined),
-        // Carry-in matches the daily display, including basal spans crossing midnight.
+      const nextWeek = moveLocalDay(cursor, 7);
+      const until = Math.min(
+        overnight ? nightEnd(moveLocalDay(cursor, 6)) : nextWeek,
+        endMs,
+      );
+      const carry = overnight ? lookbackMinutes * 60_000 : 0;
+      const [byDay, treatments] = await Promise.all([
+        readGlucoseDays(
+          cursor,
+          until,
+          overnight,
+          (from, through) => ports.glucose(from, through, signal),
+          assertActive,
+        ),
+        // For comparisons include the prior evening only for night reviews.
         ports
           .treatments(
-            comparison ? cursor : moveLocalDay(cursor, -8),
+            comparison ? cursor - carry : moveLocalDay(cursor, -8),
             until - 1,
             signal,
           )
@@ -146,21 +151,7 @@ export const createChatData =
           .catch(() => undefined),
       ]);
       assertActive();
-      hasRead ||= Boolean(glucose || treatments);
-      const glucoseSamples = (glucose?.records ?? []).map(row => ({
-        timestampMs: row.date,
-        valueMgDl: row.sgv,
-      }));
-      if (!comparison) {
-        samples.push(
-          ...glucoseSamples.filter(
-            row =>
-              row.timestampMs >=
-                (cursor === startMs ? cursor - cadence : cursor) &&
-              row.timestampMs < until,
-          ),
-        );
-      }
+      hasRead ||= Boolean(byDay.size || treatments);
       const observedAtMs = Math.min(
         asOfMs,
         treatments?.freshness.fetchedAtMs ?? asOfMs,
@@ -183,20 +174,33 @@ export const createChatData =
           assertActive();
         }
         const period = getLocalDayPeriod(cursor);
-        const window = {startMs: cursor, endMs: Math.min(period.endMs, until)};
+        const window = {
+          startMs: cursor,
+          endMs: Math.min(overnight ? nightEnd(cursor) : period.endMs, until),
+        };
+        const glucose = byDay.get(cursor);
         if (comparison) {
           comparison.addDay(
             period,
-            glucose && glucose.freshness.fetchedAtMs >= period.endMs
-              ? glucoseSamples
-              : [],
-            treatments && observedAtMs >= period.endMs
-              ? treatmentFacts(treatments.records, period, observedAtMs)
+            glucose,
+            treatments && observedAtMs >= window.endMs
+              ? treatmentFacts(
+                  treatments.records,
+                  {startMs: cursor - carry, endMs: window.endMs},
+                  observedAtMs,
+                )
               : undefined,
           );
           cursor = period.endMs;
           continue;
         }
+        const glucoseSamples = glucose ?? [];
+        samples.push(
+          ...glucoseSamples.filter(
+            row =>
+              row.timestampMs >= (cursor === startMs ? cursor - cadence : cursor),
+          ),
+        );
         const insulinSummary: DailyInsulinSourceSummary = treatments
           ? await summarizeInsulinWindow(
               treatments.records,
@@ -210,7 +214,7 @@ export const createChatData =
         assertActive();
         const daily = buildDailyOverview({
           period,
-          asOfMs,
+          asOfMs: window.endMs,
           thresholds: ports.thresholds,
           expectedSampleIntervalMs: cadence,
           source: {glucoseSamples, insulinSummary},
@@ -238,7 +242,7 @@ export const createChatData =
       }
     }
     assertActive();
-    if (!hasRead) {
+    if (!hasRead && !comparison) {
       throw new Error('Nightscout history unavailable.');
     }
     if (comparison) {
@@ -249,6 +253,7 @@ export const createChatData =
       fromLocal: formatISO(startMs),
       untilLocalExclusive: formatISO(endMs),
       thresholdsMgDl: ports.thresholds,
+      ...(overnight && {localHours: overnightHours}),
       interpretation:
         'Past records only. Missing values are unknown. Partial basal is a recorded subtotal. Estimates use profile history and do not establish delivery. Carbs are logged entries only.',
       ...(days.length > 1

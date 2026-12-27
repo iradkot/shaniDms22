@@ -104,7 +104,22 @@ export function createChatProfileInsight(port: ProfilePort) {
       };
       const load = async (from: number) => {
         assertActive();
-        const records = await port.readProfiles(from, through, signal);
+        let records: readonly ChatProfile[];
+        try {
+          records = await port.readProfiles(from, through, signal);
+        } catch (error) {
+          // A failed range or an unreadable older upload need not hide the
+          // latest snapshot. Never retry cancellation or a changed source.
+          assertActive();
+          if (
+            from === through ||
+            error instanceof RequestAbortError ||
+            (error instanceof Error && error.name === 'AbortError')
+          ) {
+            throw error;
+          }
+          return [];
+        }
         assertActive();
         const unique = new Map<number, ChatProfile>();
         for (const record of records) {
@@ -123,8 +138,8 @@ export function createChatProfileInsight(port: ProfilePort) {
         );
       };
 
-      // The history reader returns no rows if the account has no carry-in.
-      // Query the end instant separately, never backfill the missing history.
+      // A missing carry-in also gives us no rows. Re-read the end instant
+      // using the same tie-aware transport. Never backfill earlier settings.
       let history = await load(start);
       const latestOnly = !history.length;
       if (latestOnly) {
@@ -132,7 +147,7 @@ export function createChatProfileInsight(port: ProfilePort) {
       }
       const first = history[0];
       const latest = history[history.length - 1];
-      if (!first || !latest) {
+      if (!first || !latest || (latestOnly && history.length !== 1)) {
         throw unavailable();
       }
       const {effectiveFromMs, ...snapshot} = latest;
@@ -163,6 +178,7 @@ export function createChatProfileInsight(port: ProfilePort) {
             ? formatISO(first.effectiveFromMs)
             : null,
         latest: {effectiveFrom: formatISO(effectiveFromMs), ...snapshot},
+        latestOnly,
         comparisonIncomplete: incomplete,
         changesTruncated: changes.length > maxChanges,
         changes: changes.slice(0, maxChanges),
