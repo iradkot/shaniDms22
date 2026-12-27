@@ -2,14 +2,16 @@ import {differenceInCalendarDays, format, parseISO} from 'date-fns';
 import {finiteNumber, isRecord} from '../../modules/shared/values';
 import {buildChatFollowUp} from './followUp';
 import {changeLine, referenceGap} from './reviewFacts';
+import {lookbackMinutes} from './lowReadings';
 import {selectLowWindow} from './review';
+import {overnightHours} from './glucoseDays';
 
 export const TIPS_INSTRUCTIONS = [
   'Personal history tips: give a concrete next step tied to the strongest measured pattern, the matched comparison where supported and what could change the interpretation. Do the available analysis yourself. No generic checklist, invitation to investigate, or instructions to open a timeline.',
   'Start with the main pattern or change, never a routine referral. When available, use focus hours, number of days (never count episodes) and one example. Omit unrelated carb totals and bolus counts. Never infer or prescribe a setting. Treat past CGM samples as historical. For recurrent readings below 54, briefly note the importance of prompt plan review if confirmed. No bold warning or arbitrary deadline based only on historical samples. If there is evidence of current danger or a severe event, prioritize safety. Never assume safety from missing data.',
-  'A lowReadings example is a measurement, not onset. A prior bolus start or carb entry is a same-day log within three hours, not proof of delivery, intake, active insulin or cause. Never claim no event from missing records. Specify the timing of one real example. Identify partial basal records if relevant.',
-  'When focus is present, use ONLY the selected hours as your primary window. Include the exact start and end clock strings. Rank supported explanations by the available evidence, giving a counterexample or a missing piece that would distinguish them. Never assign causal probabilities. Use priorLogs counts from adequately covered days with a complete same-day three-hour lookback before the first low sample in the window. Missing entries are unknown. The app appends profile timing and population reference gaps separately. Do not repeat those. Avoid canned referrals and preserve urgent safety guidance.',
-  'When focus is supplied, finish with the finding. The app handles any follow-up questions separately. Do not include questions or offers in the answer. In Hebrew express ranges with the words מ־ and עד using only supplied values.',
+  'A lowReadings example is a measurement, not onset. For one dated sample, use preceding logs within three hours, including the prior evening if supplied. A log cannot establish delivery, intake, active insulin or cause. Identify partial basal records if relevant.',
+  'When focus is present, use ONLY the selected hours as your primary window. Include the exact start and end clock strings. Rank supported explanations by evidence and give one practical next step to distinguish them. Never assign causal probabilities. Use priorLogs.assessed as the denominator for three-hour lookbacks before the first low sample. Missing entries are unknown. The app appends profile timing and population reference gaps separately. Do not repeat those. Avoid canned referrals and preserve urgent safety guidance.',
+  'When focus is supplied, finish with the next step. The app handles any follow-up questions separately. Do not include questions or offers in the answer. In Hebrew express ranges with the words מ־ and עד using only supplied values.',
 ].join('\n');
 
 const row = (v: unknown): Record<string, unknown> => (isRecord(v) ? v : {});
@@ -40,14 +42,11 @@ function priorLog(day: Record<string, unknown>, hours: string, he: boolean) {
     }
     for (const key of ['lastBolusStart', 'lastCarbEntry']) {
       const entry = row(example[key]);
-      if (
-        typeof entry.at !== 'string' ||
-        !entry.at.startsWith(day.date + 'T')
-      ) {
+      if (typeof entry.at !== 'string') {
         continue;
       }
       const elapsed = (+parseISO(at) - +parseISO(entry.at)) / 60000;
-      if (!(elapsed >= 1 && elapsed <= 180)) {
+      if (!(elapsed >= 1 && elapsed <= lookbackMinutes)) {
         continue;
       }
       const minutes = Math.round(elapsed);
@@ -73,6 +72,7 @@ function priorLog(day: Record<string, unknown>, hours: string, he: boolean) {
 }
 
 interface TipsInput {
+  hours?: string | undefined;
   startDate: string;
   endDate: string;
   now: Date;
@@ -104,6 +104,7 @@ export function buildTipsGuidance(input: TipsInput) {
   const selected = selectLowWindow(
     {kind: 'compare', startDate, endDate},
     compare,
+    input.hours,
   );
   const hours = selected?.window.localHours;
   if (
@@ -114,9 +115,14 @@ export function buildTipsGuidance(input: TipsInput) {
     return;
   }
   const current = row(selected.window.current);
+  const overnight = hours === overnightHours;
   const days = finiteNumber(row(current.daysWithAny).below70);
   const all = rows(compare.windows).find(w => w.localHours === '00:00–24:00');
-  const below54 = finiteNumber(row(row(all?.current).daysWithAny).below54);
+  const windowBelow54 = finiteNumber(row(current.daysWithAny).below54);
+  const wholePeriodDaysBelow54 = finiteNumber(
+    row(row(all?.current).daysWithAny).below54,
+  );
+  const below54 = wholePeriodDaysBelow54 ?? windowBelow54;
   const span =
     differenceInCalendarDays(parseISO(endDate), parseISO(startDate)) + 1;
   if (
@@ -163,12 +169,12 @@ export function buildTipsGuidance(input: TipsInput) {
           dateLabel(event.date, he),
       )
     : event?.text;
-  const partial = rows(results('summary')[0]?.days).some(
-    day => row(day.insulin).quality === 'partial',
+  const partial = [...results('summary'), ...results('events')].some(result =>
+    rows(result.days).some(day => row(day.insulin).quality === 'partial'),
   );
-  const recent = differenceInCalendarDays(now, parseISO(endDate)) === 1;
-  // The count is for the whole period. It cannot diagnose an emergency
-  // now, nor tell us whether the sensor readings were confirmed.
+  const age = differenceInCalendarDays(now, parseISO(endDate));
+  const recent = age === 1 || (overnight && age === 0);
+  // Historical samples cannot tell us whether lows were confirmed or current.
   const repeatedVeryLowReadings = recent && below54 >= 2;
   const profile = selected.window.profileComparison;
   const supplement = [
@@ -203,7 +209,8 @@ export function buildTipsGuidance(input: TipsInput) {
     daysBelow70: days,
     percentBelow70: selected.percent,
     previousPercentBelow70: before,
-    wholePeriodDaysBelow54: below54,
+    wholePeriodDaysBelow54,
+    windowDaysBelow54: windowBelow54,
     repeatedVeryLowReadings,
     example: event,
   };
@@ -233,30 +240,47 @@ export function buildTipsGuidance(input: TipsInput) {
       : (he ? ' לעומת ' : ' vs ') +
         pct(before) +
         (he ? ' בתקופה הקודמת' : ' previously');
+  const observed = finiteNumber(current.daysObserved);
+  const count =
+    overnight && observed && observed >= days && observed <= span
+      ? he
+        ? `${days} מתוך ${observed} לילות עם מדידות`
+        : `${days} of ${observed} observed nights`
+      : he
+      ? `${days} ${overnight ? 'לילות' : 'ימים'}`
+      : `${days} ${overnight ? 'nights' : 'days'}`;
   const finding = he
-    ? `מתחת ל־70 מ״ג/ד״ל ב־${days} ימים (${pct(
+    ? `מתחת ל־70 מ״ג/ד״ל ב־${count} (${pct(
         selected.percent,
-      )} מהזמן${baseline}).`
-    : `Below 70 mg/dL on ${days} days (${pct(
+      )} מהזמן שנמדד${baseline}).`
+    : `Below 70 mg/dL on ${count} (${pct(
         selected.percent,
       )} of observed time${baseline}).`;
-  const lowDays =
-    below54 === 1
-      ? he
-        ? 'ביום אחד'
-        : 'on one day'
-      : he
-      ? `ב־${below54} ימים`
-      : `on ${below54} days`;
-  const lows = below54
+  const nightCount = overnight && windowBelow54 === below54;
+  const lowDays = nightCount
+    ? below54 === 1
+      ? 'בלילה אחד'
+      : `ב־${below54} לילות`
+    : below54 === 1
+    ? 'ביום אחד'
+    : `ב־${below54} ימים`;
+  const unit = nightCount ? 'night' : 'day';
+  const scope = nightCount
+    ? period
+    : he
+    ? period + ', בכל שעות היממה יחד,'
+    : 'all hours of ' + period;
+  const lows = !below54
+    ? ''
+    : he
+    ? `${scope} נמדדו ערכים מתחת ל־54 ${lowDays}.`
+    : `Across ${scope}, the sensor recorded values below 54 on ${below54} ${unit}${
+        below54 === 1 ? '' : 's'
+      }.`;
+  const review = repeatedVeryLowReadings || (overnight && recent && below54 > 0)
     ? he
-      ? `${period} נמדדו ערכים מתחת ל־54 ${lowDays}.`
-      : `Across ${period}, the sensor recorded values below 54 ${lowDays}.`
-    : '';
-  const review = repeatedVeryLowReadings
-    ? he
-      ? 'אם אומתו, חשוב לבחון בהקדם את התוכנית.'
-      : 'If confirmed, review the plan promptly.'
+      ? 'אם אומתו, חשוב לבחון בהקדם את התוכנית עם מרפאת הסוכרת.'
+      : 'If confirmed, review the plan promptly with your diabetes team.'
     : '';
   const limit = partial
     ? he
@@ -265,9 +289,22 @@ export function buildTipsGuidance(input: TipsInput) {
     : he
     ? 'הנתונים לא מראים מה גרם לירידות.'
     : 'These records cannot show the cause.';
+  const nextStep = !overnight
+    ? ''
+    : event?.key === 'lastBolusStart' || Number(bolus) > 0
+    ? he
+      ? 'כדאי לתעד אם הבולוס שלפני הירידה היה לארוחה או לתיקון.'
+      : 'Note whether the preceding bolus was for a meal or a correction.'
+    : event?.key === 'lastCarbEntry' || Number(carbs) > 0
+    ? he
+      ? 'כדאי לציין אם רישום הפחמימות היה לארוחה או לטיפול בירידה.'
+      : 'Note whether the carb entry was for a meal or to treat a low.'
+    : he
+    ? 'כדאי לבדוק עם צוות הסוכרת את האינסולין שסופק בפועל לפני הירידות לעומת לילות דומים.'
+    : 'Review actual insulin delivery before the lows with your diabetes team, comparing similar nights.';
   const localAnswer = [
     title,
-    [finding, evidence, sequence, limit]
+    [finding, evidence, sequence, limit, nextStep]
       .filter(Boolean)
       .map(line => '• ' + line)
       .join('\n'),
@@ -276,6 +313,10 @@ export function buildTipsGuidance(input: TipsInput) {
     .filter(Boolean)
     .join('\n\n');
   const needsRewrite = (answer: string) =>
+    (input.hours === overnightHours &&
+      !/כדאי|מומל[צץ]|לתעד|לבדוק|לברר|לציין|להשוות|לבחון|צוות|\b(?:note|check|record|review|compare|track|discuss|clarify)\b/i.test(
+        answer,
+      )) ||
     (hours !== '00:00–24:00' &&
       (!answer.includes(hours.slice(0, 5)) ||
         !answer.includes(hours.slice(-5)) ||

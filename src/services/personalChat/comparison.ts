@@ -130,6 +130,7 @@ function pair(value: unknown, keys: readonly string[]) {
 export function chatComparison(
   read: ChatDataRequest,
   result: unknown,
+  hours?: string,
 ): ChatComparison | undefined {
   if (
     read.kind !== 'compare' ||
@@ -151,7 +152,7 @@ export function chatComparison(
   if (!full) {
     return;
   }
-  const selected = selectLowWindow(read, result)?.window;
+  const selected = selectLowWindow(read, result, hours)?.window;
   const band = selected && selected !== whole && pair(selected, ['below70']);
   return sanitizeComparison({
     targetMin: result.thresholdsMgDl.targetMinMgDl,

@@ -41,6 +41,7 @@ const clock = (minute: number) =>
   String(minute % 60).padStart(2, '0');
 
 const totals = () => ({
+  failedDays: 0,
   possibleMs: 0,
   observedMs: 0,
   daysObserved: 0,
@@ -66,6 +67,7 @@ function addWindow(
     logs: {assessed: number; bolus: number; carbs: number; both: number};
     dayStart: number;
     previous: boolean;
+    includesEvening: boolean;
   },
 ) {
   let firstLow: number | undefined;
@@ -109,7 +111,7 @@ function addWindow(
       !review.previous &&
       events &&
       at !== undefined &&
-      at - review.dayStart >= lookbackMinutes * 60000
+      (review.includesEvening || at - review.dayStart >= lookbackMinutes * 60000)
     ) {
       const preceding = events.filter(
         e => e.at >= at - lookbackMinutes * 60000 && e.at < at,
@@ -171,11 +173,19 @@ function describe(t: Totals, logsComplete: boolean) {
   const coverage = (100 * t.observedMs) / t.possibleMs;
   return {
     possibleMinutes: minutes(t.possibleMs),
-    observedMinutes: minutes(t.observedMs),
-    coveragePercent: roundTo(coverage),
+    ...(t.failedDays && !t.observedMs
+      ? {}
+      : {
+          observedMinutes: minutes(t.observedMs),
+          coveragePercent: roundTo(coverage),
+        }),
+    ...(t.failedDays > 0 && {failedGlucoseDays: t.failedDays}),
     daysObserved: t.daysObserved,
     daysAdequate: t.daysAdequate,
-    quality: !t.observedMs
+    quality:
+      t.failedDays && !t.observedMs
+      ? 'unavailable'
+      : !t.observedMs
       ? 'no-data'
       : coverage < MINIMUM_ADEQUATE_COVERAGE_PERCENT
       ? 'sparse'
@@ -199,6 +209,7 @@ export function createChatComparison(
   period: DailyOverviewPeriod,
   thresholds: TrendsRangeThresholds,
   reviewPeriod?: ReviewPeriod,
+  overnight = false,
 ) {
   assertTrendsRangeThresholds(thresholds);
   const days = differenceInCalendarDays(period.endMs, period.startMs);
@@ -211,10 +222,10 @@ export function createChatComparison(
   });
   const previous = dates(startMs, period.startMs);
   const current = dates(period.startMs, period.endMs);
-  const windows = [
-    {startMinute: 0, endMinute: 1440},
-    ...AGP_COMPARISON_WINDOWS,
-  ].map(({startMinute, endMinute}) => ({
+  const bands = overnight
+    ? AGP_COMPARISON_WINDOWS.filter(w => w.key === 'overnight')
+    : [{startMinute: 0, endMinute: 1440}, ...AGP_COMPARISON_WINDOWS];
+  const windows = bands.map(({startMinute, endMinute}) => ({
     startMinute,
     endMinute,
     localHours: clock(startMinute) + '–' + clock(endMinute),
@@ -228,7 +239,7 @@ export function createChatComparison(
     startMs,
     addDay(
       day: DailyOverviewPeriod,
-      readings: readonly TrendsGlucoseSample[],
+      readings: readonly TrendsGlucoseSample[] | undefined,
       events: ReturnType<typeof treatmentFacts> | undefined,
     ) {
       const isPrevious = day.startMs < period.startMs;
@@ -239,13 +250,17 @@ export function createChatComparison(
       const samples = prepareTrendsSampleSet({
         period: {startMs: day.startMs - cadence, endMs: day.endMs},
         expectedSampleIntervalMs: cadence,
-        samples: readings.filter(s => isDailyGlucoseValue(s.valueMgDl)),
+        samples: (readings ?? []).filter(s => isDailyGlucoseValue(s.valueMgDl)),
       }).validSamples;
       const at = (minute: number) =>
         new Date(day.startMs).setHours(0, minute, 0, 0);
       for (const w of windows) {
+        const target = isPrevious ? w.previous : w.current;
+        if (!readings) {
+          target.failedDays++;
+        }
         const lowDay = addWindow(
-          isPrevious ? w.previous : w.current,
+          target,
           {startMs: at(w.startMinute), endMs: at(w.endMinute)},
           samples,
           events,
@@ -256,6 +271,7 @@ export function createChatComparison(
                 logs: w.logs,
                 dayStart: day.startMs,
                 previous: isPrevious,
+                includesEvening: overnight,
               }
             : undefined,
         );
@@ -278,8 +294,9 @@ export function createChatComparison(
       thresholdsMgDl: thresholds,
       previous,
       current,
+      ...(overnight && {localHours: windows[0]!.localHours}),
       interpretation:
-        'Local calendar days. Percent of observed CGM time only. Below54 is included in below70. Days with any time in a band are not episodes. Log counts are entries, not meals or doses. No causal inference. Change is current minus previous, only with at least 70% coverage and 3 adequately observed days on each side.',
+        'Local calendar dates. failedGlucoseDays means retrieval failed, not absent sensor use. Percent of observed CGM time only. Below54 is included in below70. Days with any time in a band are not episodes. Log counts are entries, not meals or doses. No causal inference. Change is current minus previous, only with at least 70% coverage and 3 adequately observed days on each side.',
       windows: windows.map(w => {
         const before = describe(w.previous, previous.daysWithLogRead === days);
         const after = describe(w.current, current.daysWithLogRead === days);
@@ -300,7 +317,9 @@ export function createChatComparison(
                 ),
               }),
           },
-          ...(before.quality === 'adequate' &&
+          ...(!w.previous.failedDays &&
+            !w.current.failedDays &&
+            before.quality === 'adequate' &&
             after.quality === 'adequate' && {
               changePercentagePoints: values(key =>
                 roundTo(pct(w.current, key) - pct(w.previous, key)),

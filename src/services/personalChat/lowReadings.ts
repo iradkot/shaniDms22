@@ -6,6 +6,7 @@ import {
   type TrendsGlucoseSample,
 } from '../../modules/trends';
 import {AGP_COMPARISON_WINDOWS} from '../agpComparisonIntelligence/comparisonWindows';
+import {buildRecordedInsulinSummary} from '../insulin/recordedInsulin';
 import type {treatmentFacts} from './dataSummary';
 
 // Bound the log context for display. This is not an insulin action window.
@@ -50,13 +51,14 @@ export function describeLowReadings(input: {
   readonly readings: readonly TrendsGlucoseSample[];
   readonly daily: DailyOverview;
   readonly events: ReturnType<typeof treatmentFacts> | undefined;
+  readonly overnightRecords?: readonly Record<string, unknown>[] | undefined;
   readonly glucoseReadFailed: boolean;
   readonly observedAtMs: number;
 }) {
   const {daily, readings, events, observedAtMs} = input;
   const {startMs} = daily.period;
   const {indices, truncated} = selectReadings(readings);
-  // Use the full same-day list, before the raw timeline display cap.
+  // Include any requested evening carry-in before the raw timeline cap.
   const latestFirst = events?.slice().reverse();
   const examples = indices.map(i => {
     const {timestampMs: at, valueMgDl: mgDl} = readings[i]!;
@@ -88,7 +90,27 @@ export function describeLowReadings(input: {
         }
       );
     };
+    const insulin =
+      input.overnightRecords && observedAtMs >= at
+        ? buildRecordedInsulinSummary(
+            input.overnightRecords,
+            {startMs: from, endMs: at},
+            observedAtMs,
+          )
+        : undefined;
     return {
+      ...(insulin && insulin.quality !== 'unavailable' && {
+        precedingRecordedInsulin: {
+          quality: insulin.quality,
+          basalCoveragePercent: Math.floor(insulin.basalCoveragePercent ?? 100),
+          basalUnits: insulin.basalUnits === undefined
+            ? undefined
+            : roundTo(insulin.basalUnits, 3),
+          bolusUnits: insulin.bolusUnits === undefined
+            ? undefined
+            : roundTo(insulin.bolusUnits, 3),
+        },
+      }),
       at: formatISO(at),
       mgDl,
       previousReading,
@@ -102,7 +124,7 @@ export function describeLowReadings(input: {
     quality: input.glucoseReadFailed ? 'unavailable' : daily.coverageQuality,
     lookbackMinutes,
     interpretation:
-      'Measured samples below 70 only, not episode starts or counts. Earlier logs limited to this local day. Missing entries are unknown. Timing does not establish intake, delivery, active insulin or cause.',
+      'Measured samples below 70 only, not episode starts or counts. Earlier logs include the previous evening only for overnight reviews. Preceding recorded insulin covers the lookback only. Partial basal is a subtotal. Missing entries are unknown. Timing does not establish intake, delivery, active insulin or cause.',
     examples,
     ...(truncated && {truncated: true}),
   };

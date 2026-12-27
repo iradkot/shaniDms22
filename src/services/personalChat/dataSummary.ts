@@ -21,7 +21,8 @@ import {
   getInsulinStartMs,
   parseInsulinNumber,
 } from '../insulin/recordedInsulin';
-import {describeLowReadings} from './lowReadings';
+import {describeLowReadings, lookbackMinutes} from './lowReadings';
+import {overnightHours} from './glucoseDays';
 
 const rounded = (amount: number | undefined) =>
   amount === undefined ? undefined : roundTo(amount, 3);
@@ -141,6 +142,9 @@ function eventGlucose(
       readings,
       daily,
       events,
+      ...(input.eventHours === overnightHours && {
+        overnightRecords: input.treatments,
+      }),
       glucoseReadFailed,
       observedAtMs,
     }),
@@ -160,7 +164,18 @@ export function chatDay(input: ChatDayInput) {
   const timeline = focus
     ? events?.filter(row => inWindow(new Date(row.at).getHours()))
     : events;
-  const detail = input.includeEvents ? eventGlucose(input, events) : undefined;
+  const prior =
+    focus === overnightHours && treatments
+      ? treatmentFacts(
+          treatments,
+          {
+            startMs: window.startMs - lookbackMinutes * 60000,
+            endMs: window.endMs,
+          },
+          observedAtMs,
+        )
+      : events;
+  const detail = input.includeEvents ? eventGlucose(input, prior) : undefined;
   if (focus && detail) {
     detail.hourlyGlucoseMgDl = detail.hourlyGlucoseMgDl.filter(row =>
       inWindow(Number(row.from.slice(11, 13))),
@@ -175,8 +190,10 @@ export function chatDay(input: ChatDayInput) {
     date: formatISO(window.startMs, {representation: 'date'}),
     ...(daily.isPartialDay && {partialDay: true}),
     glucoseMgDl: {
-      samples: daily.validSampleCount,
-      coveragePercent: daily.coveragePercent,
+      ...(!input.glucoseReadFailed && {
+        samples: daily.validSampleCount,
+        coveragePercent: daily.coveragePercent,
+      }),
       quality: input.glucoseReadFailed ? 'unavailable' : daily.coverageQuality,
       ranges: daily.ranges,
       mean: daily.meanGlucoseMgDl,
@@ -235,12 +252,17 @@ export function chatPeriod(
       ? finiteSum(day.basalUnits, day.bolusUnits)
       : undefined;
   const totalUnits = sum(insulin.map(total));
+  const failedGlucoseDays = days.filter(
+    day => day.glucoseMgDl.quality === 'unavailable',
+  ).length;
+  const unavailable = failedGlucoseDays && !elapsed.observedMs;
   return {
     glucoseMgDl: {
       mean: glucose.meanGlucoseMgDl,
       ranges: elapsed.ranges,
-      coveragePercent: elapsed.coveragePercent,
-      quality: elapsed.coverageQuality,
+      ...(failedGlucoseDays > 0 && {failedGlucoseDays}),
+      ...(!unavailable && {coveragePercent: elapsed.coveragePercent}),
+      quality: unavailable ? 'unavailable' : elapsed.coverageQuality,
     },
     insulin: {
       totalUnits,

@@ -202,6 +202,66 @@ it('keeps a latest-only fallback separate from history and blocks invalid or can
   await expect(pending).rejects.toMatchObject({name: 'AbortError'});
 });
 
+it('recovers only a verified snapshot after a failed range and rejects an ambiguous snapshot', async () => {
+  const load = jest
+    .fn()
+    .mockRejectedValueOnce(new Error('range failed'))
+    .mockResolvedValueOnce([profile(now - day)])
+    .mockRejectedValueOnce(new Error('range failed'))
+    .mockResolvedValueOnce([profile(now), profile(now, {dia: 4})]);
+  const insight = createChatProfileInsight({
+    now: () => now,
+    readProfiles: load,
+    assertCurrentSource: () => {},
+  });
+  const result = await insight.read('profile', 15, signal);
+  expect(load.mock.calls).toEqual([
+    [now - 15 * day, now, signal],
+    [now, now, signal],
+  ]);
+  expect(result).toMatchObject({
+    latestOnly: true,
+    comparisonIncomplete: true,
+    baselineEffectiveFrom: null,
+    changes: [],
+    latest: {effectiveFrom: formatISO(now - day)},
+  });
+  expect(JSON.stringify(result)).not.toContain('range failed');
+  await expect(insight.read('profile', 15, signal)).rejects.toThrow();
+  expect(load).toHaveBeenCalledTimes(4);
+});
+
+it('does not retry a failed profile read across cancellation or a source change', async () => {
+  const abort = new AbortController();
+  let current = true;
+  const load = jest
+    .fn()
+    .mockImplementationOnce(async () => {
+      abort.abort();
+      throw new Error('read failed');
+    })
+    .mockImplementationOnce(async () => {
+      current = false;
+      throw new Error('read failed');
+    });
+  const insight = createChatProfileInsight({
+    now: () => now,
+    readProfiles: load,
+    assertCurrentSource: () => {
+      if (!current) {
+        throw new Error('source changed');
+      }
+    },
+  });
+  await expect(insight.read('profile', 7, abort.signal)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  await expect(insight.read('profile', 7, signal)).rejects.toThrow(
+    'source changed',
+  );
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
 it('uses the active native account and the same read-only history transport as Daily Overview', async () => {
   const baseUrl = 'https://chat-profile.example';
   const ownerUserId = 'chat-test';

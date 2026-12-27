@@ -2,6 +2,7 @@ import {formatISO} from 'date-fns';
 import type {AiConversationMessage} from '../../modules/ai';
 import {parseFollowUpReply, sanitizeFollowUp} from './followUp';
 import {declined, immediate} from './tipsPlan';
+import {nightEnd, overnightHours} from './glucoseDays';
 
 // A reply is tied to the last visible card, even after midnight. Never let
 // free text, older turns or a planner expand this into a network search,
@@ -25,8 +26,10 @@ export function followUpInvestigation(
   }
   const {startDate, endDate, hours} = card;
   const {answers, extra} = reply;
+  const today = formatISO(now, {representation: 'date'});
   const skip =
-    endDate >= formatISO(now, {representation: 'date'}) ||
+    endDate > today ||
+    (endDate === today && (hours !== overnightHours || +now < nightEnd(+now))) ||
     immediate.test(extra) ||
     declined.test(extra) ||
     /אל (?:תבדוק|תחקור|תנתח)|בלי (?:בדיקה|חקירה|ניתוח)|\b(?:do not|don't|don’t|no) (?:recheck|check|investigat|analy[sz]|more reads)/i.test(

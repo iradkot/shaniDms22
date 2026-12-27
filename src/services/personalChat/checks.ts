@@ -2,6 +2,7 @@ import {formatISO, parseISO} from 'date-fns';
 import {isPublicSourceLabel} from '../../../functions/src/shared/chatPublicJson';
 import {finiteNumber, isRecord} from '../../modules/shared/values';
 import type {ChatRead} from './plan';
+import {overnightHours} from './glucoseDays';
 
 export const MAX_CHAT_CHECKS = 8;
 export const MAX_CHAT_CHECK_LENGTH = 560;
@@ -117,6 +118,10 @@ function summaryFacts(result: Record<string, unknown>, he: boolean) {
   return join(
     partial && (he ? 'כולל יום חלקי' : 'Includes a partial day'),
     through && (he ? 'עד ' : 'Until ') + through,
+    metric(
+      he ? 'ימים עם כשל בקריאת החיישן' : 'Failed CGM days',
+      glucose.failedGlucoseDays,
+    ),
     glucose.quality === 'unavailable'
       ? he
         ? 'נתוני חיישן לא זמינים'
@@ -174,7 +179,22 @@ function comparisonFacts(result: Record<string, unknown>, he: boolean) {
     const stats = row(item);
     const percent = row(stats.percent);
     return join(
-      coverage(stats.coveragePercent, he),
+      stats.quality === 'unavailable'
+        ? he
+          ? 'משיכת מדידות החיישן נכשלה'
+          : 'CGM retrieval failed'
+        : stats.quality === 'no-data'
+        ? he
+          ? 'לא חזרו מדידות חיישן תקינות'
+          : 'No usable CGM readings returned'
+        : coverage(stats.coveragePercent, he),
+      metric(
+        he ? 'ימים עם כשל בקריאה' : 'Failed CGM days',
+        stats.failedGlucoseDays,
+      ),
+      result.localHours === overnightHours &&
+        stats.quality !== 'unavailable' &&
+        metric(he ? 'לילות עם מדידות' : 'Observed nights', stats.daysObserved),
       metric(he ? 'מתחת ל־70' : 'Below 70', percent.below70, '%'),
       metric(he ? 'מתחת ל־54' : 'Below 54', percent.below54, '%'),
       metric(he ? 'זמן בטווח' : 'In range', percent.inTarget, '%'),
@@ -210,6 +230,8 @@ function insightFacts(result: Record<string, unknown>, he: boolean) {
     coverage(quality.previousCoveragePct, he),
     metric(he ? 'מדידות' : 'Readings', row(result.previous).count),
     latest && (he ? 'פרופיל מתאריך ' : 'Profile effective ') + latest,
+    result.latestOnly === true &&
+      (he ? 'הפרופיל האחרון בלבד' : 'Latest profile only'),
     result.comparisonIncomplete === true &&
       (he ? 'היסטוריה חלקית' : 'Incomplete history'),
     Array.isArray(result.events) &&
@@ -252,6 +274,7 @@ export function checkFacts(read: Read, value: unknown, he: boolean) {
   const min = finiteNumber(thresholds.targetMinMgDl);
   const max = finiteNumber(thresholds.targetMaxMgDl);
   return join(
+    result.localHours === overnightHours && overnightHours,
     min !== undefined &&
       max !== undefined &&
       (he ? 'טווח ' : 'Target ') + min + '–' + max + ' mg/dL',

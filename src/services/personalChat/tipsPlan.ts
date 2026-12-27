@@ -1,11 +1,14 @@
 import {differenceInCalendarDays, formatISO, parseISO, subDays} from 'date-fns';
 import type {ChatRead} from './plan';
+import {requestedLowHours} from './review';
+import {nightEnd} from './glucoseDays';
 
 interface TipsPlan {
   startDate: string;
   endDate: string;
   profileDays: number;
   includeProfile: boolean;
+  hours?: string;
 }
 
 // The model can plan a plain summary even for a request for personal advice.
@@ -35,6 +38,12 @@ const dated =
   /\d[./-]\d|ינואר|פברואר|מרץ|אפריל|מאי|יוני|יולי|אוגוסט|ספטמבר|אוקטובר|נובמבר|דצמבר|\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
 
 function recentDays(text: string, defaultDays: number) {
+  const nights = text.match(
+    /(?:last|past) (\d+) nights?\b|(\d+) ה?לילות (?:ה?אחרונים|ה?אחרונות)/i,
+  );
+  if (nights) {
+    return Number(nights[1] ?? nights[2]);
+  }
   const periods = text.match(
     /שבוע|יומיים|ימים|\b(?:days?|weeks?|fortnight)\b/gi,
   );
@@ -105,14 +114,20 @@ export function planPersonalTips(
   recentUserQuestions: readonly string[],
 ): TipsPlan | undefined {
   const latest = question.trim().replace(/\s+/g, ' ');
-  if (!advice.test(latest) && !changeQuestion.test(latest)) {
+  const night = requestedLowHours(latest);
+  const nightLows =
+    !!night &&
+    /היפו|ירידות|נפילות|סוכר נמוך|\b(?:lows?|hypos?|hypoglycemia|low (?:blood )?(?:sugar|glucose))\b/i.test(latest) &&
+    /לאחרונה|כל הזמן|שוב|למה|מדוע|חוזר|כל לילה|\b(?:keep|why|often|recently|lately|repeated|every)\b/i.test(latest) &&
+    !/הלילה האחרון|בלילה שעבר|אמש|\blast night\b/i.test(latest);
+  if (!nightLows && !advice.test(latest) && !changeQuestion.test(latest)) {
     return;
   }
   const previous = recentUserQuestions[recentUserQuestions.length - 1];
   const text = previous && followUp.test(latest) ? previous : latest;
   if (
-    !diabetes.test(text) ||
-    !personal.test(text) ||
+    (!nightLows && !diabetes.test(text)) ||
+    (!personal.test(text) && !(nightLows && /יש לי|אני |קורה לי/.test(text))) ||
     outOfScope.test(text) ||
     immediate.test(text) ||
     declined.test(text) ||
@@ -122,10 +137,13 @@ export function planPersonalTips(
   }
 
   const windows = reads.filter(
-    r => r.kind !== 'insight' || r.name !== 'profile',
+    r =>
+      r.kind !== 'insight' ||
+      (r.name !== 'profile' &&
+        !(nightLows && ['overnight', 'lows'].includes(r.name))),
   );
   if (
-    (reads.length && !windows.length) ||
+    (!nightLows && reads.length && !windows.length) ||
     windows.some(
       r => r.kind !== 'review' && r.kind !== 'summary' && r.kind !== 'compare',
     )
@@ -162,9 +180,14 @@ export function planPersonalTips(
   if (windows.length > 1 && !windows.every(matches)) {
     return;
   }
+  // The date labels refer to the morning on which each night ends.
+  const hours = requestedLowHours(text);
+  const latestNight =
+    hours && age === 1 && !dated.test(text) && +now >= nightEnd(+now);
   return {
-    startDate,
-    endDate,
+    startDate: latestNight ? day(days - 1) : startDate,
+    endDate: latestNight ? day(0) : endDate,
+    ...(hours && {hours}),
     profileDays: Math.min(30, age + 2 * days),
     includeProfile: age < 30 && !skipProfile.test(text),
   };
