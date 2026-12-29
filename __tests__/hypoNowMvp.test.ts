@@ -19,7 +19,7 @@ const evaluate = (sgv: number, atMs = NOW, sampleMs = atMs) =>
 
 const setFollowUp = (postHypoFollowUp: boolean) =>
   AsyncStorage.setItem(
-    'proactive.care.settings.v1:signed-out',
+    'proactive.care.settings.v1:test-firebase-user',
     JSON.stringify({events: {postHypoFollowUp}}),
   );
 

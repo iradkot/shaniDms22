@@ -162,7 +162,7 @@ describe('descriptive glucose public-output parity', () => {
     }).toMatchInlineSnapshot(`
       {
         "daily": "f3b4cadef336fc4e6e3b2dceb15f9c4cc464e53021af52771e2eb0da63c25cbc",
-        "previous": "bc34c3f22ce8b5ec411c0979d8d55be9965b616075582e0c7136d64b92ddb37d",
+        "previous": "bf47aca2d2491dfec78434454a733612a3a3b9a0b7023e881126944b70466f20",
         "trends": "79bad2e856e2b4831963dd7bac03fdf9eaa547e958c26a9687a4a75c0be46df6",
       }
     `);

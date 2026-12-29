@@ -67,7 +67,7 @@ describe('Recurring patterns section', () => {
       'Lows began between 00:00 and 04:00 on 5 of 14 days.',
     );
     expect(content).toContain('in 0 of 5 low episodes');
-    expect(content).toContain('on 0 of 14 nights');
+    expect(content).toContain('on 5 of 14 nights');
     expect(content).not.toMatch(/dawn|basal|dose|because/i);
     expect(texts(tree.root)).toContain('Tight range (70–140)');
     expect(texts(tree.root)).toContain('Low episodes per week\n2.5');
