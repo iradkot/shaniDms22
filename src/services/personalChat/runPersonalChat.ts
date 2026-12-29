@@ -223,111 +223,24 @@ export async function runPersonalChat(input: ChatInput) {
     reads: ReturnType<typeof expandReview>,
     exampleRead = false,
   ) => {
-    for (const read of reads) {
+    type Job = {
+      read: (typeof reads)[number];
+      label: string;
+      record: (details: string) => void;
+      result: Promise<unknown>;
+    };
+    let pending: Job[] = [];
+    // Evidence, size budget and check lines always follow the requested order,
+    // whichever read finishes first.
+    const commit = async (job: Job) => {
+      const {read, label, record} = job;
+      const result = await job.result;
       active();
-      const key = JSON.stringify(read);
-      if (seen.has(key) || seen.size >= 5) {
-        continue;
-      }
-      seen.add(key);
       // With multiple comparisons it is ambiguous which one the text describes.
       if (read.kind === 'compare') {
         comparisonReads++;
         comparison = undefined;
       }
-      let result: unknown;
-      const source =
-        read.kind === 'api'
-          ? input.endpoints.find(e => e.id === read.id)
-          : undefined;
-      const label = checkLabel(read, he, source?.name);
-      const record = (details: string) => {
-        const prefix = exampleRead ? (he ? 'בדיקת המשך' : 'Follow-up') : '';
-        context.push([prefix, label, details].filter(Boolean).join(' · '));
-      };
-      try {
-        switch (read.kind) {
-          case 'compare':
-            onProgress?.(
-              he
-                ? 'משווה את אותן שעות בשתי התקופות…'
-                : 'Comparing the same hours across periods…',
-            );
-            result =
-              tips || review
-                ? await tools.data?.(read, signal, {
-                    allowProfileEstimates: false,
-                    focusLowReadings: false,
-                    reviewPeriod,
-                  })
-                : await tools.data?.(read, signal);
-            break;
-          case 'summary':
-          case 'events':
-            onProgress?.(
-              read.kind === 'events' && exampleRead
-                ? he
-                  ? 'בודק מה נרשם לפני הירידות…'
-                  : 'Checking logs before low readings…'
-                : he
-                ? 'קורא את הנתונים מ־Nightscout…'
-                : 'Reading Nightscout history…',
-            );
-            result =
-              tips || followUp || profileAllowed === false
-                ? await tools.data?.(read, signal, {
-                    allowProfileEstimates: profileAllowed === true,
-                    focusLowReadings: !!tips && exampleRead,
-                    ...(followUp && {eventHours: followUp.hours}),
-                  })
-                : await tools.data?.(read, signal);
-            break;
-          case 'insight':
-            if (read.name === 'profile') {
-              if (tools.insights) {
-                profileAllowed ??= Boolean(await input.confirmProfile?.());
-                active();
-                if (!profileAllowed) {
-                  observations.push({
-                    read,
-                    error:
-                      'Profile not authorized. Continue without settings. Do not infer their values.',
-                  });
-                  record(
-                    he
-                      ? 'ללא אישור, הבדיקה לא בוצעה'
-                      : 'Skipped without approval',
-                  );
-                  continue;
-                }
-              }
-              onProgress?.(
-                he
-                  ? 'בודק מה השתנה בפרופיל…'
-                  : 'Checking recorded profile changes…',
-              );
-            } else {
-              onProgress?.(
-                he ? 'בודק דפוסים בהיסטוריה…' : 'Checking past patterns…',
-              );
-            }
-            result = await tools.insights?.read(read.name, read.days, signal);
-            break;
-          case 'api': {
-            if (source) {
-              onProgress?.(
-                he ? 'בודק את המקור ' + label + '…' : 'Reading ' + label + '…',
-              );
-              result = await tools.external?.(source, signal);
-            }
-            break;
-          }
-        }
-      } catch {
-        // Never expose upstream errors, URLs or credentials to the model.
-        result = undefined;
-      }
-      active();
       const size = JSON.stringify(result)?.length ?? 0;
       if (size > budget || !size) {
         observations.push({read, error: noData});
@@ -358,7 +271,137 @@ export async function runPersonalChat(input: ChatInput) {
         }
         record(checkFacts(read, result, he));
       }
+    };
+    const flush = async () => {
+      const jobs = pending;
+      pending = [];
+      for (const job of jobs) {
+        await commit(job);
+      }
+    };
+    // Runs synchronously up to the tool call, so calls start in read order.
+    const start = async (
+      read: Job['read'],
+      label: string,
+      source?: ChatEndpoint,
+    ): Promise<unknown> => {
+      try {
+        switch (read.kind) {
+          case 'compare':
+            onProgress?.(
+              he
+                ? 'משווה את אותן שעות בשתי התקופות…'
+                : 'Comparing the same hours across periods…',
+            );
+            return tips || review
+              ? await tools.data?.(read, signal, {
+                  allowProfileEstimates: false,
+                  focusLowReadings: false,
+                  reviewPeriod,
+                })
+              : await tools.data?.(read, signal);
+          case 'summary':
+          case 'events':
+            onProgress?.(
+              read.kind === 'events' && exampleRead
+                ? he
+                  ? 'בודק מה נרשם לפני הירידות…'
+                  : 'Checking logs before low readings…'
+                : he
+                ? 'קורא את הנתונים מ־Nightscout…'
+                : 'Reading Nightscout history…',
+            );
+            return tips || followUp || profileAllowed === false
+              ? await tools.data?.(read, signal, {
+                  allowProfileEstimates: profileAllowed === true,
+                  focusLowReadings: !!tips && exampleRead,
+                  ...(followUp && {eventHours: followUp.hours}),
+                })
+              : await tools.data?.(read, signal);
+          case 'insight':
+            if (read.name === 'profile') {
+              onProgress?.(
+                he
+                  ? 'בודק מה השתנה בפרופיל…'
+                  : 'Checking recorded profile changes…',
+              );
+            } else {
+              onProgress?.(
+                he ? 'בודק דפוסים בהיסטוריה…' : 'Checking past patterns…',
+              );
+            }
+            return await tools.insights?.read(read.name, read.days, signal);
+          case 'api': {
+            if (source) {
+              onProgress?.(
+                he ? 'בודק את המקור ' + label + '…' : 'Reading ' + label + '…',
+              );
+              return await tools.external?.(source, signal);
+            }
+            return undefined;
+          }
+        }
+      } catch {
+        // Never expose upstream errors, URLs or credentials to the model.
+        return undefined;
+      }
+    };
+    for (const read of reads) {
+      active();
+      const key = JSON.stringify(read);
+      if (seen.has(key) || seen.size >= 5) {
+        continue;
+      }
+      seen.add(key);
+      const source =
+        read.kind === 'api'
+          ? input.endpoints.find(e => e.id === read.id)
+          : undefined;
+      const label = checkLabel(read, he, source?.name);
+      const record = (details: string) => {
+        const prefix = exampleRead ? (he ? 'בדיקת המשך' : 'Follow-up') : '';
+        context.push([prefix, label, details].filter(Boolean).join(' · '));
+      };
+      const isProfile = read.kind === 'insight' && read.name === 'profile';
+      if (isProfile) {
+        // Approval and the profile period affect later reads: never overlap.
+        await flush();
+        if (tools.insights) {
+          let failed = false;
+          try {
+            profileAllowed ??= Boolean(await input.confirmProfile?.());
+          } catch {
+            failed = true;
+          }
+          active();
+          if (failed) {
+            await commit({
+              read,
+              label,
+              record,
+              result: Promise.resolve(undefined),
+            });
+            continue;
+          }
+          if (!profileAllowed) {
+            observations.push({
+              read,
+              error:
+                'Profile not authorized. Continue without settings. Do not infer their values.',
+            });
+            record(
+              he ? 'ללא אישור, הבדיקה לא בוצעה' : 'Skipped without approval',
+            );
+            continue;
+          }
+        }
+      }
+      pending.push({read, label, record, result: start(read, label, source)});
+      if (isProfile) {
+        await flush();
+      }
     }
+    await flush();
   };
   if (plan.webQuery) {
     const query = publicSearchQuery(plan.webQuery);
@@ -504,6 +547,7 @@ export async function runPersonalChat(input: ChatInput) {
         .slice(0, 2),
       true,
     );
+    onProgress?.(he ? 'מכין תשובה…' : 'Preparing a reply…');
     answer = await write(
       writer + '\nReturn the final answer now. No more tools.',
     );
@@ -520,6 +564,7 @@ export async function runPersonalChat(input: ChatInput) {
     // Recompose from measurements, never truncate a qualification or pass the
     // first draft back as evidence. No additional tools on this pass.
     assertRecommendationOutputSafe(answer);
+    onProgress?.(he ? 'מקצר ומדייק את התשובה…' : 'Tightening the reply…');
     answer = await write(
       writer +
         '\nReturn only the final answer. Keep important safety findings. No tools. End with at most one question, and only if needed. No parallel offers. Never promise that a note was or will be saved.' +

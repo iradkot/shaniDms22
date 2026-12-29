@@ -13,6 +13,11 @@ export interface AnswerBlock {
   readonly step?: number;
 }
 
+const HEADING = /^#{1,6} +(.+)$/;
+const BULLET = /^[-*•] +(.+)$/;
+const STEP = /^(\d{1,2})[.)] +(.+)$/;
+const BOLD_LINE = /^\*\*[^*]+\*\*$/;
+
 const marks = (text: string) => text.split('**').length - 1;
 const nextStep = /^(?:\*\*)?(?:next step|ה?צעד הבא)(?:\*\*)?\s*:\s*(.*)$/i;
 
@@ -51,9 +56,9 @@ export function parseAnswerBlocks(content: string): readonly AnswerBlock[] {
       open = false;
       continue;
     }
-    const heading = /^#{1,6} +(.+)$/.exec(line);
-    const bullet = /^[-*•] +(.+)$/.exec(line);
-    const step = /^(\d{1,2})[.)] +(.+)$/.exec(line);
+    const heading = HEADING.exec(line);
+    const bullet = heading ? null : BULLET.exec(line);
+    const step = heading || bullet ? null : STEP.exec(line);
     const body = (heading ?? bullet)?.[1] ?? line;
     const next = afterNextStep(body);
     if (next !== undefined) {
@@ -66,7 +71,7 @@ export function parseAnswerBlocks(content: string): readonly AnswerBlock[] {
       open = false;
       continue;
     }
-    if (heading || (/^\*\*[^*]+\*\*$/.test(line) && line.length <= 124)) {
+    if (heading || (line.length <= 124 && BOLD_LINE.test(line))) {
       add({kind: 'heading', text: body.replace(/\*\*/g, '')});
       open = false;
       lastStep = 0;
@@ -102,14 +107,18 @@ export function parseAnswerBlocks(content: string): readonly AnswerBlock[] {
 }
 
 /** Bold runs within one block. An unmatched marker is shown as written. */
-export const inlineRuns = (text: string) =>
-  text
+export const inlineRuns = (text: string) => {
+  if (!text.includes('**')) {
+    return text ? [{text, bold: false}] : [];
+  }
+  return text
     .split(/(\*\*[^*\n]+\*\*)/g)
     .map((part, index) => ({
       text: index % 2 ? part.slice(2, -2) : part,
       bold: index % 2 === 1,
     }))
     .filter(run => run.text);
+};
 
 /** The same words without formatting, for the selection field. Line breaks
  * and labels are kept as written. */

@@ -1,5 +1,6 @@
-import React from 'react';
+import React, {useCallback, useMemo} from 'react';
 import {Keyboard, Pressable, StyleSheet, Text, View} from 'react-native';
+import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type {AiLocale} from '../../modules/ai';
 import {chatSuggestions} from '../../services/personalChat/suggestions';
 import {chatStyles} from './ChatTheme';
@@ -14,15 +15,25 @@ export function ChatSuggestions({
   locale: AiLocale;
   runtime: AiAnalystModuleRuntime;
 }) {
-  const {s} = useStyles();
+  const {s, colors} = useStyles();
   const {messages, busy, error, draft} = runtime.snapshot;
   const {sendQuestion} = runtime;
   const last = messages[messages.length - 1];
   // Never discard text the person has started to write.
-  if (busy || error || draft || !sendQuestion || last?.followUp) {
-    return null;
-  }
-  const suggestions = chatSuggestions(last, locale);
+  const hidden = Boolean(
+    busy || error || draft || !sendQuestion || last?.followUp,
+  );
+  const suggestions = useMemo(
+    () => (hidden ? [] : chatSuggestions(last, locale)),
+    [hidden, last, locale],
+  );
+  const send = useCallback(
+    (question: string) => {
+      Keyboard.dismiss();
+      sendQuestion?.(question).catch(() => undefined);
+    },
+    [sendQuestion],
+  );
   if (!suggestions.length) {
     return null;
   }
@@ -32,19 +43,26 @@ export function ChatSuggestions({
       <Text style={[s.title, he && s.rtl]}>
         {he ? 'אפשר להמשיך לבדוק' : 'Keep looking'}
       </Text>
-      <View style={[s.row, he && s.reverse]}>
+      <View style={s.list}>
         {suggestions.map(({id, label, question}) => (
           <Pressable
             key={id}
             testID={'ai-chat-suggestion-' + id}
             accessibilityRole="button"
             accessibilityLabel={question}
-            onPress={() => {
-              Keyboard.dismiss();
-              sendQuestion(question).catch(() => undefined);
-            }}
-            style={({pressed}) => [s.chip, pressed && s.pressed]}>
+            android_ripple={{color: colors.soft}}
+            onPress={() => send(question)}
+            style={({pressed}) => [
+              s.chip,
+              he && s.reverse,
+              pressed && s.pressed,
+            ]}>
             <Text style={[s.label, he && s.rtl]}>{label}</Text>
+            <Icon
+              name={he ? 'chevron-left' : 'chevron-right'}
+              size={18}
+              color={colors.muted}
+            />
           </Pressable>
         ))}
       </View>
@@ -55,23 +73,34 @@ export function ChatSuggestions({
 const useStyles = chatStyles(colors =>
   StyleSheet.create({
     root: {gap: 8},
-    title: {fontSize: 13, fontWeight: '600', color: colors.muted},
-    row: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
-    reverse: {flexDirection: 'row-reverse'},
+    title: {
+      fontSize: 13,
+      lineHeight: 18,
+      fontWeight: '600',
+      color: colors.muted,
+    },
+    // Full-width rows: Hebrew labels never fit two to a line.
+    list: {gap: 6},
     rtl: {writingDirection: 'rtl', textAlign: 'right'},
-    pressed: {opacity: 0.72},
     chip: {
       minHeight: 44,
-      maxWidth: '100%',
+      alignSelf: 'stretch',
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
       paddingHorizontal: 14,
       paddingVertical: 8,
-      justifyContent: 'center',
+      overflow: 'hidden',
       borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 22,
+      borderRadius: 14,
       backgroundColor: colors.surface,
     },
+    reverse: {flexDirection: 'row-reverse'},
+    pressed: {backgroundColor: colors.soft},
     label: {
+      flexShrink: 1,
       fontSize: 14,
       lineHeight: 19,
       fontWeight: '600',

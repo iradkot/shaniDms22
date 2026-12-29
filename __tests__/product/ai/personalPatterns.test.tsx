@@ -2,6 +2,7 @@ import React from 'react';
 import renderer, {act, type ReactTestRenderer} from 'react-test-renderer';
 import {PersonalPatternsContent} from 'app/product/ai/PersonalPatterns';
 import type {AiAnalystModuleRuntime} from 'app/product/ai/runtime';
+import {ScrollView} from 'react-native';
 import {
   useRecommendationRuntime,
   type RecommendationRuntimePorts,
@@ -136,6 +137,63 @@ describe('My patterns', () => {
     await view.press('ai-pattern-highest-part-stop');
     await act(async () => view.runtime.sendQuestion?.('Hello once more'));
     expect(writerContext(chat).join('')).not.toContain('highest median');
+  });
+
+  it('states once what approval shares, outside the scrolling list', async () => {
+    const {ports} = setup();
+    for (const [locale, sentence] of [
+      ['en', 'Only patterns you approve are sent to the AI service'],
+      ['he', 'רק דפוס שאישרת נשלח לשירות ה־AI'],
+    ] as const) {
+      const view = await mount({...ports, locale});
+      expect(view.has('ai-pattern-highest-part-use')).toBe(true);
+      expect(JSON.stringify(view.tree.toJSON()).split(sentence)).toHaveLength(
+        2,
+      );
+      const privacy = {testID: 'ai-patterns-privacy'};
+      expect(view.has(privacy.testID)).toBe(true);
+      expect(
+        view.tree.root.findByType(ScrollView).findAllByProps(privacy),
+      ).toEqual([]);
+    }
+  });
+
+  it('keeps the list while recalculating, and unchanged items on a decision', async () => {
+    const {ports} = setup();
+    let gate = Promise.resolve();
+    const load = ports.loadPatternGlucose!;
+    const view = await mount({
+      ...ports,
+      loadPatternGlucose: async signal => {
+        await gate;
+        return load(signal);
+      },
+    });
+    const before = view.runtime.personalPatterns!;
+    expect(before.items.length).toBeGreaterThan(1);
+    await view.press('ai-pattern-highest-part-use');
+    const after = view.runtime.personalPatterns!;
+    expect(after.decide).toBe(before.decide);
+    after.items.forEach((item, index) =>
+      expect(item === before.items[index]).toBe(
+        item.pattern.id !== 'highest-part',
+      ),
+    );
+    let finish = () => {};
+    gate = new Promise<void>(resolve => {
+      finish = resolve;
+    });
+    let refreshing!: Promise<void>;
+    await act(async () => {
+      refreshing = after.refresh();
+    });
+    expect(view.runtime.personalPatterns?.status).toBe('loading');
+    expect(view.has('ai-pattern-highest-part-stop')).toBe(true);
+    await act(async () => {
+      finish();
+      await refreshing;
+    });
+    expect(view.runtime.personalPatterns?.status).toBe('ready');
   });
 
   it('cannot approve while memory is off, and shares nothing already approved', async () => {

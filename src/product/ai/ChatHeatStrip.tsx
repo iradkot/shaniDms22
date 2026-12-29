@@ -8,24 +8,20 @@ import {type ChatPalette, chatStyles} from './ChatTheme';
 const COPY = {
   he: {
     title: 'לפי שעות היממה',
-    hint: 'השורה הדקה היא התקופה הקודמת. לחיצה על שעות מציגה מספרים.',
+    hint: 'לחיצה על שעות מציגה מספרים.',
     below70: 'מתחת ל־70',
     inTarget: 'בטווח',
     previous: 'קודמת',
     current: 'נוכחית',
-    less: 'פחות',
-    more: 'יותר',
     missing: 'אין מספיק נתונים',
   },
   en: {
     title: 'By time of day',
-    hint: 'The thin row is the previous period. Tap hours to see numbers.',
+    hint: 'Tap hours to see numbers.',
     below70: 'Below 70',
     inTarget: 'In range',
     previous: 'Previous',
     current: 'Current',
-    less: 'Less',
-    more: 'More',
     missing: 'Not enough data',
   },
 };
@@ -113,7 +109,13 @@ export function ChatHeatStrip({
       <View style={[s.lane, hours === open && s.selected]}>
         <View style={[s.before, {backgroundColor: before}]} />
         <View style={[s.now, {backgroundColor: now}]}>
-          <Text style={[s.number, {color: ink}]}>
+          <Text
+            style={[
+              s.number,
+              {color: ink},
+              // Lets the hours that do have lows stand out.
+              metric === 'below70' && data.current.below70 === 0 && s.zero,
+            ]}>
             {short(data.current[metric])}
           </Text>
         </View>
@@ -122,15 +124,17 @@ export function ChatHeatStrip({
   };
   const scale = (metric: Metric) => (
     <View style={[s.legend, reverse]}>
-      <Text style={[s.lane70, rtl]}>{copy[metric] + ' (%)'}</Text>
-      <Text style={s.small}>{copy.less}</Text>
+      <Text style={[s.lane70, rtl]}>{copy[metric]}</Text>
+      <Text style={s.small}>
+        {'\u200e' + (steps[metric][0] ? '≤' : '') + steps[metric][0] + '%'}
+      </Text>
       {/* Follows the reading direction of its two labels. */}
       <View style={[s.swatches, reverse]}>
         {(metric === 'below70' ? colors.low : colors.range).map(([fill]) => (
           <View key={fill} style={[s.swatch, {backgroundColor: fill}]} />
         ))}
       </View>
-      <Text style={s.small}>{copy.more}</Text>
+      <Text style={s.small}>{'\u200e>' + steps[metric][3] + '%'}</Text>
     </View>
   );
   return (
@@ -139,6 +143,16 @@ export function ChatHeatStrip({
         {copy.title}
       </Text>
       <Text style={[s.small, s.hint, rtl]}>{copy.hint}</Text>
+      {/* A small cell: the thin top row is the earlier period. */}
+      <View style={[s.legend, reverse]}>
+        <View style={s.keyCell}>
+          <View style={[s.keyPart, s.keyBefore]} />
+          <View style={[s.keyPart, s.keyNow]} />
+        </View>
+        <Text style={[s.small, rtl]}>
+          {copy.previous + ' / ' + copy.current}
+        </Text>
+      </View>
       {/* The labels sit above each lane, so one press area can span both. */}
       <View style={s.plot}>
         <View style={s.labels} pointerEvents="none">
@@ -231,13 +245,20 @@ const useStyles = chatStyles(colors =>
       borderStyle: 'solid',
       borderColor: colors.ink,
     },
-    lane: {height: 45, borderRadius: 5, overflow: 'hidden', gap: 2},
+    lane: {
+      height: 45,
+      borderRadius: 5,
+      overflow: 'hidden',
+      gap: 2,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+    },
     gap: {
       borderWidth: 1,
       borderColor: colors.control,
       borderStyle: 'dashed',
     },
-    before: {height: 9},
+    before: {height: 11},
     now: {flex: 1, alignItems: 'center', justifyContent: 'center'},
     number: {
       fontSize: 14,
@@ -245,6 +266,7 @@ const useStyles = chatStyles(colors =>
       fontVariant: ['tabular-nums'],
       writingDirection: 'ltr',
     },
+    zero: {fontWeight: '400', opacity: 0.65},
     hours: {
       marginTop: 5,
       fontSize: 11,
@@ -261,6 +283,10 @@ const useStyles = chatStyles(colors =>
       height: 24,
     },
     lane70: {flex: 1, fontSize: 13, fontWeight: '600', color: colors.ink},
+    keyCell: {width: 16, gap: 2},
+    keyPart: {borderRadius: 2, backgroundColor: colors.control},
+    keyBefore: {height: 5},
+    keyNow: {height: 11},
     swatches: {flexDirection: 'row', gap: 2},
     swatch: {width: 13, height: 9, borderRadius: 2},
     missing: {marginTop: 4},

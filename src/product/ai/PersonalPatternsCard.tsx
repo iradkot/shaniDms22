@@ -1,4 +1,4 @@
-import React, {useRef, useState} from 'react';
+import React, {useMemo, useRef, useState} from 'react';
 import {
   Platform,
   Pressable,
@@ -20,7 +20,7 @@ import {
   MAX_PATTERN_CORRECTION_LENGTH,
   validPatternCorrection,
 } from '../../services/personalChat/patternStore';
-import {recommendationColors as colors} from './RecommendationControls';
+import {chatStyles} from './ChatTheme';
 import type {
   PersonalPatternItem,
   PersonalPatternsView,
@@ -34,7 +34,6 @@ const COPY = {
     notAccurate: 'לא מדויק',
     hide: 'הסתרה',
     restore: 'החזרה לרשימה',
-    share: 'באישור, הדפוס יישלח לשירות ה־AI יחד עם שאלות הצ׳אט שלך.',
     memoryOff: 'כדי להשתמש בדפוס בצ׳אט, יש להפעיל את הזיכרון האישי בתפריט.',
     correction: 'מה לא מדויק? (לא חובה)',
     example: 'למשל, הייתי בחופשה בשבועיים האלה',
@@ -56,8 +55,6 @@ const COPY = {
     notAccurate: 'Not accurate',
     hide: 'Hide',
     restore: 'Return to list',
-    share:
-      'If approved, this pattern is sent to the AI service with your chat questions.',
     memoryOff: 'To use a pattern in chat, turn on personal memory in the menu.',
     correction: 'What is not accurate? (optional)',
     example: 'For example, I was on vacation those two weeks',
@@ -84,12 +81,9 @@ const PARTS: Record<AiLocale, Record<PatternDayPart, string>> = {
   },
 };
 
-const tones = {
-  low: '#B4472F',
-  high: '#C27A1A',
-  calm: colors.teal,
-} as const;
-type Tone = keyof typeof tones;
+type Tone = 'low' | 'high' | 'calm';
+/** Used only for shapes, never text. Legible on light and dark cards. */
+const HIGH = '#C27A1A';
 
 /** Plain observation, in the past tense, with the numbers behind it. */
 export function patternCopy(pattern: PersonalPattern, locale: AiLocale) {
@@ -229,12 +223,29 @@ const visual = (
 
 /** Time runs left to right in both languages, as in the app's charts. The
  * sentence above states the hours, so the strip is hidden from readers. */
-function DayStrip({hours, color}: {hours: readonly number[]; color: string}) {
+const DayStrip = React.memo(function DayStrip({
+  hours,
+  color,
+  rtl,
+}: {
+  hours: readonly number[];
+  color: string;
+  rtl: boolean;
+}) {
+  const {s} = useStyles();
+  const marked = new Set(hours);
+  const last = hours[hours.length - 1] ?? 0;
   return (
     <View
       style={s.strip}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants">
+      <Text style={[s.span, rtl && s.rtl]}>
+        {/* The marks keep the times in order inside Hebrew text. */}
+        {patternClock(hours[0] ?? 0) +
+          '\u200E–\u200E' +
+          patternEndClock(last + 1)}
+      </Text>
       <View style={s.track}>
         {Array.from({length: 24}, (_, hour) => (
           <View
@@ -242,7 +253,7 @@ function DayStrip({hours, color}: {hours: readonly number[]; color: string}) {
             style={[
               s.hour,
               hour % 6 === 0 && hour > 0 && s.hourMark,
-              hours.includes(hour) && {backgroundColor: color},
+              marked.has(hour) && {backgroundColor: color},
             ]}
           />
         ))}
@@ -250,21 +261,22 @@ function DayStrip({hours, color}: {hours: readonly number[]; color: string}) {
       <View style={s.axis}>
         {[0, 6, 12, 18, 24].map(hour => (
           <Text key={hour} style={s.tick}>
-            {patternEndClock(hour)}
+            {String(hour).padStart(2, '0')}
           </Text>
         ))}
       </View>
     </View>
   );
-}
+});
 
-function WeekBars({
+const WeekBars = React.memo(function WeekBars({
   pattern,
   locale,
 }: {
   pattern: Extract<PersonalPattern, {kind: 'weekday-weekend'}>;
   locale: AiLocale;
 }) {
+  const {s, colors} = useStyles();
   const rtl = locale === 'he';
   const x = pattern.numbers;
   const weekend =
@@ -281,7 +293,7 @@ function WeekBars({
         {
           label: COPY[locale].weekday,
           percent: x.weekdayInRangePercent,
-          color: '#86B5A9',
+          color: colors.previous,
         },
         {
           label: weekend,
@@ -304,7 +316,7 @@ function WeekBars({
       ))}
     </View>
   );
-}
+});
 
 function Action({
   label,
@@ -312,13 +324,16 @@ function Action({
   onPress,
   disabled,
   primary,
+  quiet,
 }: {
   label: string;
   testID: string;
   onPress: () => void;
   disabled: boolean;
   primary?: boolean;
+  quiet?: boolean;
 }) {
+  const {s} = useStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -332,28 +347,39 @@ function Action({
         primary && s.actionPrimary,
         (pressed || disabled) && s.dim,
       ]}>
-      <Text style={[s.actionText, primary && s.actionTextPrimary]}>
+      <Text
+        style={[
+          s.actionText,
+          primary && s.actionTextPrimary,
+          quiet && s.actionTextQuiet,
+        ]}>
         {label}
       </Text>
     </Pressable>
   );
 }
 
-export function PersonalPatternsCard({
+export const PersonalPatternsCard = React.memo(function PersonalPatternsCard({
   item,
-  view,
+  canShare,
+  onDecide,
   locale,
 }: {
   item: PersonalPatternItem;
-  view: PersonalPatternsView;
+  canShare: boolean;
+  onDecide: PersonalPatternsView['decide'];
   locale: AiLocale;
 }) {
+  const {s, colors} = useStyles();
   const copy = COPY[locale];
   const rtl = locale === 'he';
   const {pattern, state} = item;
-  const {title, detail} = patternCopy(pattern, locale);
-  const {icon, tone, hours} = visual(pattern);
-  const color = tones[tone];
+  const {title, detail} = useMemo(
+    () => patternCopy(pattern, locale),
+    [pattern, locale],
+  );
+  const {icon, tone, hours} = useMemo(() => visual(pattern), [pattern]);
+  const color = {low: colors.error, high: HIGH, calm: colors.teal}[tone];
   const [correcting, setCorrecting] = useState(false);
   const [correction, setCorrection] = useState('');
   const [busy, setBusy] = useState(false);
@@ -371,7 +397,7 @@ export function PersonalPatternsCard({
     setBusy(true);
     setFailed(false);
     try {
-      await view.decide(pattern, next, text);
+      await onDecide(pattern, next, text);
       setCorrecting(false);
       setCorrection('');
     } catch {
@@ -390,9 +416,15 @@ export function PersonalPatternsCard({
       style={[s.card, state === 'approved' && s.approved, setAside && s.aside]}>
       <View style={[s.heading, rtl && s.reverse]}>
         <View style={[s.icon, {backgroundColor: color + '1A'}]}>
-          <Icon name={icon} size={22} color={color} />
+          <Icon name={icon} size={18} color={color} />
         </View>
         <View style={s.grow}>
+          {state === 'approved' && canShare ? (
+            <View style={[s.inUse, rtl && s.reverse]}>
+              <Icon name="check-circle" size={16} color={colors.teal} />
+              <Text style={text(s.badge)}>{copy.inUse}</Text>
+            </View>
+          ) : null}
           {pattern.kind === 'bright-spot' && !setAside ? (
             <Text style={text(s.badge)}>{copy.bright}</Text>
           ) : null}
@@ -410,7 +442,7 @@ export function PersonalPatternsCard({
           {pattern.kind === 'weekday-weekend' ? (
             <WeekBars pattern={pattern} locale={locale} />
           ) : (
-            <DayStrip hours={hours} color={color} />
+            <DayStrip hours={hours} color={color} rtl={rtl} />
           )}
           <Text style={text(s.detail)}>{detail}</Text>
           <Text testID={id + '-evidence'} style={text(s.meta)}>
@@ -448,6 +480,7 @@ export function PersonalPatternsCard({
               onPress={() => decide('notAccurate', note)}
             />
             <Action
+              quiet
               label={copy.cancel}
               testID={id + '-correction-cancel'}
               disabled={busy}
@@ -470,17 +503,10 @@ export function PersonalPatternsCard({
         </View>
       ) : (
         <>
-          {state === 'approved' ? (
-            <View style={[s.inUse, rtl && s.reverse]}>
-              <Icon name="check-circle" size={18} color={colors.teal} />
-              <Text style={s.inUseText}>{copy.inUse}</Text>
-            </View>
-          ) : (
-            <Text style={text(s.share)}>
-              {view.canShare ? copy.share : copy.memoryOff}
-            </Text>
+          {canShare ? null : (
+            <Text style={text(s.memoryOff)}>{copy.memoryOff}</Text>
           )}
-          <View style={[s.actions, rtl && s.reverse]}>
+          <View style={[s.actions, s.split, rtl && s.reverse]}>
             {state === 'approved' ? (
               <Action
                 label={copy.stop}
@@ -493,22 +519,26 @@ export function PersonalPatternsCard({
                 primary
                 label={copy.use}
                 testID={id + '-use'}
-                disabled={busy || !view.canShare}
+                disabled={busy || !canShare}
                 onPress={() => decide('approved')}
               />
             )}
-            <Action
-              label={copy.notAccurate}
-              testID={id + '-not-accurate'}
-              disabled={busy}
-              onPress={() => setCorrecting(true)}
-            />
-            <Action
-              label={copy.hide}
-              testID={id + '-hide'}
-              disabled={busy}
-              onPress={() => decide('hidden')}
-            />
+            <View style={[s.secondary, rtl && s.reverse]}>
+              <Action
+                quiet
+                label={copy.notAccurate}
+                testID={id + '-not-accurate'}
+                disabled={busy}
+                onPress={() => setCorrecting(true)}
+              />
+              <Action
+                quiet
+                label={copy.hide}
+                testID={id + '-hide'}
+                disabled={busy}
+                onPress={() => decide('hidden')}
+              />
+            </View>
           </View>
         </>
       )}
@@ -519,115 +549,130 @@ export function PersonalPatternsCard({
       ) : null}
     </View>
   );
-}
+});
 
 // The web renderer has no direction style, and its page is always LTR.
 const ltr = Platform.select({native: {direction: 'ltr' as const}});
 
-const s = StyleSheet.create({
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  reverse: {flexDirection: 'row-reverse'},
-  grow: {flex: 1},
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: 20,
-    padding: 16,
-    marginTop: 12,
-  },
-  approved: {borderColor: colors.teal},
-  aside: {backgroundColor: 'transparent', paddingBottom: 10},
-  heading: {flexDirection: 'row', alignItems: 'center', gap: 12},
-  icon: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  badge: {color: colors.teal, fontSize: 12, fontWeight: '700'},
-  title: {color: colors.ink, fontSize: 17, lineHeight: 24, fontWeight: '700'},
-  detail: {color: colors.ink, fontSize: 14, lineHeight: 21, marginTop: 10},
-  meta: {color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 4},
-  share: {color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 12},
-  label: {color: colors.ink, fontSize: 14, fontWeight: '600', marginTop: 14},
-  strip: {marginTop: 14},
-  // Fixed physical direction, independent of the interface language.
-  track: {
-    flexDirection: 'row',
-    ...ltr,
-    height: 14,
-    borderRadius: 7,
-    overflow: 'hidden',
-    backgroundColor: '#E6EEEA',
-  },
-  hour: {flex: 1},
-  hourMark: {borderLeftWidth: 1, borderLeftColor: '#FFFFFF'},
-  axis: {
-    flexDirection: 'row',
-    ...ltr,
-    justifyContent: 'space-between',
-    marginTop: 4,
-  },
-  tick: {color: colors.muted, fontSize: 11},
-  barRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginVertical: 3,
-  },
-  barLabel: {width: 78, color: colors.ink, fontSize: 13},
-  bar: {
-    flex: 1,
-    flexDirection: 'row',
-    height: 14,
-    borderRadius: 7,
-    overflow: 'hidden',
-    backgroundColor: '#E6EEEA',
-  },
-  barFill: {height: 14, borderRadius: 7},
-  barValue: {
-    width: 38,
-    textAlign: 'center',
-    color: colors.ink,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  actions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 8,
-  },
-  action: {
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-    borderRadius: 22,
-  },
-  actionPrimary: {backgroundColor: colors.teal, paddingHorizontal: 18},
-  actionText: {color: colors.teal, fontSize: 14, fontWeight: '600'},
-  actionTextPrimary: {color: '#FFFFFF'},
-  dim: {opacity: 0.5},
-  inUse: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 12,
-  },
-  inUseText: {color: colors.teal, fontSize: 14, fontWeight: '700'},
-  input: {
-    minHeight: 48,
-    marginTop: 8,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 14,
-    backgroundColor: colors.page,
-    color: colors.ink,
-    fontSize: 14,
-  },
-  error: {color: '#9F2D27', fontSize: 13, lineHeight: 19, marginTop: 8},
-});
+const useStyles = chatStyles(colors =>
+  StyleSheet.create({
+    rtl: {textAlign: 'right', writingDirection: 'rtl'},
+    reverse: {flexDirection: 'row-reverse'},
+    grow: {flex: 1},
+    card: {
+      backgroundColor: colors.surface,
+      borderColor: colors.border,
+      borderWidth: 1,
+      borderRadius: 20,
+      padding: 16,
+      marginTop: 12,
+    },
+    approved: {borderColor: colors.teal, backgroundColor: colors.soft},
+    aside: {backgroundColor: 'transparent', paddingBottom: 10},
+    heading: {flexDirection: 'row', alignItems: 'center', gap: 10},
+    icon: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    badge: {color: colors.teal, fontSize: 12, fontWeight: '700'},
+    title: {color: colors.ink, fontSize: 16, lineHeight: 22, fontWeight: '700'},
+    detail: {color: colors.ink, fontSize: 14, lineHeight: 21, marginTop: 10},
+    meta: {color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 2},
+    memoryOff: {
+      color: colors.muted,
+      fontSize: 12,
+      lineHeight: 18,
+      marginTop: 12,
+    },
+    label: {color: colors.ink, fontSize: 14, fontWeight: '600', marginTop: 14},
+    strip: {marginTop: 12},
+    span: {
+      color: colors.ink,
+      fontSize: 13,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+      marginBottom: 6,
+    },
+    // Fixed physical direction, independent of the interface language.
+    track: {
+      flexDirection: 'row',
+      ...ltr,
+      height: 10,
+      borderRadius: 5,
+      overflow: 'hidden',
+      backgroundColor: colors.track,
+    },
+    hour: {flex: 1},
+    hourMark: {borderLeftWidth: 1, borderLeftColor: colors.surface},
+    axis: {
+      flexDirection: 'row',
+      ...ltr,
+      justifyContent: 'space-between',
+      marginTop: 4,
+    },
+    tick: {color: colors.muted, fontSize: 11, fontVariant: ['tabular-nums']},
+    barRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      marginVertical: 3,
+    },
+    barLabel: {width: 78, color: colors.ink, fontSize: 13},
+    bar: {
+      flex: 1,
+      flexDirection: 'row',
+      height: 14,
+      borderRadius: 7,
+      overflow: 'hidden',
+      backgroundColor: colors.track,
+    },
+    barFill: {height: 14, borderRadius: 7},
+    barValue: {
+      width: 38,
+      textAlign: 'center',
+      color: colors.ink,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    actions: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 4,
+      marginTop: 8,
+    },
+    split: {justifyContent: 'space-between'},
+    secondary: {flexDirection: 'row', alignItems: 'center'},
+    action: {
+      minHeight: 44,
+      justifyContent: 'center',
+      paddingHorizontal: 12,
+      borderRadius: 22,
+    },
+    actionPrimary: {backgroundColor: colors.teal, paddingHorizontal: 18},
+    actionText: {color: colors.teal, fontSize: 14, fontWeight: '600'},
+    actionTextPrimary: {color: colors.onTeal},
+    actionTextQuiet: {color: colors.muted, fontWeight: '500'},
+    dim: {opacity: 0.5},
+    inUse: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+    },
+    input: {
+      minHeight: 48,
+      marginTop: 8,
+      paddingHorizontal: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 14,
+      backgroundColor: colors.page,
+      color: colors.ink,
+      fontSize: 14,
+    },
+    error: {color: colors.error, fontSize: 13, lineHeight: 19, marginTop: 8},
+  }),
+);

@@ -29,7 +29,7 @@ const COPY = {
       'Start with a simple chat, or choose a focused specialist when you need one.',
     chat: 'Chat about my data',
     chatDescription:
-      'Ask in your own words. The assistant may suggest a focused investigation when useful.',
+      'Ask in your own words — e.g. "Why am I high after breakfast?" or "When do my lows happen?"',
     investigations: 'Investigations',
     improvements: 'Improvements',
     advisory:
@@ -41,7 +41,7 @@ const COPY = {
     subtitle: 'מתחילים בצ׳אט פשוט, או בוחרים מומחה ממוקד כשבאמת צריך אותו.',
     chat: 'שיחה על הנתונים שלי',
     chatDescription:
-      'שואלים במילים שלכם. העוזר יכול להציע חקירה ממוקדת כשזה מתאים.',
+      'שואלים במילים שלכם — למשל "למה הסוכר עולה אחרי ארוחת הבוקר?" או "מתי קורים לי אירועי סוכר נמוך?"',
     investigations: 'חקירות',
     improvements: 'שיפורים',
     advisory:

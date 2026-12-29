@@ -71,7 +71,7 @@ describe('PersonalChat', () => {
     jest.restoreAllMocks();
   });
 
-  it('opens an empty Hebrew composer with two starter questions and no automatic requests', () => {
+  it('opens an empty Hebrew composer with starter questions about past data and no automatic requests', () => {
     const runtime = fixture();
     act(() => {
       tree = renderer.create(
@@ -97,7 +97,12 @@ describe('PersonalChat', () => {
     expect(find('ai-chat-starter-1').props.accessibilityLabel).toContain(
       'בטווח',
     );
-    absent('ai-chat-starter-2');
+    ['בלילות', 'ארוחה', 'נמוכים'].forEach((topic, index) =>
+      expect(
+        find(`ai-chat-starter-${index + 2}`).props.accessibilityLabel,
+      ).toContain(topic),
+    );
+    absent('ai-chat-starter-5');
     absent('ai-patient-memory');
     press('ai-chat-starter-0');
     expect(runtime.sendQuestion).toHaveBeenCalledWith(
@@ -468,6 +473,38 @@ describe('PersonalChat', () => {
       rating: 'helpful',
       reasons: [],
     });
+  });
+
+  it('saves feedback through the latest runtime after typing, and refreshes the rating', () => {
+    const messages = [
+      {role: 'user' as const, content: 'Yesterday?'},
+      {role: 'assistant' as const, content: 'Recorded values'},
+    ];
+    const show = (runtime: AiAnalystModuleRuntime) => (
+      <PersonalChat locale="en" runtime={runtime} onOpenReports={jest.fn()} />
+    );
+    const first = fixture({messages});
+    act(() => {
+      tree = renderer.create(show(first));
+    });
+    const typed = fixture({messages, draft: 'More'});
+    act(() => tree.update(show(typed)));
+    press('ai-chat-helpful-1');
+    expect(first.saveFeedback).not.toHaveBeenCalled();
+    expect(typed.saveFeedback).toHaveBeenCalledTimes(1);
+    act(() =>
+      tree.update(
+        show(
+          fixture({
+            messages,
+            messageFeedback: {1: {rating: 'helpful', reasons: []}},
+          }),
+        ),
+      ),
+    );
+    expect(find('ai-chat-helpful-1').props.disabled).toBe(true);
+    act(() => tree.update(show(fixture({messages, busy: true}))));
+    expect(find('ai-chat-not-helpful-1').props.disabled).toBe(true);
   });
 
   it.each(['disabled', 'missing-credentials'] as const)(

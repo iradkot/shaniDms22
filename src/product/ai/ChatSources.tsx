@@ -1,4 +1,4 @@
-import React, {useRef, useState} from 'react';
+import React, {useCallback, useMemo, useRef, useState} from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -18,10 +18,8 @@ import {
   sanitizeChatEndpoints,
   type ChatEndpoint,
 } from '../../services/personalChat/external';
-import {
-  RecommendationButton,
-  recommendationColors as colors,
-} from './RecommendationControls';
+import {ChatThemeProvider, chatStyles} from './ChatTheme';
+import {RecommendationButton} from './RecommendationControls';
 
 const COPY = {
   he: {
@@ -68,11 +66,88 @@ interface ChatSourcesProps {
   readonly onClose: () => void;
 }
 
-export function ChatSources({locale, endpoints, webEnabled, onSave, onClose}: ChatSourcesProps) {
+interface SourceRowProps {
+  readonly source: ChatEndpoint;
+  readonly index: number;
+  readonly locale: AiLocale;
+  readonly busy: boolean;
+  readonly onChange: (id: string, field: 'name' | 'url', value: string) => void;
+  readonly onRemove: (id: string) => void;
+}
+
+/** Memoised so typing in one source leaves the others alone. */
+const SourceRow = React.memo(function SourceRow({
+  source,
+  index,
+  locale,
+  busy,
+  onChange,
+  onRemove,
+}: SourceRowProps) {
+  const {s: styles, colors} = useStyles();
   const copy = COPY[locale];
   const rtl = locale === 'he';
   const align = rtl && styles.rtl;
-  const row = [styles.row, rtl && styles.reverse];
+  const label = `${copy.name} ${index + 1}`;
+  return (
+    <View style={styles.fields}>
+      <View style={[styles.row, rtl && styles.reverse]}>
+        <Text style={[styles.label, styles.grow, align]}>{label}</Text>
+        <Pressable
+          testID={`chat-source-remove-${index}`}
+          accessibilityRole="button"
+          accessibilityLabel={`${copy.remove} ${source.name || label}`}
+          disabled={busy}
+          style={styles.remove}
+          onPress={() => onRemove(source.id)}>
+          <Text style={styles.danger}>{copy.remove}</Text>
+        </Pressable>
+      </View>
+      <TextInput
+        testID={`chat-source-name-${index}`}
+        accessibilityLabel={label}
+        editable={!busy}
+        autoCorrect={false}
+        maxLength={50}
+        placeholder={copy.name}
+        placeholderTextColor={colors.muted}
+        style={[styles.input, align]}
+        value={source.name}
+        onChangeText={value => onChange(source.id, 'name', value)}
+      />
+      <TextInput
+        testID={`chat-source-url-${index}`}
+        accessibilityLabel={`${copy.url} ${index + 1}`}
+        editable={!busy}
+        autoCapitalize="none"
+        autoComplete="off"
+        autoCorrect={false}
+        keyboardType="url"
+        placeholder="https://example.org/data.json"
+        placeholderTextColor={colors.muted}
+        style={[styles.input, styles.url]}
+        value={source.url}
+        onChangeText={value => onChange(source.id, 'url', value)}
+      />
+    </View>
+  );
+});
+
+/** Opened beside the chat, not inside it, so it brings its own chat theme. */
+export function ChatSources(props: ChatSourcesProps) {
+  return (
+    <ChatThemeProvider>
+      <SourcesSheet {...props} />
+    </ChatThemeProvider>
+  );
+}
+
+function SourcesSheet({locale, endpoints, webEnabled, onSave, onClose}: ChatSourcesProps) {
+  const {s: styles, colors} = useStyles();
+  const copy = COPY[locale];
+  const rtl = locale === 'he';
+  const align = rtl && styles.rtl;
+  const row = useMemo(() => [styles.row, rtl && styles.reverse], [styles, rtl]);
   const [drafts, setDrafts] = useState(endpoints);
   const [search, setSearch] = useState(webEnabled);
   const [busy, setBusy] = useState(false);
@@ -81,15 +156,27 @@ export function ChatSources({locale, endpoints, webEnabled, onSave, onClose}: Ch
   const scroll = useRef<ScrollView>(null);
   const adding = useRef(false);
 
-  const update = (next: React.SetStateAction<readonly ChatEndpoint[]>) => {
-    setDrafts(next);
-    setError(undefined);
-  };
+  const update = useCallback(
+    (next: (current: readonly ChatEndpoint[]) => readonly ChatEndpoint[]) => {
+      setDrafts(next);
+      setError(undefined);
+    },
+    [],
+  );
+  const change = useCallback(
+    (id: string, field: 'name' | 'url', value: string) =>
+      update(current => current.map(item => (item.id === id ? {...item, [field]: value} : item))),
+    [update],
+  );
+  const remove = useCallback(
+    (id: string) => update(current => current.filter(item => item.id !== id)),
+    [update],
+  );
 
   const add = () => {
     adding.current = true;
     const id = `source-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-    update([...drafts, {id, name: '', url: ''}]);
+    update(current => [...current, {id, name: '', url: ''}]);
   };
 
   const save = async () => {
@@ -165,53 +252,17 @@ export function ChatSources({locale, endpoints, webEnabled, onSave, onClose}: Ch
                 <Text style={[styles.hint, align]}>{copy.consent}</Text>
                 {drafts.length > 0 ? <Text style={[styles.hint, align]}>{copy.requirements}</Text> : null}
               </View>
-              {drafts.map((source, index) => {
-                const change = (field: 'name' | 'url', value: string) =>
-                  update(current => current.map(item => item.id === source.id ? {...item, [field]: value} : item));
-                const label = `${copy.name} ${index + 1}`;
-                return (
-                  <View key={source.id} style={styles.fields}>
-                    <View style={row}>
-                      <Text style={[styles.label, styles.grow, align]}>{label}</Text>
-                      <Pressable
-                        testID={`chat-source-remove-${index}`}
-                        accessibilityRole="button"
-                        accessibilityLabel={`${copy.remove} ${source.name || label}`}
-                        disabled={busy}
-                        style={styles.remove}
-                        onPress={() => update(drafts.filter(item => item.id !== source.id))}>
-                        <Text style={styles.danger}>{copy.remove}</Text>
-                      </Pressable>
-                    </View>
-                    <TextInput
-                      testID={`chat-source-name-${index}`}
-                      accessibilityLabel={label}
-                      editable={!busy}
-                      autoCorrect={false}
-                      maxLength={50}
-                      placeholder={copy.name}
-                      placeholderTextColor={colors.muted}
-                      style={[styles.input, align]}
-                      value={source.name}
-                      onChangeText={value => change('name', value)}
-                    />
-                    <TextInput
-                      testID={`chat-source-url-${index}`}
-                      accessibilityLabel={`${copy.url} ${index + 1}`}
-                      editable={!busy}
-                      autoCapitalize="none"
-                      autoComplete="off"
-                      autoCorrect={false}
-                      keyboardType="url"
-                      placeholder="https://example.org/data.json"
-                      placeholderTextColor={colors.muted}
-                      style={[styles.input, styles.url]}
-                      value={source.url}
-                      onChangeText={value => change('url', value)}
-                    />
-                  </View>
-                );
-              })}
+              {drafts.map((source, index) => (
+                <SourceRow
+                  key={source.id}
+                  source={source}
+                  index={index}
+                  locale={locale}
+                  busy={busy}
+                  onChange={change}
+                  onRemove={remove}
+                />
+              ))}
               {drafts.length < MAX_CHAT_ENDPOINTS ? (
                 <RecommendationButton
                   label={copy.add}
@@ -242,43 +293,45 @@ export function ChatSources({locale, endpoints, webEnabled, onSave, onClose}: Ch
   );
 }
 
-const styles = StyleSheet.create({
-  overlay: {flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(7,32,29,0.35)'},
-  panel: {
-    alignSelf: 'center',
-    width: '100%',
-    maxWidth: 540,
-    maxHeight: '90%',
-    paddingHorizontal: 18,
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-  },
-  title: {color: colors.ink, fontSize: 21, fontWeight: '700', paddingVertical: 18},
-  heading: {color: colors.ink, fontSize: 16, fontWeight: '700'},
-  hint: {color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: 5},
-  scroll: {flexGrow: 0},
-  inner: {gap: 14, paddingBottom: 12},
-  section: {paddingTop: 14, borderTopWidth: 1, borderColor: colors.border},
-  row: {flexDirection: 'row', alignItems: 'center', gap: 12},
-  reverse: {flexDirection: 'row-reverse'},
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  grow: {flex: 1},
-  fields: {backgroundColor: colors.page, borderRadius: 16, paddingHorizontal: 12, paddingBottom: 4},
-  label: {color: colors.ink, fontSize: 14, fontWeight: '600'},
-  remove: {minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center'},
-  input: {
-    minHeight: 46,
-    marginBottom: 10,
-    paddingHorizontal: 12,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: 12,
-    color: colors.ink,
-    backgroundColor: '#FFFFFF',
-    fontSize: 16,
-  },
-  url: {textAlign: 'left', writingDirection: 'ltr'},
-  danger: {color: '#9F2D27', fontSize: 14, lineHeight: 20},
-  actions: {paddingTop: 8, paddingBottom: 14},
-});
+const useStyles = chatStyles(colors =>
+  StyleSheet.create({
+    overlay: {flex: 1, justifyContent: 'flex-end', backgroundColor: colors.overlay},
+    panel: {
+      alignSelf: 'center',
+      width: '100%',
+      maxWidth: 540,
+      maxHeight: '90%',
+      paddingHorizontal: 18,
+      backgroundColor: colors.surface,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+    },
+    title: {color: colors.ink, fontSize: 21, fontWeight: '700', paddingVertical: 18},
+    heading: {color: colors.ink, fontSize: 16, fontWeight: '700'},
+    hint: {color: colors.muted, fontSize: 14, lineHeight: 21, marginTop: 5},
+    scroll: {flexGrow: 0},
+    inner: {gap: 14, paddingBottom: 12},
+    section: {paddingTop: 14, borderTopWidth: 1, borderColor: colors.border},
+    row: {flexDirection: 'row', alignItems: 'center', gap: 12},
+    reverse: {flexDirection: 'row-reverse'},
+    rtl: {textAlign: 'right', writingDirection: 'rtl'},
+    grow: {flex: 1},
+    fields: {backgroundColor: colors.soft, borderRadius: 16, paddingHorizontal: 12, paddingBottom: 4},
+    label: {color: colors.ink, fontSize: 14, fontWeight: '600'},
+    remove: {minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center'},
+    input: {
+      minHeight: 46,
+      marginBottom: 10,
+      paddingHorizontal: 12,
+      borderColor: colors.border,
+      borderWidth: 1,
+      borderRadius: 12,
+      color: colors.ink,
+      backgroundColor: colors.surface,
+      fontSize: 16,
+    },
+    url: {textAlign: 'left', writingDirection: 'ltr'},
+    danger: {color: colors.error, fontSize: 14, lineHeight: 20},
+    actions: {paddingTop: 8, paddingBottom: 14},
+  }),
+);

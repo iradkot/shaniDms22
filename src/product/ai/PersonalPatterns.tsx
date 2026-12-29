@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -20,19 +20,21 @@ import {
 import {MINIMUM_ADEQUATE_COVERAGE_PERCENT} from '../../modules/trends';
 import {formatDateTime} from '../time/formatEventTime';
 import {PersonalPatternsCard} from './PersonalPatternsCard';
-import {
-  RecommendationButton,
-  recommendationColors as colors,
-} from './RecommendationControls';
-import type {PersonalPatternsView} from './usePersonalPatterns';
+import {chatStyles} from './ChatTheme';
+import {RecommendationButton} from './RecommendationControls';
+import type {
+  PersonalPatternItem,
+  PersonalPatternsView,
+} from './usePersonalPatterns';
 
 const COPY = {
   he: {
     title: 'הדפוסים שלי',
     entry: 'מה חזר על עצמו בנתונים שלך',
     intro: (days: number) => `מה חזר על עצמו ב־${days} הימים המלאים האחרונים`,
-    privacy: `החישוב נעשה במכשיר. רק דפוס שאישרת נשלח לשירות ה־AI, יחד עם שאלות הצ׳אט, עד ${PATTERN_STALE_AFTER_DAYS} ימים מהחישוב האחרון. כניסה למסך מעדכנת את החישוב.`,
-    updated: 'חושב ב־',
+    privacy: `החישוב נעשה במכשיר. רק דפוס שאישרת נשלח לשירות ה־AI, יחד עם שאלות הצ׳אט, עד ${PATTERN_STALE_AFTER_DAYS} ימים מהחישוב האחרון.`,
+    updated: (time: string) => `חושב ב־${time}. כניסה למסך מעדכנת את החישוב.`,
+    updating: 'מעדכן את החישוב…',
     loading: 'מחפש מה חזר על עצמו…',
     error: 'לא הצלחנו לחשב את הדפוסים. צריך חיבור ל־Nightscout ונתונים מלאים.',
     retry: 'ניסיון נוסף',
@@ -51,8 +53,10 @@ const COPY = {
     title: 'My patterns',
     entry: 'What has repeated in your data',
     intro: (days: number) => `What repeated in your last ${days} full days`,
-    privacy: `Calculated on this device. Only patterns you approve are sent to the AI service with your chat questions, for up to ${PATTERN_STALE_AFTER_DAYS} days after they were last calculated. Opening this screen updates them.`,
-    updated: 'Calculated ',
+    privacy: `Calculated on this device. Only patterns you approve are sent to the AI service with your chat questions, for up to ${PATTERN_STALE_AFTER_DAYS} days after they were last calculated.`,
+    updated: (time: string) =>
+      `Calculated ${time}. Opening this screen updates it.`,
+    updating: 'Updating…',
     loading: 'Looking for what repeats…',
     error:
       'Patterns could not be calculated. This needs a Nightscout connection and complete data.',
@@ -78,6 +82,7 @@ export function PersonalPatternsEntry({
   locale: AiLocale;
   onPress: () => void;
 }) {
+  const {s, colors} = useStyles();
   const copy = COPY[locale];
   const rtl = locale === 'he';
   return (
@@ -112,6 +117,7 @@ export function PersonalPatternsContent({
   locale: AiLocale;
   view: PersonalPatternsView;
 }) {
+  const {s, colors} = useStyles();
   const copy = COPY[locale];
   const rtl = locale === 'he';
   const [showAside, setShowAside] = useState(false);
@@ -122,21 +128,31 @@ export function PersonalPatternsContent({
     refresh.current().catch(() => undefined);
   }, []);
   const text = (style: object) => [style, rtl && s.rtl];
-  const aside = view.items.filter(
-    ({state}) => state === 'hidden' || state === 'notAccurate',
-  );
-  const visible = view.items.filter(item => !aside.includes(item));
-  const cards = (items: typeof visible) =>
-    items.map(item => (
+  const {items, canShare, decide} = view;
+  const [visible, aside] = useMemo(() => {
+    const shown: PersonalPatternItem[] = [];
+    const setAside: PersonalPatternItem[] = [];
+    items.forEach(item =>
+      (item.state === 'hidden' || item.state === 'notAccurate'
+        ? setAside
+        : shown
+      ).push(item),
+    );
+    return [shown, setAside];
+  }, [items]);
+  const cards = (list: readonly PersonalPatternItem[]) =>
+    list.map(item => (
       <PersonalPatternsCard
         key={item.pattern.id}
         item={item}
-        view={view}
+        canShare={canShare}
+        onDecide={decide}
         locale={locale}
       />
     ));
 
-  if (status === 'idle' || status === 'loading') {
+  // A recalculation keeps the list, and the place in it.
+  if (status === 'idle' || (status === 'loading' && !items.length)) {
     return (
       <View style={s.center} accessibilityLiveRegion="polite">
         <ActivityIndicator color={colors.teal} />
@@ -161,8 +177,9 @@ export function PersonalPatternsContent({
       </View>
     );
   }
-  return (
+  const list = (
     <ScrollView
+      style={s.grow}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={s.content}>
       {status === 'insufficient' ? (
@@ -185,13 +202,19 @@ export function PersonalPatternsContent({
           <Text style={text(s.intro)}>
             {copy.intro(examined?.windowDays ?? 0)}
           </Text>
-          <Text style={text(s.small)}>{copy.privacy}</Text>
           {examined ? (
-            <Text style={text(s.small)}>
-              {copy.updated + formatDateTime(examined.computedAt, locale)}
-            </Text>
+            <View style={[s.updated, rtl && s.reverse]}>
+              {status === 'loading' ? (
+                <ActivityIndicator size="small" color={colors.teal} />
+              ) : null}
+              <Text style={[text(s.small), s.grow]}>
+                {status === 'loading'
+                  ? copy.updating
+                  : copy.updated(formatDateTime(examined.computedAt, locale))}
+              </Text>
+            </View>
           ) : null}
-          {view.items.length ? (
+          {items.length ? (
             cards(visible)
           ) : (
             <View style={s.center} testID="ai-patterns-none">
@@ -224,6 +247,17 @@ export function PersonalPatternsContent({
       <Text style={text(s.disclaimer)}>{copy.disclaimer}</Text>
     </ScrollView>
   );
+  return (
+    <View style={s.grow}>
+      {/* Stays above the list, so it is in view whenever a pattern is approved. */}
+      {status === 'insufficient' ? null : (
+        <Text testID="ai-patterns-privacy" style={text(s.privacy)}>
+          {copy.privacy}
+        </Text>
+      )}
+      {list}
+    </View>
+  );
 }
 
 export function PersonalPatterns({
@@ -237,6 +271,7 @@ export function PersonalPatterns({
   visible: boolean;
   onClose: () => void;
 }) {
+  const {s, colors} = useStyles();
   const copy = COPY[locale];
   const rtl = locale === 'he';
   return (
@@ -274,78 +309,93 @@ export function PersonalPatterns({
   );
 }
 
-const s = StyleSheet.create({
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  reverse: {flexDirection: 'row-reverse'},
-  grow: {flex: 1},
-  page: {flex: 1, backgroundColor: colors.page},
-  frame: {flex: 1, width: '100%', maxWidth: 620, alignSelf: 'center'},
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  headerTitle: {
-    flex: 1,
-    paddingHorizontal: 8,
-    color: colors.ink,
-    fontSize: 22,
-    fontWeight: '700',
-  },
-  close: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  content: {paddingHorizontal: 16, paddingBottom: 32},
-  intro: {color: colors.ink, fontSize: 16, lineHeight: 23, fontWeight: '600'},
-  small: {color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 4},
-  center: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    paddingVertical: 48,
-    paddingHorizontal: 28,
-  },
-  centerTitle: {
-    color: colors.ink,
-    fontSize: 18,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  centerText: {
-    color: colors.muted,
-    fontSize: 14,
-    lineHeight: 21,
-    textAlign: 'center',
-  },
-  asideToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 48,
-    marginTop: 14,
-  },
-  asideText: {flex: 1, color: colors.teal, fontSize: 14, fontWeight: '600'},
-  disclaimer: {
-    color: colors.muted,
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: 20,
-  },
-  entry: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    minHeight: 72,
-    padding: 18,
-    marginTop: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
-  },
-  entryPressed: {backgroundColor: colors.soft},
-  entryTitle: {color: colors.ink, fontSize: 16, fontWeight: '700'},
-});
+const useStyles = chatStyles(colors =>
+  StyleSheet.create({
+    rtl: {textAlign: 'right', writingDirection: 'rtl'},
+    reverse: {flexDirection: 'row-reverse'},
+    grow: {flex: 1},
+    page: {flex: 1, backgroundColor: colors.page},
+    frame: {flex: 1, width: '100%', maxWidth: 620, alignSelf: 'center'},
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    headerTitle: {
+      flex: 1,
+      paddingHorizontal: 8,
+      color: colors.ink,
+      fontSize: 22,
+      fontWeight: '700',
+    },
+    close: {
+      width: 44,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    content: {paddingHorizontal: 16, paddingBottom: 32},
+    intro: {color: colors.ink, fontSize: 16, lineHeight: 23, fontWeight: '600'},
+    small: {color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 4},
+    updated: {flexDirection: 'row', alignItems: 'center', gap: 8},
+    privacy: {
+      marginHorizontal: 16,
+      marginBottom: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 12,
+      overflow: 'hidden',
+      backgroundColor: colors.soft,
+      color: colors.ink,
+      fontSize: 13,
+      lineHeight: 19,
+    },
+    center: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 12,
+      paddingVertical: 48,
+      paddingHorizontal: 28,
+    },
+    centerTitle: {
+      color: colors.ink,
+      fontSize: 18,
+      fontWeight: '700',
+      textAlign: 'center',
+    },
+    centerText: {
+      color: colors.muted,
+      fontSize: 14,
+      lineHeight: 21,
+      textAlign: 'center',
+    },
+    asideToggle: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      minHeight: 48,
+      marginTop: 14,
+    },
+    asideText: {flex: 1, color: colors.teal, fontSize: 14, fontWeight: '600'},
+    disclaimer: {
+      color: colors.muted,
+      fontSize: 12,
+      lineHeight: 18,
+      marginTop: 20,
+    },
+    entry: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 14,
+      minHeight: 72,
+      padding: 18,
+      marginTop: 8,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 20,
+      backgroundColor: colors.surface,
+    },
+    entryPressed: {backgroundColor: colors.soft},
+    entryTitle: {color: colors.ink, fontSize: 16, fontWeight: '700'},
+  }),
+);

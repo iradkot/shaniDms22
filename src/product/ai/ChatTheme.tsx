@@ -6,7 +6,7 @@ import {getThemeById, type AppThemeId} from '../../style/theme';
 /** The original light palette. Screens outside the chat use it directly. */
 export const recommendationColors = {
   ink: '#163A38',
-  muted: '#5C716E',
+  muted: '#536764',
   teal: '#116B60',
   border: '#D5E5DF',
   soft: '#EDF6F1',
@@ -38,9 +38,9 @@ const light: ChatPalette = {
   onTeal: '#FFFFFF',
   bubble: '#DFF1EB',
   selected: '#DCEFE5',
-  control: '#93AFA5',
+  control: '#6E8C82',
   track: '#E6EEEB',
-  previous: '#6F8883',
+  previous: '#5A716D',
   error: '#9F2D27',
   errorSoft: '#FCF0E9',
   overlay: 'rgba(7,32,29,0.4)',
@@ -79,9 +79,9 @@ function palette(id: AppThemeId): ChatPalette {
         soft: '#2B3648',
         bubble: '#31405A',
         selected: '#3A4766',
-        control: '#8391A7',
+        control: '#8E9CB1',
         track: '#374357',
-        previous: '#A3AFC1',
+        previous: '#B0BBCB',
         error: '#FFB4AB',
         errorSoft: '#46272A',
         overlay: 'rgba(0,0,0,0.6)',
@@ -104,10 +104,10 @@ function palette(id: AppThemeId): ChatPalette {
       return {
         ...base,
         muted: '#3F3F3F',
-        teal: shades.green[900],
+        teal: '#124A17',
         onTeal: '#FFFFFF',
         soft: '#EDF4ED',
-        border: '#9A8585',
+        border: '#7A6666',
         bubble: '#DDEFDD',
         selected: '#CFE8CF',
         control: '#555555',
@@ -135,14 +135,14 @@ function palette(id: AppThemeId): ChatPalette {
       return {
         ...light,
         ...base,
-        muted: '#705A6C',
+        muted: '#6A5466',
         teal: theme.primaryColor,
         soft: '#F8EAF4',
         bubble: '#F3DDEE',
         selected: '#EBCFE6',
-        control: '#A88CA4',
+        control: '#8C6F88',
         track: '#F0E3EB',
-        previous: '#8A7086',
+        previous: '#6A5466',
       };
     default:
       return light;

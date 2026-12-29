@@ -144,42 +144,62 @@ export function usePersonalPatterns(
     }
   }, [store, locale]);
 
-  const decide: PersonalPatternsView['decide'] = async (
-    pattern,
-    state,
-    correction,
-  ) => {
-    if (
-      !store ||
-      active.current !== store ||
-      !loaded?.set.patterns.includes(pattern) ||
-      (state === 'approved' && !memoryEnabled)
-    ) {
-      throw new Error('Pattern unavailable');
-    }
-    const records = await store.write(saved =>
-      decidePattern(saved, {pattern, state, correction, now: Date.now()}),
-    );
-    if (active.current === store) {
-      setLoaded(value => value && {...value, records});
-    }
-  };
+  // Decisions change only the records, so `decide` stays the same for them.
+  const set = loaded?.set;
+  const records = loaded?.records;
+  const decide = useCallback<PersonalPatternsView['decide']>(
+    async (pattern, state, correction) => {
+      if (
+        !store ||
+        active.current !== store ||
+        !set?.patterns.includes(pattern) ||
+        (state === 'approved' && !memoryEnabled)
+      ) {
+        throw new Error('Pattern unavailable');
+      }
+      const next = await store.write(saved =>
+        decidePattern(saved, {pattern, state, correction, now: Date.now()}),
+      );
+      if (active.current === store) {
+        setLoaded(value => value && {...value, records: next});
+      }
+    },
+    [store, set, memoryEnabled],
+  );
 
-  const view: PersonalPatternsView = {
-    status,
-    canShare: memoryEnabled,
-    items: (loaded?.set.patterns ?? []).map(pattern => {
-      const record = patternRecordFor(loaded?.records ?? [], pattern);
-      return {
-        pattern,
-        state: record?.state ?? 'suggested',
-        ...(record?.correction ? {correction: record.correction} : {}),
-      };
+  // An unchanged item keeps its identity, so only the decided card renders.
+  const known = useRef(new WeakMap<PersonalPattern, PersonalPatternItem>());
+  const items = useMemo(
+    () =>
+      (set?.patterns ?? []).map(pattern => {
+        const record = patternRecordFor(records ?? [], pattern);
+        const state = record?.state ?? 'suggested';
+        const correction = record?.correction || undefined;
+        const previous = known.current.get(pattern);
+        if (previous?.state === state && previous.correction === correction) {
+          return previous;
+        }
+        const item: PersonalPatternItem = {
+          pattern,
+          state,
+          ...(correction ? {correction} : {}),
+        };
+        known.current.set(pattern, item);
+        return item;
+      }),
+    [set, records],
+  );
+  const view = useMemo<PersonalPatternsView>(
+    () => ({
+      status,
+      canShare: memoryEnabled,
+      items,
+      ...(set ? {examined: set} : {}),
+      refresh,
+      decide,
     }),
-    ...(loaded ? {examined: loaded.set} : {}),
-    refresh,
-    decide,
-  };
+    [status, memoryEnabled, items, set, refresh, decide],
+  );
   return {
     available: !!store && !!loadPatternGlucose,
     view,

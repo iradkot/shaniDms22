@@ -59,6 +59,9 @@ type ActiveConversation = AiConversationSummary & {
   readonly suggestion?: AiMemorySuggestion;
 };
 
+type FeedbackInput = Parameters<
+  NonNullable<AiAnalystModuleRuntime['saveFeedback']>
+>[0];
 type Chat = Parameters<typeof runRecommendation>[0]['chat'];
 export type RecommendationEvidence =
   | string
@@ -706,34 +709,35 @@ export function useRecommendationRuntime(
     }
   };
 
-  const mutateMemory = async (
-    change: (value: RecommendationMemory) => RecommendationMemory,
-  ) => {
-    if (!store) {
-      throw new Error('Workspace unavailable');
-    }
-    const identity = ports.scopeId;
-    const epoch = scopeEpoch.current;
-    const stillInScope = () =>
-      scope.current === identity && scopeEpoch.current === epoch;
-    setMemoryBusy(true);
-    setMemoryError(undefined);
-    try {
-      const saved = await store.update(change);
-      if (stillInScope()) {
-        setMemory(saved);
+  const mutateMemory = useCallback(
+    async (change: (value: RecommendationMemory) => RecommendationMemory) => {
+      if (!store) {
+        throw new Error('Workspace unavailable');
       }
-    } catch (caught) {
-      if (stillInScope()) {
-        setMemoryError(storageError(ports.locale));
+      const identity = ports.scopeId;
+      const epoch = scopeEpoch.current;
+      const stillInScope = () =>
+        scope.current === identity && scopeEpoch.current === epoch;
+      setMemoryBusy(true);
+      setMemoryError(undefined);
+      try {
+        const saved = await store.update(change);
+        if (stillInScope()) {
+          setMemory(saved);
+        }
+      } catch (caught) {
+        if (stillInScope()) {
+          setMemoryError(storageError(ports.locale));
+        }
+        throw caught;
+      } finally {
+        if (stillInScope()) {
+          setMemoryBusy(false);
+        }
       }
-      throw caught;
-    } finally {
-      if (stillInScope()) {
-        setMemoryBusy(false);
-      }
-    }
-  };
+    },
+    [store, ports.scopeId, ports.locale],
+  );
 
   const openSavedConversation = async (
     conversationId: string,
@@ -833,21 +837,30 @@ export function useRecommendationRuntime(
     }
   };
 
-  const historyById = new Map(
-    base.snapshot.history.map(item => [item.id, item]),
-  );
-  for (const item of memory?.conversations ?? []) {
-    historyById.set(item.id, item);
-  }
-  const history = [...historyById.values()]
-    .filter(isAiConversationAllowed)
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-  const messageFeedback: Record<number, AiRecommendationFeedback> = {};
-  for (const feedback of memory?.feedback ?? []) {
-    if (feedback.conversationId === session?.id) {
-      messageFeedback[feedback.messageIndex] = feedback;
+  const baseHistory = base.snapshot.history;
+  const savedConversations = memory?.conversations;
+  const history = useMemo(() => {
+    const historyById = new Map(baseHistory.map(item => [item.id, item]));
+    for (const item of savedConversations ?? []) {
+      historyById.set(item.id, item);
     }
-  }
+    return [...historyById.values()]
+      .filter(isAiConversationAllowed)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    // The release policy decides which conversations the filter allows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseHistory, savedConversations, currentRecommendations]);
+  const savedFeedback = memory?.feedback;
+  const sessionId = session?.id;
+  const messageFeedback = useMemo(() => {
+    const byMessage: Record<number, AiRecommendationFeedback> = {};
+    for (const feedback of savedFeedback ?? []) {
+      if (feedback.conversationId === sessionId) {
+        byMessage[feedback.messageIndex] = feedback;
+      }
+    }
+    return byMessage;
+  }, [savedFeedback, sessionId]);
   const ownConversation =
     surface?.kind === 'conversation' &&
     session !== undefined &&
@@ -908,6 +921,49 @@ export function useRecommendationRuntime(
       });
     }
   };
+  const draftTarget = useRef({own: true, base});
+  draftTarget.current = {own: ownConversation || landing, base};
+  const updateDraft = useCallback((value: string) => {
+    const target = draftTarget.current;
+    if (target.own) {
+      setDraft(value);
+    } else {
+      target.base.setDraft(value);
+    }
+  }, []);
+  const saveFeedback = useCallback(
+    async (feedback: FeedbackInput) => {
+      const message = session?.messages[feedback.messageIndex];
+      if (!session || message?.role !== 'assistant' || busy) {
+        throw new Error('Recommendation unavailable');
+      }
+      const question =
+        session.messages
+          .slice(0, feedback.messageIndex)
+          .filter(item => item.role === 'user')
+          .pop()?.content ?? '';
+      await mutateMemory(value => ({
+        ...value,
+        feedback: [
+          ...value.feedback.filter(
+            item =>
+              !(
+                item.conversationId === session.id &&
+                item.messageIndex === feedback.messageIndex
+              ),
+          ),
+          {
+            conversationId: session.id,
+            ...feedback,
+            question,
+            answerExcerpt: message.content.slice(0, 700),
+            at: Date.now(),
+          },
+        ],
+      }));
+    },
+    [session, busy, mutateMemory],
+  );
   const ownSnapshot = surface
     ? {
         surface,
@@ -1023,13 +1079,7 @@ export function useRecommendationRuntime(
       };
       await execute(start, recommendationPrompt(start.request, start.locale));
     },
-    setDraft: value => {
-      if (ownConversation || landing) {
-        setDraft(value);
-      } else {
-        base.setDraft(value);
-      }
-    },
+    setDraft: updateDraft,
     sendQuestion,
     send: () => sendQuestion(draft),
     ...(approval.pending?.request.kind === 'search'
@@ -1261,38 +1311,7 @@ export function useRecommendationRuntime(
         .join('\n');
       await execute(start, question, session);
     },
-    saveFeedback: ownConversation
-      ? async feedback => {
-          const message = session?.messages[feedback.messageIndex];
-          if (!session || message?.role !== 'assistant' || busy) {
-            throw new Error('Recommendation unavailable');
-          }
-          const question =
-            session.messages
-              .slice(0, feedback.messageIndex)
-              .filter(item => item.role === 'user')
-              .pop()?.content ?? '';
-          await mutateMemory(value => ({
-            ...value,
-            feedback: [
-              ...value.feedback.filter(
-                item =>
-                  !(
-                    item.conversationId === session.id &&
-                    item.messageIndex === feedback.messageIndex
-                  ),
-              ),
-              {
-                conversationId: session.id,
-                ...feedback,
-                question,
-                answerExcerpt: message.content.slice(0, 700),
-                at: Date.now(),
-              },
-            ],
-          }));
-        }
-      : undefined,
+    saveFeedback: ownConversation ? saveFeedback : undefined,
     dismissMemorySuggestion,
     ...(patterns.available ? {personalPatterns: patterns.view} : {}),
     saveMemoryNote: async note => {

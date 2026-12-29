@@ -15,12 +15,24 @@ const localDate = (iso: string) =>
 const dates = (period: ChatComparison['current']) =>
   range(localDate(period.startDate), localDate(period.endDate));
 
-function Meter({value, latest}: {value: number; latest: boolean}) {
+const round = (value: number) => Number(value.toFixed(1));
+const share = (value: number) =>
+  value > 0 && value < 0.1 ? '<0.1%' : round(value) + '%';
+
+function Meter({
+  value,
+  max,
+  latest,
+}: {
+  value: number;
+  max: number;
+  latest: boolean;
+}) {
   const {s} = useStyles();
   return (
     <View style={s.value}>
       <Text selectable style={[s.percent, latest && s.latest]}>
-        {value}%
+        {'\u200e' + share(value)}
       </Text>
       <View style={s.track}>
         {value > 0 ? (
@@ -28,7 +40,7 @@ function Meter({value, latest}: {value: number; latest: boolean}) {
             style={[
               s.fill,
               latest ? s.currentFill : s.previousFill,
-              {width: `${value}%`},
+              {width: `${Math.min(100, (value / max) * 100)}%`},
             ]}
           />
         ) : null}
@@ -37,8 +49,9 @@ function Meter({value, latest}: {value: number; latest: boolean}) {
   );
 }
 
-/** Every track uses the same 0–100% axis. Rows are independent, since the
- * fixed thresholds overlap and may differ from the personal target. */
+/** Both tracks in a row share one axis: 0–100%, or 0–10% when both values are
+ * small, which the row then states. Rows are independent, since the fixed
+ * thresholds overlap and may differ from the personal target. */
 export function ChatComparisonCard({
   value,
   locale,
@@ -74,8 +87,9 @@ export function ChatComparisonCard({
         <View style={[s.swatch, latest ? s.currentFill : s.previousFill]} />
         <Text style={[s.keyText, latest && s.latest]}>{label}</Text>
       </View>
-      <Text selectable style={[s.date, latest && s.latest]}>
-        {period}
+      <Text selectable style={[s.date, latest && s.latestDate]}>
+        {/* Word joiners keep the two dates on one line. */}
+        {period.replace('–', '\u2060–\u2060')}
       </Text>
     </View>
   );
@@ -86,15 +100,30 @@ export function ChatComparisonCard({
     to: number,
     detail?: string,
   ) => {
+    const max = id === 'target' || Math.max(from, to) > 10 ? 100 : 10;
+    const axis =
+      max === 10 ? (he ? 'סולם ' : 'Scale ') + range('0', '10%') : undefined;
+    // From the rounded shares, so the change matches the numbers beside it.
+    const points = Math.abs(round(round(to) - round(from)));
+    const size = from !== to && points === 0 ? '<0.1' : String(points);
+    const up = to > from;
     const arrow =
-      from === to ? 'arrow-right' : to > from ? 'trending-up' : 'trending-down';
+      from === to ? 'equal' : up ? 'arrow-up-bold' : 'arrow-down-bold';
+    const spoken =
+      from === to
+        ? he
+          ? 'ללא שינוי'
+          : 'No change'
+        : he
+        ? `${up ? 'עלייה' : 'ירידה'} של ${size} נקודות אחוז`
+        : `${up ? 'Up' : 'Down'} ${size} percentage points`;
     return (
       <View
         testID={'ai-compare-' + index + '-' + id}
         accessible
         accessibilityLabel={`${id === 'window' ? '' : whole} ${label} ${
           detail ?? ''
-        }. ${prev} ${from}%. ${next} ${to}%.`}
+        }. ${prev} ${share(from)}. ${next} ${share(to)}. ${spoken}.`}
         style={[s.row, reverse, id === 'window' && s.band]}>
         <View style={s.label}>
           <Text selectable style={[s.metric, rtl]}>
@@ -105,12 +134,19 @@ export function ChatComparisonCard({
               {detail}
             </Text>
           ) : null}
+          {axis ? <Text style={[s.detail, rtl]}>{axis}</Text> : null}
         </View>
-        <Meter value={from} latest={false} />
-        <View style={[s.trend, he && s.mirror]}>
+        <Meter value={from} max={max} latest={false} />
+        <View style={s.trend}>
+          {/* Neutral on purpose: up is not good or bad by itself. */}
           <Icon name={arrow} color={colors.muted} size={18} />
+          {from === to ? null : (
+            <Text style={s.delta}>
+              {'\u200e' + (up ? '+' : '−') + size}
+            </Text>
+          )}
         </View>
-        <Meter value={to} latest />
+        <Meter value={to} max={max} latest />
       </View>
     );
   };
@@ -169,7 +205,7 @@ const useStyles = chatStyles(colors =>
     row: {flexDirection: 'row', alignItems: 'center', paddingVertical: 5},
     reverse: {flexDirection: 'row-reverse'},
     rtl: {writingDirection: 'rtl', textAlign: 'right'},
-    label: {flex: 1.35, minWidth: 0},
+    label: {flex: 1.2, minWidth: 0},
     heading: {fontSize: 13, color: colors.muted, fontWeight: '600'},
     header: {
       paddingTop: 10,
@@ -201,6 +237,7 @@ const useStyles = chatStyles(colors =>
       writingDirection: 'ltr',
       color: colors.muted,
     },
+    latestDate: {color: colors.teal},
     latest: {color: colors.teal, fontWeight: '700'},
     track: {
       marginTop: 4,
@@ -227,8 +264,14 @@ const useStyles = chatStyles(colors =>
     },
     keyText: {fontSize: 13, lineHeight: 18, color: colors.muted},
     swatch: {width: 16, height: 9, borderRadius: 5},
-    trend: {width: 32, alignItems: 'center'},
-    mirror: {transform: [{scaleX: -1}]},
+    trend: {width: 40, alignItems: 'center'},
+    delta: {
+      fontSize: 11,
+      lineHeight: 13,
+      fontVariant: ['tabular-nums'],
+      color: colors.muted,
+      writingDirection: 'ltr',
+    },
     band: {
       marginTop: 4,
       paddingTop: 9,

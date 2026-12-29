@@ -1,4 +1,4 @@
-import React, {memo, useEffect, useState} from 'react';
+import React, {memo, useCallback, useEffect, useMemo, useState} from 'react';
 import {
   Linking,
   Platform,
@@ -39,7 +39,7 @@ const COPY = {
   },
 };
 
-export function PersonalChatSources({
+export const PersonalChatSources = memo(function PersonalChatSources({
   locale,
   sources,
 }: {
@@ -48,9 +48,14 @@ export function PersonalChatSources({
 }) {
   const {s, colors} = useStyles();
   const [failed, setFailed] = useState(false);
-  const links = sources
-    ?.map((source, index) => ({...source, index}))
-    .filter(source => isPublicCitationUrl(source.url));
+  const links = useMemo(
+    () =>
+      sources
+        ?.map((source, index) => ({...source, index}))
+        .filter(source => isPublicCitationUrl(source.url))
+        .map(source => ({...source, host: new URL(source.url).hostname})),
+    [sources],
+  );
   if (!links?.length) {
     return null;
   }
@@ -58,7 +63,7 @@ export function PersonalChatSources({
   return (
     <View style={s.sources}>
       <Text style={[s.label, rtl && s.rtl]}>{COPY[locale].sources}</Text>
-      {links.map(({title, url, index}) => (
+      {links.map(({title, url, index, host}) => (
         <Pressable
           key={index}
           accessibilityRole="link"
@@ -78,7 +83,7 @@ export function PersonalChatSources({
               {`[${index + 1}] ${title}`}
             </Text>
             <Text numberOfLines={1} style={[s.domain, rtl && s.right]}>
-              {new URL(url).hostname}
+              {host}
             </Text>
           </View>
         </Pressable>
@@ -90,7 +95,7 @@ export function PersonalChatSources({
       ) : null}
     </View>
   );
-}
+});
 
 // Model text never loads media. Only verified citation indices can open URLs.
 export const PersonalChatAnswer = memo(function PersonalChatAnswer({
@@ -104,36 +109,47 @@ export const PersonalChatAnswer = memo(function PersonalChatAnswer({
 }) {
   const {s} = useStyles();
   const [failed, setFailed] = useState(false);
-  const withCitations = (text: string) =>
-    text.split(/(\[[1-9]\])/g).map((part, index) => {
-      if (index % 2 === 0) {
-        return part;
+  const {sources} = message;
+  const withCitations = useCallback(
+    (text: string) => {
+      if (!text.includes('[')) {
+        return [text];
       }
-      const source = message.sources?.[Number(part[1]) - 1];
-      if (!source || !isPublicCitationUrl(source.url)) {
-        return part;
-      }
-      return (
-        <Text
-          key={index}
-          accessibilityRole="link"
-          accessibilityLabel={source.title}
-          style={s.citation}
-          onPress={() => {
-            setFailed(false);
-            Linking.openURL(source.url).catch(() => setFailed(true));
-          }}>
-          {part}
-        </Text>
-      );
-    });
+      return text.split(/(\[[1-9]\])/g).map((part, index) => {
+        if (index % 2 === 0) {
+          return part;
+        }
+        const source = sources?.[Number(part[1]) - 1];
+        if (!source || !isPublicCitationUrl(source.url)) {
+          return part;
+        }
+        return (
+          <Text
+            key={index}
+            accessibilityRole="link"
+            accessibilityLabel={source.title}
+            style={s.citation}
+            onPress={() => {
+              setFailed(false);
+              Linking.openURL(source.url).catch(() => setFailed(true));
+            }}>
+            {part}
+          </Text>
+        );
+      });
+    },
+    [sources, s.citation],
+  );
   // Keep the one follow-up adjacent to its quick replies. The full message
   // stays intact for copying, text selection and the next turn.
-  const question =
-    message.comparison && message.content.match(/\n+([^\n?]{1,150}\?)$/)?.[1];
-  const body = question
-    ? message.content.slice(0, -question.length).trimEnd()
-    : message.content;
+  const {question, body} = useMemo(() => {
+    const {comparison, content} = message;
+    const found = comparison && content.match(/\n+([^\n?]{1,150}\?)$/)?.[1];
+    return {
+      question: found,
+      body: found ? content.slice(0, -found.length).trimEnd() : content,
+    };
+  }, [message]);
   return (
     <>
       <ChatAnswerBody
@@ -176,17 +192,19 @@ export const PersonalChatAnswer = memo(function PersonalChatAnswer({
   );
 });
 
-export function PersonalChatMessage({
-  locale,
-  message,
-  index,
-  runtime,
-}: {
+interface MessageProps {
   readonly locale: AiLocale;
   readonly message: AiConversationMessage;
   readonly index: number;
   readonly runtime: AiAnalystModuleRuntime;
-}) {
+}
+
+function PersonalChatMessageRow({
+  locale,
+  message,
+  index,
+  runtime,
+}: MessageProps) {
   const rtl = locale === 'he';
   const {s, colors} = useStyles();
   const copy = COPY[locale];
@@ -246,7 +264,7 @@ export function PersonalChatMessage({
           <Icon
             name={status === 'copied' ? 'check' : 'content-copy'}
             color={colors.muted}
-            size={17}
+            size={18}
           />
         </Pressable>
         {select}
@@ -298,6 +316,35 @@ export function PersonalChatMessage({
   );
 }
 
+// Compares every runtime field the row reads. Add a field here when the row
+// starts using it, or the row will show stale state.
+export const PersonalChatMessage = memo(
+  PersonalChatMessageRow,
+  (a: MessageProps, b: MessageProps) => {
+    if (
+      a.message !== b.message ||
+      a.index !== b.index ||
+      a.locale !== b.locale
+    ) {
+      return false;
+    }
+    // Questions read nothing from the runtime.
+    if (a.message.role === 'user') {
+      return true;
+    }
+    const before = a.runtime.snapshot;
+    const after = b.runtime.snapshot;
+    return (
+      a.runtime.saveFeedback === b.runtime.saveFeedback &&
+      before.messageFeedback?.[a.index]?.rating ===
+        after.messageFeedback?.[b.index]?.rating &&
+      !!before.patientMemory?.enabled === !!after.patientMemory?.enabled &&
+      before.busy === after.busy &&
+      !!before.memoryBusy === !!after.memoryBusy
+    );
+  },
+);
+
 const useStyles = chatStyles(colors =>
   StyleSheet.create({
     rtl: {textAlign: 'right', writingDirection: 'rtl'},
@@ -329,15 +376,15 @@ const useStyles = chatStyles(colors =>
     },
     followUp: {marginTop: 12, fontWeight: '600'},
     citation: {
-      fontWeight: '700',
+      fontSize: 13,
+      fontWeight: '600',
       color: colors.teal,
-      textDecorationLine: 'underline',
     },
     actions: {
       flexDirection: 'row',
       alignItems: 'center',
       marginHorizontal: -10,
-      marginTop: 2,
+      marginTop: 6,
     },
     action: {
       width: 44,

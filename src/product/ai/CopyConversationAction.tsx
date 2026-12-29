@@ -1,10 +1,10 @@
-import React, {useEffect, useState} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import React, {useEffect, useMemo, useState} from 'react';
+import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type {AiLocale} from '../../modules/ai';
 import {copyChatText} from './chatClipboard';
 import {formatChatTranscript, type ChatTranscript} from './chatTranscript';
-import {recommendationColors as colors} from './RecommendationControls';
+import {chatStyles} from './ChatTheme';
 
 const labels = {
   he: {
@@ -36,10 +36,16 @@ export function CopyConversationAction({
   readonly transcript: ChatTranscript;
   readonly busy?: boolean;
 }) {
+  const {s, colors} = useStyles();
   const copy = labels[locale];
   const rtl = locale === 'he';
   const [status, setStatus] = useState<'copied' | 'failed'>();
   const {messages, truncated} = transcript;
+  const showFallback = status === 'failed' && !busy;
+  const fallback = useMemo(
+    () => (showFallback ? formatChatTranscript(transcript, locale) : ''),
+    [showFallback, transcript, locale],
+  );
   useEffect(() => {
     setStatus(undefined);
   }, [messages]);
@@ -105,41 +111,49 @@ export function CopyConversationAction({
           <Text style={[s.hint, rtl && s.rtl]}>{hint}</Text>
         </View>
       </Pressable>
-      {status === 'failed' && !busy ? (
-        <Text
-          testID="ai-copy-fallback"
-          selectable
-          accessible
-          style={[s.fallback, rtl && s.rtl]}>
-          {formatChatTranscript(transcript, locale)}
-        </Text>
+      {showFallback ? (
+        <ScrollView nestedScrollEnabled style={s.fallbackBox}>
+          <Text
+            testID="ai-copy-fallback"
+            selectable
+            accessible
+            style={[s.fallback, rtl && s.rtl]}>
+            {fallback}
+          </Text>
+        </ScrollView>
       ) : null}
     </View>
   );
 }
 
-const s = StyleSheet.create({
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 6,
-    paddingVertical: 10,
-    borderRadius: 12,
-    minHeight: 52,
-  },
-  reverse: {flexDirection: 'row-reverse'},
-  body: {flex: 1, gap: 2},
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  label: {fontSize: 16, fontWeight: '600', color: colors.ink},
-  hint: {fontSize: 13, lineHeight: 18, color: colors.muted},
-  fallback: {
-    padding: 12,
-    fontSize: 15,
-    lineHeight: 22,
-    color: colors.ink,
-    backgroundColor: colors.soft,
-  },
-  dim: {opacity: 0.6},
-  pressed: {backgroundColor: colors.soft},
-});
+const useStyles = chatStyles(colors =>
+  StyleSheet.create({
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      paddingHorizontal: 6,
+      paddingVertical: 10,
+      borderRadius: 12,
+      minHeight: 52,
+    },
+    reverse: {flexDirection: 'row-reverse'},
+    body: {flex: 1, gap: 2},
+    rtl: {textAlign: 'right', writingDirection: 'rtl'},
+    label: {fontSize: 16, fontWeight: '600', color: colors.ink},
+    hint: {fontSize: 13, lineHeight: 18, color: colors.muted},
+    fallbackBox: {
+      maxHeight: 240,
+      borderRadius: 12,
+      backgroundColor: colors.soft,
+    },
+    fallback: {
+      padding: 12,
+      fontSize: 15,
+      lineHeight: 22,
+      color: colors.ink,
+    },
+    dim: {opacity: 0.6},
+    pressed: {backgroundColor: colors.soft},
+  }),
+);

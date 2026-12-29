@@ -113,7 +113,16 @@ function SelectionDialog({
   return (
     <Modal visible transparent animationType="fade" onRequestClose={close}>
       <SafeAreaProvider style={s.overlay}>
-        <SafeAreaView style={s.center}>
+        {/* A sibling, not a parent, so dragging a selection out of the panel
+            on web does not count as a tap outside. */}
+        <Pressable
+          testID="ai-chat-selection-backdrop"
+          accessible={false}
+          focusable={false}
+          onPress={close}
+          style={StyleSheet.absoluteFill}
+        />
+        <SafeAreaView style={s.center} pointerEvents="box-none">
           <View
             style={s.panel}
             accessibilityViewIsModal
@@ -133,7 +142,12 @@ function SelectionDialog({
             </View>
             <Text
               accessibilityLiveRegion="polite"
-              style={[s.hint, rtl && s.rtl]}>
+              style={[
+                s.hint,
+                rtl && s.rtl,
+                status === 'copied' && s.copied,
+                status === 'error' && s.error,
+              ]}>
               {status ? copy[status] : copy.hint}
             </Text>
             {/* On Android RN maps readOnly to setEnabled(false), which also
@@ -150,6 +164,10 @@ function SelectionDialog({
               autoCorrect={false}
               spellCheck={false}
               importantForAutofill="no"
+              // Android paints this colour as is; iOS makes it translucent.
+              selectionColor={
+                Platform.OS === 'android' ? colors.teal + '55' : colors.teal
+              }
               underlineColorAndroid="transparent"
               onSelectionChange={({
                 nativeEvent: {
@@ -202,12 +220,16 @@ const useStyles = chatStyles(colors =>
       maxWidth: 600,
       maxHeight: '94%',
       padding: 16,
+      borderWidth: 1,
+      borderColor: colors.border,
       borderRadius: 22,
       gap: 10,
     },
     header: {flexDirection: 'row', alignItems: 'center', marginVertical: -5},
     title: {fontWeight: '700', fontSize: 18, color: colors.ink, flex: 1},
     hint: {fontSize: 14, lineHeight: 19, color: colors.muted},
+    copied: {color: colors.teal, fontWeight: '600'},
+    error: {color: colors.error, fontWeight: '600'},
     field: {
       fontSize: 17,
       lineHeight: 26,

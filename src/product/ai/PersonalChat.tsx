@@ -1,4 +1,4 @@
-import React, {useId, useRef, useState} from 'react';
+import React, {useCallback, useId, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -18,13 +18,7 @@ import {
 } from '../../modules/releaseSafety/policy';
 import {RecommendationButton} from './RecommendationControls';
 import {ChatSuggestions} from './ChatSuggestions';
-import {
-  ChatLightTheme,
-  ChatThemeProvider,
-  chatStyles,
-  recommendationColors,
-  useChatColors,
-} from './ChatTheme';
+import {ChatThemeProvider, chatStyles, useChatColors} from './ChatTheme';
 import {
   isLowQuestion,
   lowFollowUp,
@@ -38,9 +32,12 @@ import {PersonalChatMessage} from './PersonalChatMessage';
 const COPY = {
   he: {
     greeting: 'מה נבדוק יחד?',
-    intro: 'אפשר לשאול על הסוכר, האינסולין וההרגלים שלך.',
+    intro: 'אפשר לשאול על דפוסים בסוכר, באינסולין ובשגרה.',
     insulin: 'כמה אינסולין קיבלתי אתמול בסך הכול?',
     trend: 'איך השתנה הזמן שלי בטווח השבוע?',
+    overnight: 'מה קרה לסוכר שלי בלילות השבוע?',
+    meals: 'אחרי איזו ארוחה הסוכר שלי עלה הכי הרבה השבוע?',
+    lows: 'באילו שעות היו לי ערכי סוכר נמוכים השבוע?',
     placeholder: 'כתבו הודעה…',
     choose: 'אפשר לבחור תשובות או לכתוב…',
     extra: 'עוד משהו להוסיף?',
@@ -59,9 +56,12 @@ const COPY = {
   },
   en: {
     greeting: 'What can I check?',
-    intro: 'Ask about your glucose, insulin, or routines.',
+    intro: 'Ask about patterns in your glucose, insulin and routines.',
     insulin: 'What was my total insulin yesterday?',
     trend: 'How did my time in range change this week?',
+    overnight: 'What happened to my glucose overnight this week?',
+    meals: 'Which meal was followed by my biggest glucose rise this week?',
+    lows: 'What times of day did I have low glucose this week?',
     placeholder: 'Write a message…',
     choose: 'Pick answers or type…',
     extra: 'Anything to add?',
@@ -127,6 +127,15 @@ function ChatMark({compact}: {compact: boolean}) {
 type ChatBodyProps = Pick<PersonalChatProps, 'locale' | 'runtime'>;
 const run = (request: Promise<void>) => request.catch(() => undefined);
 
+// Every starter asks about recorded data only. Order sets the test IDs.
+const STARTERS = [
+  ['insulin', 'needle'],
+  ['trend', 'chart-line'],
+  ['overnight', 'weather-night'],
+  ['meals', 'silverware-fork-knife'],
+  ['lows', 'arrow-down-circle-outline'],
+] as const;
+
 function Welcome({
   locale,
   runtime,
@@ -137,6 +146,7 @@ function Welcome({
   const rtl = locale === 'he';
   const {availability, draft} = runtime.snapshot;
   const ready = availability === 'ready';
+  const hasDraft = !!draft.trim();
   return (
     <View style={s.welcome}>
       <ChatMark compact={compact} />
@@ -155,41 +165,36 @@ function Welcome({
         </Text>
       )}
       {ready ? (
-        [copy.insulin, copy.trend].map((question, index) => (
-          <Pressable
-            key={question}
-            accessibilityRole="button"
-            accessibilityLabel={question}
-            disabled={!!draft.trim()}
-            accessibilityState={{disabled: !!draft.trim()}}
-            testID={`ai-chat-starter-${index}`}
-            onPress={() => {
-              Keyboard.dismiss();
-              if (runtime.sendQuestion) {
-                run(runtime.sendQuestion(question));
-              } else {
-                runtime.setDraft(question);
-              }
-            }}
-            style={({pressed}) => [
-              s.starter,
-              rtl && s.reverse,
-              pressed && s.pressed,
-              !!draft.trim() && s.dim,
-            ]}>
-            <Icon
-              name={index ? 'chart-line' : 'needle'}
-              size={21}
-              color={colors.teal}
-            />
-            <Text style={[s.starterText, rtl && s.rtl]}>{question}</Text>
-            <Icon
-              name={rtl ? 'arrow-top-left' : 'arrow-top-right'}
-              size={18}
-              color={colors.muted}
-            />
-          </Pressable>
-        ))
+        STARTERS.map(([id, icon], index) => {
+          const question = copy[id];
+          return (
+            <Pressable
+              key={id}
+              accessibilityRole="button"
+              accessibilityLabel={question}
+              disabled={hasDraft}
+              accessibilityState={{disabled: hasDraft}}
+              testID={`ai-chat-starter-${index}`}
+              onPress={() => {
+                Keyboard.dismiss();
+                if (runtime.sendQuestion) {
+                  run(runtime.sendQuestion(question));
+                } else {
+                  runtime.setDraft(question);
+                }
+              }}
+              style={({pressed}) => [
+                s.starter,
+                rtl && s.reverse,
+                pressed && s.pressed,
+                hasDraft && s.dim,
+              ]}>
+              <Icon name={icon} size={21} color={colors.teal} />
+              <Text style={[s.starterText, rtl && s.rtl]}>{question}</Text>
+              <Icon name="arrow-up" size={18} color={colors.teal} />
+            </Pressable>
+          );
+        })
       ) : (
         <RecommendationButton
           label={copy.settings}
@@ -403,18 +408,27 @@ function ChatSurface(props: PersonalChatProps) {
     !ready || (!snapshot.messages.length && !snapshot.busy && !snapshot.error);
   const last = snapshot.messages[snapshot.messages.length - 1];
   const followUp = useChatFollowUp(runtime, locale);
+  // PersonalChatMessage is memoised. A stable callback lets it skip updates
+  // while typing and still save through the latest runtime.
+  const latest = useRef(runtime);
+  latest.current = runtime;
+  const saveFeedback = useCallback<NonNullable<typeof runtime.saveFeedback>>(
+    async feedback => latest.current.saveFeedback?.(feedback),
+    [],
+  );
+  const rowRuntime = {
+    ...runtime,
+    saveFeedback: runtime.saveFeedback ? saveFeedback : undefined,
+  };
   return (
     <ChatKeyboardFrame>
       <View style={s.canvas}>
         <View style={s.column} testID="ai-personal-chat">
-          {/* The header draws dark text and has no palette of its own yet. */}
           <View style={s.header}>
-            <ChatLightTheme>
-              <PersonalChatHeader
-                key={snapshot.recommendationContextKey}
-                {...props}
-              />
-            </ChatLightTheme>
+            <PersonalChatHeader
+              key={snapshot.recommendationContextKey}
+              {...props}
+            />
           </View>
           <View style={s.grow}>
             <ScrollView
@@ -435,8 +449,10 @@ function ChatSurface(props: PersonalChatProps) {
                     contentOffset.y -
                     layoutMeasurement.height >
                   96;
-                pinned.current = !away;
-                setShowJump(away);
+                if (pinned.current === away) {
+                  pinned.current = !away;
+                  setShowJump(away);
+                }
               }}
               onLayout={event => {
                 setCompact(event.nativeEvent.layout.height < 370);
@@ -462,7 +478,7 @@ function ChatSurface(props: PersonalChatProps) {
                     height > previous
                   ) {
                     list.current?.scrollTo({
-                      y: Math.max(0, previous - 84),
+                      y: Math.max(0, previous - 132),
                       animated: true,
                     });
                   } else {
@@ -480,7 +496,7 @@ function ChatSurface(props: PersonalChatProps) {
                       message={message}
                       index={index}
                       locale={locale}
-                      runtime={runtime}
+                      runtime={rowRuntime}
                     />
                   ))
                 : null}
@@ -538,7 +554,11 @@ function ChatSurface(props: PersonalChatProps) {
                 accessibilityLabel={copy.latest}
                 testID="ai-chat-jump"
                 onPress={() => list.current?.scrollToEnd({animated: true})}
-                style={s.jump}>
+                style={({pressed}) => [
+                  s.jump,
+                  rtl ? s.jumpLeft : s.jumpRight,
+                  pressed && s.pressed,
+                ]}>
                 <Icon name="arrow-down" size={22} color={colors.teal} />
               </Pressable>
             ) : null}
@@ -557,27 +577,31 @@ function ChatSurface(props: PersonalChatProps) {
 
 const useStyles = chatStyles(colors =>
   StyleSheet.create({
-    replies: {flexDirection: 'row', flexWrap: 'wrap', gap: 6},
+    replies: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
     reply: {
-      minHeight: 40,
-      paddingHorizontal: 10,
+      minHeight: 44,
+      paddingHorizontal: 14,
       justifyContent: 'center',
       borderWidth: 1,
       borderColor: colors.border,
-      borderRadius: 20,
+      borderRadius: 22,
       backgroundColor: colors.surface,
     },
     replyText: {fontSize: 14, color: colors.teal, fontWeight: '600'},
     canvas: {flex: 1, backgroundColor: colors.page},
     column: {flex: 1, width: '100%', maxWidth: 780, alignSelf: 'center'},
-    header: {backgroundColor: recommendationColors.page},
+    header: {
+      backgroundColor: colors.page,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
     grow: {flex: 1},
     reverse: {flexDirection: 'row-reverse'},
     rtl: {textAlign: 'right', writingDirection: 'rtl'},
     rtlCentered: {writingDirection: 'rtl'},
     pressed: {opacity: 0.72},
     dim: {opacity: 0.6},
-    thread: {paddingHorizontal: 18, paddingTop: 16, paddingBottom: 8, gap: 18},
+    thread: {paddingHorizontal: 14, paddingVertical: 16, gap: 18},
     empty: {flexGrow: 1, justifyContent: 'center', paddingVertical: 18},
     welcome: {
       alignSelf: 'center',
@@ -599,14 +623,14 @@ const useStyles = chatStyles(colors =>
       fontSize: 15,
       lineHeight: 22,
       color: colors.muted,
-      marginBottom: 14,
+      marginBottom: 12,
     },
     starter: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 11,
       width: '100%',
-      minHeight: 54,
+      minHeight: 56,
       paddingHorizontal: 16,
       paddingVertical: 12,
       borderWidth: 1,
@@ -616,12 +640,12 @@ const useStyles = chatStyles(colors =>
     },
     starterText: {
       flex: 1,
-      fontSize: 15,
-      fontWeight: '500',
-      lineHeight: 21,
+      fontSize: 16,
+      fontWeight: '600',
+      lineHeight: 22,
       color: colors.ink,
     },
-    dock: {paddingHorizontal: 14, paddingVertical: 10, gap: 8},
+    dock: {paddingHorizontal: 14, paddingTop: 8, paddingBottom: 6, gap: 6},
     composer: {
       flexDirection: 'row',
       alignItems: 'flex-end',
@@ -663,7 +687,11 @@ const useStyles = chatStyles(colors =>
     sendAnswers: {maxWidth: '45%', paddingHorizontal: 12, paddingVertical: 6},
     analyse: {fontSize: 14, fontWeight: '600', color: colors.onTeal},
     dimText: {color: colors.muted},
-    disabled: {backgroundColor: colors.soft},
+    disabled: {
+      backgroundColor: colors.soft,
+      borderWidth: 1,
+      borderColor: colors.control,
+    },
     notice: {
       color: colors.muted,
       fontSize: 12,
@@ -686,9 +714,8 @@ const useStyles = chatStyles(colors =>
     },
     error: {color: colors.error, fontSize: 15, lineHeight: 22},
     jump: {
-      alignSelf: 'center',
       position: 'absolute',
-      bottom: 4,
+      bottom: 8,
       width: 44,
       height: 44,
       alignItems: 'center',
@@ -697,6 +724,14 @@ const useStyles = chatStyles(colors =>
       backgroundColor: colors.surface,
       borderWidth: 1,
       borderColor: colors.border,
+      shadowColor: '#000',
+      shadowOpacity: 0.16,
+      shadowRadius: 8,
+      shadowOffset: {width: 0, height: 2},
+      elevation: 4,
     },
+    // The trailing edge, away from where the text of an answer starts.
+    jumpLeft: {left: 14},
+    jumpRight: {right: 14},
   }),
 );
