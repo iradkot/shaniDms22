@@ -25,6 +25,8 @@ const COPY = {
         ? `Observed peak: ${value} mg/dL`
         : `Observed peak: ${value} mg/dL (${rise >= 0 ? '+' : ''}${rise})`,
     twoHour: (value: number) => `At 2 hours: ${value} mg/dL`,
+    activityTwoHour: (value: number) => `2 hours after start: ${value} mg/dL`,
+    lowest: (value: number) => `Lowest, up to 2 h after the end: ${value} mg/dL`,
     coverage: (value: number) => `Data coverage: ${value}%`,
     iauc: (value: number) => `Advanced: Meal iAUC 0–2h ${value} mg/dL·h`,
     iaucHelp:
@@ -59,6 +61,9 @@ const COPY = {
         ? `שיא שנצפה: ${value} מ״ג/ד״ל`
         : `שיא שנצפה: ${value} מ״ג/ד״ל (${rise >= 0 ? '+' : ''}${rise})`,
     twoHour: (value: number) => `אחרי שעתיים: ${value} מ״ג/ד״ל`,
+    activityTwoHour: (value: number) =>
+      `שעתיים מתחילת הפעילות: ${value} מ״ג/ד״ל`,
+    lowest: (value: number) => `הנמוך ביותר, עד שעתיים אחרי הסיום: ${value} מ״ג/ד״ל`,
     coverage: (value: number) => `כיסוי נתונים: ${value}%`,
     iauc: (value: number) => `מתקדם: Meal iAUC ‏0–2 שעות ${value} מ״ג/ד״ל·שעה`,
     iaucHelp:
@@ -224,6 +229,18 @@ export const EventOutcomeCard = ({
                 ? copy.noBaseline
                 : copy.baseline(state.outcome.glucose.baselineMgDl)}
             </Text>
+            {subject.kind !== 'activity' ||
+            state.outcome.glucose.nadirMgDl === null ? null : (
+              <Text
+                style={[
+                  styles.metric,
+                  state.outcome.glucose.nadirMgDl < 70 && styles.metricLow,
+                  rtl && styles.rtlText,
+                ]}
+                testID="event-outcome-lowest">
+                {copy.lowest(state.outcome.glucose.nadirMgDl)}
+              </Text>
+            )}
             {state.outcome.glucose.peakMgDl === null ? null : (
               <Text style={[styles.metric, rtl && styles.rtlText]}>
                 {copy.peak(
@@ -234,7 +251,9 @@ export const EventOutcomeCard = ({
             )}
             {state.outcome.glucose.twoHourMgDl === null ? null : (
               <Text style={[styles.metric, rtl && styles.rtlText]}>
-                {copy.twoHour(state.outcome.glucose.twoHourMgDl)}
+                {(subject.kind === 'activity'
+                  ? copy.activityTwoHour
+                  : copy.twoHour)(state.outcome.glucose.twoHourMgDl)}
               </Text>
             )}
             <Text style={[styles.metric, rtl && styles.rtlText]}>
@@ -362,6 +381,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
+  metricLow: {backgroundColor: '#FDECEA', color: '#B42318'},
   advanced: {marginTop: 12},
   advancedValue: {color: '#4A2D73', fontSize: 14, fontWeight: '800'},
   help: {color: '#60758A', fontSize: 12, lineHeight: 18, marginTop: 4},

@@ -1,6 +1,11 @@
 import {createBrowserChatData} from './browserChatData';
+import {readPatternSamples} from '../../../modules/personalPatterns';
 import type {ChatData} from '../../../services/personalChat/data';
 import {createChatProfileInsight} from '../../../services/personalChat/profile';
+import {
+  createChatSettings,
+  type ChatSettings,
+} from '../../../services/personalChat/settingsSuggestion';
 import type {BrowserNightscoutClient} from '../nightscout';
 import type {
   AiConversationFocus,
@@ -23,7 +28,7 @@ import type {CurrentDataSource, CurrentObservation, CurrentDataSnapshot} from '.
 import {reobserveCurrentData, currentFactsExpireAtMs} from '../../../modules/currentData';
 import {createBrowserCurrentDataSource} from '../nightscout/browserCurrentDataSource';
 import {DEFAULT_GLUCOSE_RANGE_THRESHOLDS} from '../../../modules/settings/glucoseRanges';
-import {classifyTrendsRange, type TrendsRangeThresholds} from '../../../modules/trends';
+import {classifyTrendsRange, type TrendsGlucoseSample, type TrendsRangeThresholds} from '../../../modules/trends';
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const MAX_RANGE_MS = 14 * DAY_MS;
@@ -41,6 +46,12 @@ export interface BrowserAiEvidenceRequest {
 export interface BrowserAiEvidenceProvider {
   readonly chatData?: ChatData;
   readonly chatInsights?: ReturnType<typeof createChatProfileInsight>;
+  readonly chatSettings?: ChatSettings;
+  /** Complete local days of glucose for on-device pattern calculations. */
+  loadPatternGlucose?(signal: AbortSignal): Promise<{
+    readonly samples: readonly TrendsGlucoseSample[];
+    readonly thresholds: TrendsRangeThresholds;
+  }>;
   loadVisibleContext(request: BrowserAiEvidenceRequest): Promise<string>;
   loadEvidence?(request: BrowserAiEvidenceRequest): Promise<BrowserAiEvidenceBundle>;
   /** The provider belongs to one source revision, including while a model call is pending. */
@@ -417,8 +428,28 @@ export const createBrowserAiEvidenceProvider = (input: {
             assertCurrentSource,
             now,
           }),
+          chatSettings: createChatSettings({
+            assertCurrentSource,
+            now,
+            glucose: (start, end, signal) =>
+              input.client.readEntries(start, end, signal),
+            treatments: (start, end, signal) =>
+              input.client.readRecordedTreatments(start, end, signal),
+            readProfiles: input.client.readChatProfiles.bind(input.client),
+          }),
         }
       : {}),
+    loadPatternGlucose: async signal => {
+      assertCurrentSource();
+      const samples = await readPatternSamples({
+        read: (startMs, endMs, readSignal) =>
+          input.client.readEntries(startMs, endMs, readSignal),
+        signal,
+        nowMs: now(),
+      });
+      assertCurrentSource();
+      return {samples, thresholds};
+    },
     loadEvidence,
     loadVisibleContext: async request => (await loadEvidence(request)).text,
   };

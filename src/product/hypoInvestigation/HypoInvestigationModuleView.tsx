@@ -7,12 +7,15 @@ import {
 } from 'react-native';
 import {
   buildHypoInvestigation,
+  buildLowContexts,
+  summarizeLowContexts,
   type HypoInvestigationEvent,
   type HypoInvestigationResult,
 } from '../../modules/hypoInvestigation';
 import type {DayGraphDataSource} from '../../modules/dayGraph';
 import type {
   TrendsDataSource,
+  TrendsGlucoseSample,
   TrendsPeriod,
   TrendsRangeThresholds,
 } from '../../modules/trends';
@@ -25,6 +28,11 @@ import {
   productUiTokens,
 } from '../ui';
 import {HypoEventContextCard} from './HypoEventContextCard';
+import {LowContextChips, LowPatternsCard} from './LowPatternsCard';
+import {
+  NO_LOW_CONTEXT_RECORDS,
+  useLowContextRecords,
+} from './useLowContextRecords';
 import {formatDateTime} from '../time/formatEventTime';
 import {RANGE_DAYS} from '../trends/useMatchedPeriods';
 import {DayRangeSelector} from '../trends/DayRangeSelector';
@@ -98,7 +106,11 @@ const COPY = {
 type LoadState =
   | {readonly kind: 'loading'}
   | {readonly kind: 'error'}
-  | {readonly kind: 'ready'; readonly result: HypoInvestigationResult};
+  | {
+      readonly kind: 'ready';
+      readonly result: HypoInvestigationResult;
+      readonly samples: readonly TrendsGlucoseSample[];
+    };
 
 export interface HypoInvestigationModuleViewProps {
   readonly locale: DestinationLocale;
@@ -181,6 +193,7 @@ export const HypoInvestigationModuleView = ({
         }
         setState({
           kind: 'ready',
+          samples,
           result: buildHypoInvestigation({
             period,
             samples,
@@ -200,6 +213,39 @@ export const HypoInvestigationModuleView = ({
       active = false;
     };
   }, [dataSource, expectedSampleIntervalMs, period, reload, thresholds]);
+
+  const ready = state.kind === 'ready' ? state : undefined;
+  const contextRecords = useLowContextRecords(
+    ready?.result.events,
+    contextDataSource,
+  );
+  const lowContexts = useMemo(
+    () =>
+      ready === undefined
+        ? []
+        : buildLowContexts({
+            events: ready.result.events,
+            samples: ready.samples,
+            records: contextRecords ?? NO_LOW_CONTEXT_RECORDS,
+            highThresholdMgDl: thresholds.targetMaxMgDl,
+            expectedSampleIntervalMs,
+          }),
+    [contextRecords, expectedSampleIntervalMs, ready, thresholds],
+  );
+  const lowSummary = useMemo(
+    () => summarizeLowContexts(lowContexts),
+    [lowContexts],
+  );
+  // Chips follow the card: with too few lows, records were never requested.
+  const labelsByEvent = useMemo(
+    () =>
+      new Map(
+        contextRecords === undefined || lowSummary.status !== 'ready'
+          ? []
+          : lowContexts.map(context => [context.eventId, context.labels]),
+      ),
+    [contextRecords, lowContexts, lowSummary],
+  );
 
   return (
     <ProductPage
@@ -231,6 +277,16 @@ export const HypoInvestigationModuleView = ({
         />
       ) : (
         <>
+          {state.result.events.length === 0 ? null : (
+            <LowPatternsCard
+              events={state.result.events}
+              highThresholdMgDl={thresholds.targetMaxMgDl}
+              loading={contextRecords === undefined}
+              locale={locale}
+              rangeDays={useFocus && focusedPeriod ? undefined : rangeDays}
+              summary={lowSummary}
+            />
+          )}
           <ProductSection locale={locale} title={copy.quality}>
             <View style={styles.qualityCard}>
               <Text style={[styles.qualityValue, rtl && styles.rtlText]}>
@@ -295,6 +351,10 @@ export const HypoInvestigationModuleView = ({
                     <Text style={[styles.eventDetail, rtl && styles.rtlText]}>
                       {copy.observed}: {event.observedSpanMinutes} {copy.minutes}
                     </Text>
+                    <LowContextChips
+                      labels={labelsByEvent.get(event.id) ?? []}
+                      locale={locale}
+                    />
                     {selected ? (
                       <View style={styles.actions} testID="hypo-event-actions">
                         {contextDataSource === undefined ? null : (

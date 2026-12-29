@@ -33,6 +33,8 @@ export interface AiAnalystModuleSnapshot {
     endpoints: readonly ChatEndpoint[];
     webEnabled: boolean;
   };
+  /** The person accepted the settings-suggestion warning on this device. */
+  readonly settingsAdvice?: boolean;
   readonly recommendationContextKey?: string;
   readonly messageFeedback?: Readonly<Record<number, AiRecommendationFeedback>>;
   readonly patientMemory?: AiPatientMemorySnapshot;
@@ -90,6 +92,9 @@ export interface AiAnalystModuleRuntime {
   send(): Promise<void>;
   sendQuestion?(question: string): Promise<void>;
   confirmProfile?(approved: boolean): void;
+  /** Turn personal settings suggestions off, or on and then answer `question`
+   * (by default the last one asked). */
+  setSettingsAdvice?(enabled: boolean, question?: string): Promise<void>;
   confirmSearch?(approved: boolean): void;
   saveChatSources?(
     endpoints: readonly ChatEndpoint[],

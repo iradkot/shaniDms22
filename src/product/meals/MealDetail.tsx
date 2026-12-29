@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {Text, View} from 'react-native';
 import type {
   CarbPurpose,
@@ -10,7 +10,12 @@ import type {
 } from '../../modules/journal';
 import type {MealImagesRuntime} from '../../modules/mealMedia';
 import type {DayGraphDataSource} from '../../modules/dayGraph';
-import type {ComparableMealFacts} from '../../modules/eventOutcomes';
+import {
+  isMealInProgress,
+  matchComparableMealFacts,
+  MEAL_OBSERVATION_MS,
+  type ComparableMealFacts,
+} from '../../modules/eventOutcomes';
 import {
   JournalButton,
   JournalFormActions,
@@ -33,7 +38,9 @@ import {
 import {MealEditor} from './MealEditor';
 import type {MealsLocale} from './selectors';
 import {MealImagePreview} from './MealImageField';
-import {EventOutcomeCard} from '../eventOutcomes';
+import {EventOutcomeCard, type MealOutcomeDataSource} from '../eventOutcomes';
+import {MealHistoryCard, MealInProgressCard} from './MealHistoryCard';
+import {linkedRecordIds, MAXIMUM_HISTORY_MEALS} from './mealHistoryLoader';
 
 const COPY = {
   en: {
@@ -98,7 +105,10 @@ export interface MealDetailProps {
   readonly outcomeDataSource?: DayGraphDataSource;
   readonly outcomeExpectedSampleIntervalMs?: number;
   readonly comparableMeals?: readonly ComparableMealFacts[];
+  readonly now?: () => number;
 }
+
+const MAXIMUM_TIMER_MS = 2_147_483_647;
 
 export const MealDetail = ({
   meal,
@@ -110,9 +120,71 @@ export const MealDetail = ({
   outcomeDataSource,
   outcomeExpectedSampleIntervalMs,
   comparableMeals,
+  now = Date.now,
 }: MealDetailProps) => {
   const copy = COPY[locale];
   const rtl = locale === 'he';
+  const nowMs = now();
+  const inProgress = isMealInProgress(meal.mealStart, nowMs);
+  const [, refreshProgress] = useState(0);
+  useEffect(() => {
+    if (!inProgress || outcomeDataSource === undefined) {
+      return undefined;
+    }
+    const timer = setTimeout(
+      () => refreshProgress(current => current + 1),
+      Math.min(
+        meal.mealStart + MEAL_OBSERVATION_MS - now() + 1000,
+        MAXIMUM_TIMER_MS,
+      ),
+    );
+    return () => clearTimeout(timer);
+  }, [inProgress, meal.mealStart, now, outcomeDataSource]);
+
+  const ownLinks = linkedRecordIds(meal).join('|');
+  const mealOutcomeSource = useMemo<MealOutcomeDataSource | undefined>(
+    () =>
+      outcomeDataSource === undefined
+        ? undefined
+        : {
+            loadDayGraph: (period, options) =>
+              outcomeDataSource.loadDayGraph(period, options),
+            linkedRecordIdsFor: mealId =>
+              mealId === meal.id
+                ? ownLinks.split('|').filter(Boolean)
+                : linkedRecordIds(
+                    workspace
+                      .getListSnapshot()
+                      .items.find(item => item.id === mealId),
+                  ),
+          },
+    [meal.id, outcomeDataSource, ownLinks, workspace],
+  );
+  const anchor = useMemo<ComparableMealFacts>(
+    () => ({
+      id: meal.id,
+      mealStartMs: meal.mealStart,
+      ...(meal.name === undefined ? {} : {name: meal.name}),
+      tags: meal.tags,
+      ...(meal.mealCarbohydrates === undefined
+        ? {}
+        : {carbohydratesGrams: meal.mealCarbohydrates.grams}),
+    }),
+    [meal],
+  );
+  // Matching on facts first keeps both cards from loading unrelated meals.
+  const similarMeals = useMemo(
+    () =>
+      matchComparableMealFacts({anchor, candidates: comparableMeals ?? []})
+        .map(match => match.meal)
+        .filter(candidate => !isMealInProgress(candidate.mealStartMs, now()))
+        .slice(0, MAXIMUM_HISTORY_MEALS),
+    [anchor, comparableMeals, now],
+  );
+  const cardMeals = useMemo(
+    () => [anchor, ...similarMeals],
+    [anchor, similarMeals],
+  );
   const {
     editing,
     setEditing,
@@ -413,22 +485,54 @@ export const MealDetail = ({
             </Text>
             <JournalDetailNotes locale={locale} entry={meal} />
           </View>
-          {outcomeDataSource === undefined ? null : (
-            <EventOutcomeCard
-              {...(comparableMeals === undefined ? {} : {comparableMeals})}
-              dataSource={outcomeDataSource}
-              {...(outcomeExpectedSampleIntervalMs === undefined
-                ? {}
-                : {
-                    expectedSampleIntervalMs: outcomeExpectedSampleIntervalMs,
-                  })}
-              locale={locale}
-              subject={{
-                kind: 'meal',
-                id: meal.id,
-                startedAtMs: meal.mealStart,
-              }}
-            />
+          {outcomeDataSource === undefined ||
+          mealOutcomeSource === undefined ? null : (
+            <>
+              {inProgress ? (
+                <MealInProgressCard
+                  locale={locale}
+                  windowEndLabel={formatTime(
+                    meal.mealStart + MEAL_OBSERVATION_MS,
+                  )}
+                />
+              ) : (
+                <EventOutcomeCard
+                  {...(comparableMeals === undefined
+                    ? {}
+                    : {comparableMeals: cardMeals})}
+                  dataSource={mealOutcomeSource}
+                  {...(outcomeExpectedSampleIntervalMs === undefined
+                    ? {}
+                    : {
+                        expectedSampleIntervalMs:
+                          outcomeExpectedSampleIntervalMs,
+                      })}
+                  locale={locale}
+                  subject={{
+                    kind: 'meal',
+                    id: meal.id,
+                    startedAtMs: meal.mealStart,
+                  }}
+                />
+              )}
+              {comparableMeals === undefined ? null : (
+                <MealHistoryCard
+                  cacheOwner={outcomeDataSource}
+                  dataSource={mealOutcomeSource}
+                  {...(outcomeExpectedSampleIntervalMs === undefined
+                    ? {}
+                    : {
+                        expectedSampleIntervalMs:
+                          outcomeExpectedSampleIntervalMs,
+                      })}
+                  key={meal.id}
+                  locale={locale}
+                  matchedByName={(meal.name ?? '').trim().length > 0}
+                  meals={similarMeals}
+                  nowMs={nowMs}
+                />
+              )}
+            </>
           )}
           <JournalFormActions locale={locale}>
             {meal.lifecycle.kind === 'active' ? (

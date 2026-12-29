@@ -8,7 +8,9 @@ import {
 } from 'react-native';
 import {
   buildLoopChangeObservation,
+  describeLoopChangeContext,
   prepareLoopChangeHistory,
+  type LoopChangeContext,
   type LoopChangeKind,
   type LoopChangeObservation,
   type LoopSettingChange,
@@ -21,6 +23,11 @@ import type {DestinationFocus} from '../shell';
 import {ProductPage, productUiTokens} from '../ui';
 import type {LoopChangesModuleRuntime} from './runtime';
 import {formatDateTime} from '../time/formatEventTime';
+import {LoopChangeEvaluationCard} from './LoopChangeEvaluationCard';
+import {
+  useLoopChangeEvaluations,
+  type LoopChangeEvaluationState,
+} from './useLoopChangeEvaluations';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_HISTORY_DAYS = 90;
@@ -29,6 +36,8 @@ const HISTORY_DAY_OPTIONS = [30, 90, 180] as const;
 type HistoryDays = (typeof HISTORY_DAY_OPTIONS)[number];
 const OBSERVATION_DAY_OPTIONS = [7, 14, 30] as const;
 type ObservationDays = (typeof OBSERVATION_DAY_OPTIONS)[number];
+/** Each comparison can read up to 29 days, so older changes load on request. */
+const EVALUATION_PAGE_SIZE = 5;
 
 const COPY = {
   en: {
@@ -66,6 +75,8 @@ const COPY = {
     observedDifferences: 'Observed differences',
     mean: 'Mean glucose',
     timeInRange: 'Time in range',
+    below: 'Below',
+    evaluateMore: 'Compare older changes',
     inRange: 'in range',
     cv: 'CV',
     association:
@@ -111,6 +122,8 @@ const COPY = {
     observedDifferences: 'הבדלים שנצפו',
     mean: 'ממוצע סוכר',
     timeInRange: 'זמן בטווח',
+    below: 'מתחת ל־',
+    evaluateMore: 'השוואת שינויים ישנים יותר',
     inRange: 'בטווח',
     cv: 'CV',
     association:
@@ -164,8 +177,9 @@ const formatValue = (
   return `${value.segments.length} ${COPY[locale].scheduleSegments}`;
 };
 
+/** Isolated left-to-right so the sign stays before the number in Hebrew. */
 const signed = (value: number, unit: string): string =>
-  `${value > 0 ? '+' : ''}${value}${unit}`;
+  `\u2066${value > 0 ? '+' : ''}${value}${unit}\u2069`;
 
 const changeKindLabel = (
   kind: LoopChangeKind,
@@ -191,6 +205,7 @@ const changeKindLabel = (
 const periodMetricSummary = (
   overview: TrendsOverview,
   inRangeLabel: string,
+  locale: DestinationLocale,
 ): string => {
   if (
     overview.meanGlucoseMgDl === undefined ||
@@ -199,15 +214,27 @@ const periodMetricSummary = (
   ) {
     return '—';
   }
-  return `${overview.meanGlucoseMgDl} mg/dL · ${overview.ranges.targetPercent}% ${inRangeLabel} · ${overview.coefficientOfVariationPercent}% CV`;
+  const isolate = (value: string): string =>
+    locale === 'he' ? `\u2066${value}\u2069` : value;
+  return [
+    isolate(`${overview.meanGlucoseMgDl} mg/dL`),
+    `${isolate(`${overview.ranges.targetPercent}%`)} ${inRangeLabel}`,
+    isolate(`${overview.coefficientOfVariationPercent}% CV`),
+  ].join(' · ');
 };
 
 const ChangeDetail = ({
   change,
+  evaluation,
+  context,
   locale,
   runtime,
   onBack,
+  onEvaluate,
 }: {
+  readonly evaluation: LoopChangeEvaluationState | undefined;
+  readonly context: LoopChangeContext;
+  readonly onEvaluate: () => void;
   readonly change: LoopSettingChange;
   readonly locale: DestinationLocale;
   readonly runtime: LoopChangesModuleRuntime;
@@ -261,6 +288,7 @@ const ChangeDetail = ({
             windowDays: requestedDays,
           }),
         });
+        onEvaluate();
       })
       .catch(() => {
         if (requestSequence.current === request) {
@@ -274,7 +302,11 @@ const ChangeDetail = ({
       <Pressable
         accessibilityRole="button"
         onPress={onBack}
-        style={({pressed}) => [styles.backButton, pressed && styles.pressed]}
+        style={({pressed}) => [
+          styles.backButton,
+          rtl && styles.backButtonRtl,
+          pressed && styles.pressed,
+        ]}
         testID="loop-changes-back-to-list">
         <Text style={styles.backText}>{copy.back}</Text>
       </Pressable>
@@ -313,6 +345,19 @@ const ChangeDetail = ({
           {copy.unverified}
         </Text>
       )}
+      <LoopChangeEvaluationCard
+        context={context}
+        detailed
+        locale={locale}
+        state={evaluation}
+        testID="loop-changes-evaluation"
+        thresholds={runtime.thresholds}
+      />
+      {evaluation?.kind === 'ready' && observation.kind !== 'ready' ? (
+        <Text style={[styles.notice, rtl && styles.rtlText]}>
+          {copy.association}
+        </Text>
+      ) : null}
       <Text style={[styles.filterLabel, rtl && styles.rtlText]}>
         {copy.observationWindow}
       </Text>
@@ -418,12 +463,43 @@ const ChangeDetail = ({
               <Text
                 style={[styles.deltaText, rtl && styles.rtlText]}
                 testID="loop-changes-before-metrics">
-                {periodMetricSummary(observation.result.before, copy.inRange)}
+                {periodMetricSummary(
+                  observation.result.before,
+                  copy.inRange,
+                  locale,
+                )}
               </Text>
               <Text
                 style={[styles.deltaText, rtl && styles.rtlText]}
                 testID="loop-changes-after-metrics">
-                {periodMetricSummary(observation.result.after, copy.inRange)}
+                {periodMetricSummary(
+                  observation.result.after,
+                  copy.inRange,
+                  locale,
+                )}
+              </Text>
+              <Text
+                style={[styles.deltaText, rtl && styles.rtlText]}
+                testID="loop-changes-delta-below-target">
+                {copy.below}
+                {rtl ? '' : ' '}
+                {`\u2066${runtime.thresholds.targetMinMgDl} mg/dL\u2069`}:{' '}
+                {signed(
+                  observation.result.observedDeltas
+                    .belowTargetPercentagePoints,
+                  ' pp',
+                )}
+              </Text>
+              <Text
+                style={[styles.deltaText, rtl && styles.rtlText]}
+                testID="loop-changes-delta-very-low">
+                {copy.below}
+                {rtl ? '' : ' '}
+                {`\u2066${runtime.thresholds.veryLowMaxMgDl} mg/dL\u2069`}:{' '}
+                {signed(
+                  observation.result.observedDeltas.veryLowPercentagePoints,
+                  ' pp',
+                )}
               </Text>
               <Text style={[styles.deltaText, rtl && styles.rtlText]}>
                 {copy.mean}:{' '}
@@ -545,6 +621,36 @@ export const LoopChangesModuleView = ({
     };
   }, [historyPeriod, retrySequence, runtime.dataSource]);
 
+  const {evaluations, evaluate} = useLoopChangeEvaluations({
+    dataSource: runtime.dataSource,
+    expectedSampleIntervalMs:
+      runtime.expectedSampleIntervalMs ?? DEFAULT_SAMPLE_INTERVAL_MS,
+    nowMs: anchorMs,
+    thresholds: runtime.thresholds,
+  });
+  const [evaluationLimit, setEvaluationLimit] = useState(EVALUATION_PAGE_SIZE);
+  const changes = state.kind === 'ready' ? state.changes : undefined;
+  // One saved profile can produce several changes with the same timestamp.
+  const changeTimes = useMemo(
+    () => [...new Set((changes ?? []).map(change => change.changedAtMs))],
+    [changes],
+  );
+  const listVisible =
+    changes !== undefined &&
+    !changes.some(change => change.id === selectedId);
+  useEffect(() => {
+    if (listVisible) {
+      changeTimes.slice(0, evaluationLimit).forEach(evaluate);
+    }
+  }, [changeTimes, evaluate, evaluationLimit, listVisible]);
+  const contextFor = (change: LoopSettingChange): LoopChangeContext =>
+    describeLoopChangeContext({
+      change,
+      changes: changes ?? [],
+      historyStartMs: historyPeriod.startMs,
+      nowMs: anchorMs,
+    });
+
   const selected =
     state.kind === 'ready'
       ? state.changes.find(change => change.id === selectedId)
@@ -610,6 +716,9 @@ export const LoopChangesModuleView = ({
       ) : selected ? (
         <ChangeDetail
           change={selected}
+          context={contextFor(selected)}
+          evaluation={evaluations.get(selected.changedAtMs)}
+          onEvaluate={() => evaluate(selected.changedAtMs)}
           locale={locale}
           onBack={() => setSelectedId(undefined)}
           runtime={runtime}
@@ -622,6 +731,9 @@ export const LoopChangesModuleView = ({
         </View>
       ) : (
         <View testID="loop-changes-list">
+          <Text style={[styles.actionNote, rtl && styles.rtlText]}>
+            {copy.association}
+          </Text>
           {state.changes.map(change => (
             <Pressable
               accessibilityRole="button"
@@ -639,8 +751,29 @@ export const LoopChangesModuleView = ({
                 {formatDateTime(change.changedAtMs, locale)} ·{' '}
                 {change.source.label}
               </Text>
+              <LoopChangeEvaluationCard
+                context={contextFor(change)}
+                locale={locale}
+                state={evaluations.get(change.changedAtMs)}
+                testID={`loop-change-evaluation-${change.id}`}
+                thresholds={runtime.thresholds}
+              />
             </Pressable>
           ))}
+          {changeTimes.length > evaluationLimit ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() =>
+                setEvaluationLimit(value => value + EVALUATION_PAGE_SIZE)
+              }
+              style={({pressed}) => [
+                styles.secondaryButton,
+                pressed && styles.pressed,
+              ]}
+              testID="loop-changes-evaluate-more">
+              <Text style={styles.secondaryText}>{copy.evaluateMore}</Text>
+            </Pressable>
+          ) : null}
         </View>
       )}
     </ProductPage>
@@ -696,6 +829,7 @@ const styles = StyleSheet.create({
   changeTitle: {color: productUiTokens.colors.text, fontWeight: '800'},
   detail: {marginTop: productUiTokens.spacing.lg},
   backButton: {alignSelf: 'flex-start', paddingVertical: productUiTokens.spacing.sm},
+  backButtonRtl: {alignSelf: 'flex-end'},
   backText: {color: productUiTokens.colors.action, fontWeight: '700'},
   detailTitle: {
     color: productUiTokens.colors.text,

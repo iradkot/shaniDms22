@@ -13,9 +13,10 @@ import {
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type {AiLocale} from '../../modules/ai';
-import {recommendationColors as colors} from './RecommendationControls';
+import {ChatLightTheme, chatStyles} from './ChatTheme';
 import {chatCheckRows} from './chatTranscript';
 import {CopyConversationAction} from './CopyConversationAction';
+import {PersonalPatterns, PersonalPatternsEntry} from './PersonalPatterns';
 import {PatientMemoryControl} from './RecommendationPersonalization';
 import type {AiAnalystModuleRuntime} from './runtime';
 
@@ -58,6 +59,7 @@ function AnswerChecks({
   checks: readonly string[];
   rtl: boolean;
 }) {
+  const {s, colors} = useStyles();
   const [selected, setSelected] = useState<number>();
   // Keep adjacent Latin source names, ranges and numbers readable in RTL.
   // Clipboard transcripts retain the original units and exact values.
@@ -139,10 +141,12 @@ export function PersonalChatHeader({
   onOpenReports,
   onManageSources,
 }: PersonalChatProps) {
+  const {s, colors} = useStyles();
   const copy = COPY[locale];
   const rtl = locale === 'he';
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [patternsOpen, setPatternsOpen] = useState(false);
   const afterDismiss = useRef<(() => void) | undefined>(undefined);
   const close = () => {
     setOpen(false);
@@ -182,7 +186,7 @@ export function PersonalChatHeader({
     </Pressable>
   );
   return (
-    <View style={[s.header, rtl && s.reverse]}>
+    <View style={[s.header, s.bar, rtl && s.reverse]}>
       <Text accessibilityRole="header" style={[s.title, rtl && s.rtl]}>
         {copy.title}
       </Text>
@@ -273,7 +277,11 @@ export function PersonalChatHeader({
                       accessibilityRole="button"
                       accessibilityState={{expanded}}
                       onPress={() => setExpanded(!expanded)}
-                      style={[s.menuItem, rtl && s.reverse]}>
+                      style={({pressed}) => [
+                        s.menuItem,
+                        rtl && s.reverse,
+                        pressed && s.pressed,
+                      ]}>
                       <Icon
                         name={expanded ? 'chevron-up' : 'chevron-down'}
                         size={23}
@@ -301,97 +309,132 @@ export function PersonalChatHeader({
                     ) : null}
                   </>
                 ) : null}
-                <PatientMemoryControl locale={locale} runtime={runtime} />
+                {runtime.personalPatterns ? (
+                  <PersonalPatternsEntry
+                    locale={locale}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      close();
+                      const show = () => setPatternsOpen(true);
+                      if (Platform.OS === 'ios') {
+                        afterDismiss.current = show;
+                      } else {
+                        show();
+                      }
+                    }}
+                  />
+                ) : null}
+                <ChatLightTheme>
+                  <PatientMemoryControl locale={locale} runtime={runtime} />
+                </ChatLightTheme>
               </ScrollView>
             </SafeAreaView>
           </KeyboardAvoidingView>
         </SafeAreaProvider>
       </Modal>
+      {runtime.personalPatterns ? (
+        <PersonalPatterns
+          locale={locale}
+          view={runtime.personalPatterns}
+          visible={patternsOpen}
+          onClose={() => setPatternsOpen(false)}
+        />
+      ) : null}
     </View>
   );
 }
 
-const s = StyleSheet.create({
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  reverse: {flexDirection: 'row-reverse'},
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  title: {
-    flex: 1,
-    fontSize: 19,
-    fontWeight: '700',
-    color: colors.ink,
-    paddingHorizontal: 8,
-  },
-  iconButton: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 22,
-  },
-  pressed: {backgroundColor: colors.soft},
-  overlay: {flex: 1, backgroundColor: 'rgba(7,32,29,0.35)'},
-  alignBottom: {flex: 1, justifyContent: 'flex-end'},
-  sheet: {
-    alignSelf: 'center',
-    width: '100%',
-    maxWidth: 540,
-    maxHeight: '90%',
-    backgroundColor: colors.page,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    paddingTop: 6,
-  },
-  menu: {paddingHorizontal: 16, paddingBottom: 20},
-  menuItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 6,
-    minHeight: 52,
-    paddingVertical: 8,
-  },
-  label: {flex: 1, color: colors.ink, fontSize: 16, fontWeight: '600'},
-  context: {
-    fontSize: 14,
-    color: colors.muted,
-    lineHeight: 21,
-    userSelect: 'text',
-  },
-  checks: {
-    borderRadius: 14,
-    marginBottom: 12,
-    overflow: 'hidden',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  check: {
-    borderBottomColor: colors.border,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    minHeight: 48,
-  },
-  summary: {flex: 1, gap: 2},
-  checkTitle: {fontWeight: '600', fontSize: 15, color: colors.ink},
-  meta: {fontSize: 13, lineHeight: 19, color: colors.muted},
-  single: {paddingVertical: 8, paddingHorizontal: 12},
-  facts: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    lineHeight: 23,
-    backgroundColor: colors.soft,
-    color: colors.ink,
-  },
-});
+const useStyles = chatStyles(colors =>
+  StyleSheet.create({
+    rtl: {textAlign: 'right', writingDirection: 'rtl'},
+    reverse: {flexDirection: 'row-reverse'},
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+    },
+    bar: {
+      backgroundColor: colors.page,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: colors.border,
+    },
+    title: {
+      flex: 1,
+      fontSize: 19,
+      fontWeight: '700',
+      color: colors.ink,
+      paddingHorizontal: 8,
+    },
+    iconButton: {
+      width: 48,
+      height: 48,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 24,
+    },
+    pressed: {backgroundColor: colors.soft},
+    overlay: {flex: 1, backgroundColor: colors.overlay},
+    alignBottom: {flex: 1, justifyContent: 'flex-end'},
+    sheet: {
+      alignSelf: 'center',
+      width: '100%',
+      maxWidth: 540,
+      maxHeight: '90%',
+      backgroundColor: colors.surface,
+      borderTopWidth: 1,
+      borderColor: colors.border,
+      borderTopLeftRadius: 24,
+      borderTopRightRadius: 24,
+      paddingTop: 6,
+    },
+    menu: {paddingHorizontal: 16, paddingBottom: 20},
+    menuItem: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 12,
+      paddingHorizontal: 6,
+      minHeight: 52,
+      paddingVertical: 8,
+      borderRadius: 12,
+    },
+    label: {flex: 1, color: colors.ink, fontSize: 16, fontWeight: '600'},
+    context: {
+      fontSize: 14,
+      color: colors.muted,
+      lineHeight: 21,
+      userSelect: 'text',
+    },
+    checks: {
+      borderRadius: 14,
+      marginBottom: 12,
+      overflow: 'hidden',
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    check: {
+      borderBottomColor: colors.border,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      minHeight: 48,
+    },
+    summary: {flex: 1, gap: 2},
+    checkTitle: {fontWeight: '600', fontSize: 15, color: colors.ink},
+    meta: {fontSize: 13, lineHeight: 19, color: colors.muted},
+    single: {paddingVertical: 8, paddingHorizontal: 12},
+    facts: {
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      lineHeight: 23,
+      backgroundColor: colors.soft,
+      color: colors.ink,
+    },
+  }),
+);

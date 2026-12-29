@@ -571,6 +571,42 @@ describe('Personal Home editor', () => {
     expect(props.onOpenWidget).toHaveBeenCalledWith('chat');
   });
 
+  it('shows the weekly review with the weekly card and hands its question to chat', async () => {
+    const recentStart = new Date(2026, 8, 1).getTime();
+    const onAskChat = jest.fn();
+    const trends = {
+      loadGlucoseSamples: jest.fn(async (period: DailyOverviewPeriod) =>
+        Array.from(
+          {length: Math.floor((period.endMs - period.startMs) / 300_000)},
+          (_, index) => {
+            const timestampMs = period.startMs + index * 300_000;
+            const high =
+              timestampMs >= recentStart &&
+              new Date(timestampMs).getHours() === 14;
+            return {timestampMs, valueMgDl: high ? 220 : 120};
+          },
+        ),
+      ),
+    };
+    await mount({onAskChat, sources: {trends}});
+    expect(widgetIds()).toEqual(visibleDefaults);
+    expect(has('weekly-review-card')).toBe(true);
+    await press('weekly-review-ask');
+    expect(onAskChat).toHaveBeenCalledWith(
+      expect.stringContaining('12:00–18:00'),
+    );
+    await press('home-customize');
+    expect(has('weekly-review-ask')).toBe(false);
+    await press('home-toggle-weekly-glucose');
+    expect(has('weekly-review-card')).toBe(false);
+    await press('home-cancel');
+    // Without prefill support the same button simply opens chat.
+    act(() => tree?.unmount());
+    await mount({sources: {trends}});
+    await press('weekly-review-ask');
+    expect(props.onOpenWidget).toHaveBeenCalledWith('chat');
+  });
+
   it('resets only the draft and cancel restores the saved arrangement', async () => {
     const custom: StoredHomePreferences = {
       ...DEFAULT_HOME_PREFERENCES,

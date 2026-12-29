@@ -200,7 +200,7 @@ bounds to null. For outside-range, set thresholdMgDl to null and provide both
 bounds. If the user says night but gives no exact times, use timePreset night
 and set both times to null. If no time is requested, use all-day with null
 times. Use custom only when both exact times are known. Use trend any when no
-trend is requested. Keep name short and in the user's language.
+trend is requested. A trend also matches any faster change in that direction. Keep name short and in the user's language.
 
 User request: ${JSON.stringify(request)}`;
 

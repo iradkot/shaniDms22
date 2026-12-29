@@ -5,7 +5,15 @@ import {glucoseRangeThresholds} from '../../../modules/settings';
 import {useGlucoseSettings} from '../../../contexts/GlucoseSettingsContext';
 import {createNativeChatSearch} from './nativeChatSearch';
 import {createNativeChatInsights} from './nativeChatInsights';
-import {createNativeChatData} from './nativeChatData';
+import {assertChatWorkspace, createNativeChatData} from './nativeChatData';
+import {
+  fetchBgDataForDateRangeWithMetadata,
+  fetchTreatmentsForDateRangeWithMetadata,
+  getBasalProfileHistoryFromNightscout,
+} from '../../../api/apiRequests';
+import {decodeChatProfile} from '../../../services/personalChat/profile';
+import {createChatSettings} from '../../../services/personalChat/settingsSuggestion';
+import {readPatternSamples} from '../../../modules/personalPatterns';
 import {createNativeChatEndpointReader} from './nativeChatEndpointReader';
 import {
   getNightscoutConfigurationRevision,
@@ -68,12 +76,59 @@ export function useNativeRecommendationPorts(
             glucoseRangeThresholds(glucoseSettings),
           ),
           insights: createNativeChatInsights(workspace, assertCurrentSource),
+          settings: createChatSettings({
+            assertCurrentSource: () => {
+              assertCurrentSource();
+              assertChatWorkspace(workspace);
+            },
+            glucose: (start, end) =>
+              fetchBgDataForDateRangeWithMetadata(
+                new Date(start),
+                new Date(end),
+              ),
+            treatments: (start, end) =>
+              fetchTreatmentsForDateRangeWithMetadata(
+                new Date(start),
+                new Date(end),
+              ),
+            readProfiles: async (start, through) =>
+              (
+                await getBasalProfileHistoryFromNightscout(
+                  new Date(start),
+                  new Date(through),
+                )
+              ).flatMap(record => decodeChatProfile(record) ?? []),
+          }),
           search: createNativeChatSearch(settings, workspace.productUserId),
           external: createNativeChatEndpointReader(workspace.productUserId),
           assertCurrentSource,
         }
       : {},
     ...(workspace === null ? {} : {accountScope: workspace}),
+    ...(workspace === null
+      ? {}
+      : {
+          loadPatternGlucose: async (signal: AbortSignal) => {
+            const assertActive = () => {
+              assertCurrentSource();
+              assertChatWorkspace(workspace);
+            };
+            assertActive();
+            const samples = await readPatternSamples({
+              read: (start, end) =>
+                fetchBgDataForDateRangeWithMetadata(
+                  new Date(start),
+                  new Date(end),
+                ),
+              signal,
+            });
+            assertActive();
+            return {
+              samples,
+              thresholds: glucoseRangeThresholds(glucoseSettings),
+            };
+          },
+        }),
     chat: (messages, signal, call) =>
       withChatModel(
         settings.openAiModel,

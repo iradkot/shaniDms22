@@ -106,6 +106,53 @@ describe('glucose rule occurrence retention', () => {
     act(() => tree!.unmount());
   });
 
+  it('alerts again during the cooldown once glucose becomes urgently low', async () => {
+    const scopeId = 'workspace_escalation';
+    const start = Date.now();
+    await addNotificationRule(
+      {
+        name: 'Low',
+        enabled: true,
+        range_start: 70,
+        range_end: 1000,
+        hour_from_in_minutes: 0,
+        hour_to_in_minutes: 1_439,
+        trend: 'Flat',
+      },
+      {scopeId, ownerProductUserId: 'user-1'},
+    );
+    const Harness = ({sgv, date}: {sgv: number; date: number}) => {
+      const snapshot = React.useMemo(
+        () => ({enrichedBg: {sgv, date, direction: 'Flat'}}),
+        [sgv, date],
+      );
+      useGlucoseRuleNotifications(
+        snapshot, scopeId, undefined, 'en', 'sound-and-vibrate', 'user-1',
+      );
+      return null;
+    };
+    let tree: renderer.ReactTestRenderer | undefined;
+    const counts: number[] = [];
+    for (const [index, sgv] of [68, 60, 50, 45].entries()) {
+      const date = start + index * 5 * 60_000;
+      jest.spyOn(Date, 'now').mockReturnValue(date);
+      await act(async () => {
+        const element = <Harness sgv={sgv} date={date} />;
+        if (tree) {
+          tree.update(element);
+        } else {
+          tree = renderer.create(element);
+        }
+        for (let turn = 0; turn < 6; turn += 1) {
+          await flushPromises();
+        }
+      });
+      counts.push((notifee.displayNotification as jest.Mock).mock.calls.length);
+    }
+    expect(counts).toEqual([1, 1, 2, 2]);
+    act(() => tree!.unmount());
+  });
+
   it('cancels pending work when the active Workspace changes', async () => {
     await addNotificationRule(
       {

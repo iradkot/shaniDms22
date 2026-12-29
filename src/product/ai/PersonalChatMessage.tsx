@@ -1,4 +1,4 @@
-import React, {memo, useEffect, useState} from 'react';
+import React, {memo, useCallback, useEffect, useMemo, useState} from 'react';
 import {
   Linking,
   Platform,
@@ -10,10 +10,14 @@ import {
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type {AiConversationMessage, AiLocale} from '../../modules/ai';
 import {ChatComparisonCard} from './ChatComparisonCard';
+import {ChatSettingsCard, ChatSettingsOffer} from './ChatSettingsCard';
+import {ChatSettingsSimulation} from './SettingsSimulationFullScreen';
 import {copyChatText} from './chatClipboard';
-import {answerRuns, ChatTextSelection} from './ChatTextSelection';
+import {ChatAnswerBody} from './ChatAnswerBody';
+import {ChatEvidenceChips} from './ChatEvidenceChips';
+import {ChatTextSelection} from './ChatTextSelection';
+import {chatStyles} from './ChatTheme';
 import {isPublicCitationUrl} from '../../services/personalChat/search';
-import {recommendationColors as colors} from './RecommendationControls';
 import type {AiAnalystModuleRuntime} from './runtime';
 
 const COPY = {
@@ -37,17 +41,23 @@ const COPY = {
   },
 };
 
-export function PersonalChatSources({
+export const PersonalChatSources = memo(function PersonalChatSources({
   locale,
   sources,
 }: {
   readonly locale: AiLocale;
   readonly sources: AiConversationMessage['sources'];
 }) {
+  const {s, colors} = useStyles();
   const [failed, setFailed] = useState(false);
-  const links = sources
-    ?.map((source, index) => ({...source, index}))
-    .filter(source => isPublicCitationUrl(source.url));
+  const links = useMemo(
+    () =>
+      sources
+        ?.map((source, index) => ({...source, index}))
+        .filter(source => isPublicCitationUrl(source.url))
+        .map(source => ({...source, host: new URL(source.url).hostname})),
+    [sources],
+  );
   if (!links?.length) {
     return null;
   }
@@ -55,7 +65,7 @@ export function PersonalChatSources({
   return (
     <View style={s.sources}>
       <Text style={[s.label, rtl && s.rtl]}>{COPY[locale].sources}</Text>
-      {links.map(({title, url, index}) => (
+      {links.map(({title, url, index, host}) => (
         <Pressable
           key={index}
           accessibilityRole="link"
@@ -75,7 +85,7 @@ export function PersonalChatSources({
               {`[${index + 1}] ${title}`}
             </Text>
             <Text numberOfLines={1} style={[s.domain, rtl && s.right]}>
-              {new URL(url).hostname}
+              {host}
             </Text>
           </View>
         </Pressable>
@@ -87,9 +97,8 @@ export function PersonalChatSources({
       ) : null}
     </View>
   );
-}
+});
 
-// Keep one selectable paragraph flow, even for mixed RTL text and numbers.
 // Model text never loads media. Only verified citation indices can open URLs.
 export const PersonalChatAnswer = memo(function PersonalChatAnswer({
   message,
@@ -100,54 +109,59 @@ export const PersonalChatAnswer = memo(function PersonalChatAnswer({
   locale: AiLocale;
   index: number;
 }) {
+  const {s} = useStyles();
   const [failed, setFailed] = useState(false);
-  const withCitations = (text: string) =>
-    text.split(/(\[[1-9]\])/g).map((part, index) => {
-      if (index % 2 === 0) {
-        return part;
+  const {sources} = message;
+  const withCitations = useCallback(
+    (text: string) => {
+      if (!text.includes('[')) {
+        return [text];
       }
-      const source = message.sources?.[Number(part[1]) - 1];
-      if (!source || !isPublicCitationUrl(source.url)) {
-        return part;
-      }
-      return (
-        <Text
-          key={index}
-          accessibilityRole="link"
-          accessibilityLabel={source.title}
-          style={s.citation}
-          onPress={() => {
-            setFailed(false);
-            Linking.openURL(source.url).catch(() => setFailed(true));
-          }}>
-          {part}
-        </Text>
-      );
-    });
+      return text.split(/(\[[1-9]\])/g).map((part, index) => {
+        if (index % 2 === 0) {
+          return part;
+        }
+        const source = sources?.[Number(part[1]) - 1];
+        if (!source || !isPublicCitationUrl(source.url)) {
+          return part;
+        }
+        return (
+          <Text
+            key={index}
+            accessibilityRole="link"
+            accessibilityLabel={source.title}
+            style={s.citation}
+            onPress={() => {
+              setFailed(false);
+              Linking.openURL(source.url).catch(() => setFailed(true));
+            }}>
+            {part}
+          </Text>
+        );
+      });
+    },
+    [sources, s.citation],
+  );
   // Keep the one follow-up adjacent to its quick replies. The full message
   // stays intact for copying, text selection and the next turn.
-  const question =
-    message.comparison && message.content.match(/\n+([^\n?]{1,150}\?)$/)?.[1];
-  const body = question
-    ? message.content.slice(0, -question.length).trimEnd()
-    : message.content;
+  const {question, body} = useMemo(() => {
+    const {comparison, content} = message;
+    const found = comparison && content.match(/\n+([^\n?]{1,150}\?)$/)?.[1];
+    return {
+      question: found,
+      body: found ? content.slice(0, -found.length).trimEnd() : content,
+    };
+  }, [message]);
   return (
     <>
-      <Text
+      <ChatAnswerBody
         accessible
         selectable
         testID={`ai-chat-text-${messageIndex}`}
-        style={[s.text, locale === 'he' && s.rtl]}>
-        {answerRuns(body).map(({text, bold}, index) =>
-          bold ? (
-            <Text key={index} style={s.bold}>
-              {withCitations(text)}
-            </Text>
-          ) : (
-            withCitations(text)
-          ),
-        )}
-      </Text>
+        content={body}
+        locale={locale}
+        renderText={withCitations}
+      />
       {message.comparison ? (
         <ChatComparisonCard
           value={message.comparison}
@@ -164,6 +178,11 @@ export const PersonalChatAnswer = memo(function PersonalChatAnswer({
           {question}
         </Text>
       ) : null}
+      <ChatEvidenceChips
+        checks={message.checks}
+        locale={locale}
+        index={messageIndex}
+      />
       {failed ? (
         <Text
           accessibilityLiveRegion="polite"
@@ -175,18 +194,21 @@ export const PersonalChatAnswer = memo(function PersonalChatAnswer({
   );
 });
 
-export function PersonalChatMessage({
-  locale,
-  message,
-  index,
-  runtime,
-}: {
+interface MessageProps {
   readonly locale: AiLocale;
   readonly message: AiConversationMessage;
   readonly index: number;
   readonly runtime: AiAnalystModuleRuntime;
-}) {
+}
+
+function PersonalChatMessageRow({
+  locale,
+  message,
+  index,
+  runtime,
+}: MessageProps) {
   const rtl = locale === 'he';
+  const {s, colors} = useStyles();
   const copy = COPY[locale];
   const [status, setStatus] = useState<'copied' | 'copyFailed'>();
   const rating = runtime.snapshot.messageFeedback?.[index]?.rating;
@@ -233,6 +255,43 @@ export function PersonalChatMessage({
   return (
     <View>
       <PersonalChatAnswer message={message} locale={locale} index={index} />
+      {/* Numbers stay hidden once the person turns the suggestions off. */}
+      {message.settingsSuggestion && runtime.snapshot.settingsAdvice ? (
+        <ChatSettingsCard
+          value={message.settingsSuggestion}
+          locale={locale}
+          index={index}
+          evidence={message.settingsSuggestion.why?.[locale]}
+          chart={
+            message.settingsSuggestion.simulation ? (
+              <ChatSettingsSimulation
+                simulation={message.settingsSuggestion.simulation}
+                locale={locale}
+                index={index}
+              />
+            ) : undefined
+          }
+          onTurnOff={
+            runtime.setSettingsAdvice && runtime.snapshot.settingsAdvice
+              ? () => {
+                  runtime.setSettingsAdvice?.(false).catch(() => undefined);
+                }
+              : undefined
+          }
+        />
+      ) : null}
+      {message.settingsOffer &&
+      runtime.setSettingsAdvice &&
+      !runtime.snapshot.settingsAdvice ? (
+        <ChatSettingsOffer
+          locale={locale}
+          index={index}
+          busy={runtime.snapshot.busy || !!runtime.snapshot.memoryBusy}
+          onAccept={() =>
+            runtime.setSettingsAdvice?.(true) ?? Promise.resolve()
+          }
+        />
+      ) : null}
       <PersonalChatSources locale={locale} sources={message.sources} />
       <View style={[s.actions, rtl && s.reverse]}>
         <Pressable
@@ -244,7 +303,7 @@ export function PersonalChatMessage({
           <Icon
             name={status === 'copied' ? 'check' : 'content-copy'}
             color={colors.muted}
-            size={17}
+            size={18}
           />
         </Pressable>
         {select}
@@ -296,71 +355,114 @@ export function PersonalChatMessage({
   );
 }
 
-const s = StyleSheet.create({
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  right: {textAlign: 'right'},
-  reverse: {flexDirection: 'row-reverse'},
-  grow: {flex: 1},
-  pressed: {opacity: 0.55},
-  question: {flexDirection: 'row', alignItems: 'center'},
-  bubble: {
-    flexShrink: 1,
-    maxWidth: '88%',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: '#DFF1EB',
-    borderRadius: 21,
-    borderBottomRightRadius: 6,
+// Compares every runtime field the row reads. Add a field here when the row
+// starts using it, or the row will show stale state.
+export const PersonalChatMessage = memo(
+  PersonalChatMessageRow,
+  (a: MessageProps, b: MessageProps) => {
+    if (
+      a.message !== b.message ||
+      a.index !== b.index ||
+      a.locale !== b.locale
+    ) {
+      return false;
+    }
+    // Questions read nothing from the runtime.
+    if (a.message.role === 'user') {
+      return true;
+    }
+    const before = a.runtime.snapshot;
+    const after = b.runtime.snapshot;
+    return (
+      a.runtime.saveFeedback === b.runtime.saveFeedback &&
+      // Not stable between renders. The row refreshes it whenever busy changes.
+      !a.runtime.setSettingsAdvice === !b.runtime.setSettingsAdvice &&
+      !!before.settingsAdvice === !!after.settingsAdvice &&
+      before.messageFeedback?.[a.index]?.rating ===
+        after.messageFeedback?.[b.index]?.rating &&
+      !!before.patientMemory?.enabled === !!after.patientMemory?.enabled &&
+      before.busy === after.busy &&
+      !!before.memoryBusy === !!after.memoryBusy
+    );
   },
-  bubbleRtl: {
-    borderBottomLeftRadius: 6,
-    borderBottomRightRadius: 21,
-  },
-  text: {
-    userSelect: 'text',
-    fontSize: 16,
-    lineHeight: 25,
-    color: colors.ink,
-    // Resolve punctuation independently for each Hebrew or English paragraph.
-    ...(Platform.OS === 'web' ? {unicodeBidi: 'plaintext'} : {}),
-  },
-  followUp: {marginTop: 12, fontWeight: '600'},
-  citation: {
-    fontWeight: '700',
-    color: colors.teal,
-    textDecorationLine: 'underline',
-  },
-  bold: {fontWeight: '700'},
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: -10,
-    marginTop: 2,
-  },
-  action: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  label: {fontSize: 13, lineHeight: 19, fontWeight: '600', color: colors.muted},
-  sources: {marginTop: 14, gap: 6},
-  link: {
-    flexDirection: 'row',
-    gap: 10,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 14,
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-  },
-  title: {fontSize: 14, fontWeight: '600', lineHeight: 19, color: colors.teal},
-  domain: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.muted,
-    writingDirection: 'ltr',
-  },
-});
+);
+
+const useStyles = chatStyles(colors =>
+  StyleSheet.create({
+    rtl: {textAlign: 'right', writingDirection: 'rtl'},
+    right: {textAlign: 'right'},
+    reverse: {flexDirection: 'row-reverse'},
+    grow: {flex: 1},
+    pressed: {opacity: 0.55},
+    question: {flexDirection: 'row', alignItems: 'center'},
+    bubble: {
+      flexShrink: 1,
+      maxWidth: '88%',
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      backgroundColor: colors.bubble,
+      borderRadius: 21,
+      borderBottomRightRadius: 6,
+    },
+    bubbleRtl: {
+      borderBottomLeftRadius: 6,
+      borderBottomRightRadius: 21,
+    },
+    text: {
+      userSelect: 'text',
+      fontSize: 16,
+      lineHeight: 25,
+      color: colors.ink,
+      // Resolve punctuation independently for each Hebrew or English paragraph.
+      ...(Platform.OS === 'web' ? {unicodeBidi: 'plaintext'} : {}),
+    },
+    followUp: {marginTop: 12, fontWeight: '600'},
+    citation: {
+      fontSize: 13,
+      fontWeight: '600',
+      color: colors.teal,
+    },
+    actions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginHorizontal: -10,
+      marginTop: 6,
+    },
+    action: {
+      width: 44,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    label: {
+      fontSize: 13,
+      lineHeight: 19,
+      fontWeight: '600',
+      color: colors.muted,
+    },
+    sources: {marginTop: 14, gap: 6},
+    link: {
+      flexDirection: 'row',
+      gap: 10,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 14,
+      backgroundColor: colors.surface,
+      paddingVertical: 9,
+      paddingHorizontal: 12,
+    },
+    title: {
+      fontSize: 14,
+      fontWeight: '600',
+      lineHeight: 19,
+      color: colors.teal,
+    },
+    domain: {
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.muted,
+      writingDirection: 'ltr',
+    },
+  }),
+);

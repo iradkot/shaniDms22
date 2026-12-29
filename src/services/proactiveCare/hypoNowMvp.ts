@@ -6,6 +6,10 @@ import notifee, {
 
 import {BgSample} from 'app/types/day_bgs.types';
 import {sha1} from 'js-sha1';
+import {cgmRange} from 'app/constants/PLAN_CONFIG';
+import {getStoredAppLanguage, type AppLanguage} from 'app/contexts/AppLanguageContext';
+import {loadProactiveCareSettings} from 'app/contexts/ProactiveCareSettingsContext';
+import {glucoseDirection} from 'app/utils/glucose/direction';
 
 const STORAGE_KEYS = {
   lastTriggeredAtMs: 'proactiveCare:hypoNow:lastTriggeredAtMs',
@@ -13,10 +17,11 @@ const STORAGE_KEYS = {
 } as const;
 
 const DEFAULTS = {
-  lowThresholdMgDl: 70,
   cooldownMs: 25 * 60 * 1000,
   followUpDelayMs: 15 * 60 * 1000,
   staleSnapshotMs: 10 * 60 * 1000,
+  // Same clock-skew bound as the alert rules.
+  futureSkewMs: 2 * 60 * 1000,
   analysisWindowMs: 6 * 60 * 60 * 1000,
 } as const;
 
@@ -74,17 +79,32 @@ function getSampleGlucose(sample: BgSample): number | null {
   return typeof sgv === 'number' && Number.isFinite(sgv) ? sgv : null;
 }
 
-function buildHypoNowCopy(): {title: string; body: string} {
-  return {
-    title: 'Possible hypo now',
-    body: 'Your glucose appears low now. Please take a fast-acting carb and re-check in 15 minutes.',
-  };
-}
+// Advisory only: these say what was measured, never what to eat or dose.
+const COPY = {
+  en: {
+    channel: 'Low glucose alerts',
+    title: 'Low glucose reading',
+    body: (value: number, trend: string, threshold: number) =>
+      `${value} mg/dL • ${trend} • below your low limit of ${threshold} mg/dL.`,
+    followUpTitle: 'Low glucose follow-up',
+    followUpBody:
+      '15 minutes have passed since the low glucose alert. Open the app to see the latest reading.',
+  },
+  he: {
+    channel: 'התראות סוכר נמוך',
+    title: 'נמדד סוכר נמוך',
+    body: (value: number, trend: string, threshold: number) =>
+      `${value} mg/dL • ${trend} • מתחת לגבול הנמוך שהגדרת, ${threshold} mg/dL.`,
+    followUpTitle: 'מעקב אחרי סוכר נמוך',
+    followUpBody:
+      'עברו 15 דקות מהתראת הסוכר הנמוך. אפשר לפתוח את האפליקציה ולראות את הקריאה האחרונה.',
+  },
+} as const;
 
-async function ensureNotificationChannel(): Promise<string> {
+async function ensureNotificationChannel(language: AppLanguage): Promise<string> {
   return notifee.createChannel({
     id: CHANNEL_ID,
-    name: 'Hypo alerts',
+    name: COPY[language].channel,
     importance: AndroidImportance.HIGH,
   });
 }
@@ -92,8 +112,9 @@ async function ensureNotificationChannel(): Promise<string> {
 async function scheduleFollowUpNotification(params: {
   scopeId: string;
   baseTimestampMs: number;
+  language: AppLanguage;
 }) {
-  const {baseTimestampMs, scopeId} = params;
+  const {baseTimestampMs, language, scopeId} = params;
 
   const trigger = {
     type: TriggerType.TIMESTAMP,
@@ -101,14 +122,11 @@ async function scheduleFollowUpNotification(params: {
     alarmManager: false,
   } as const;
 
-  const title = 'Quick follow-up';
-  const body = '15 minutes passed. Can you re-check glucose and update me?';
-
   await notifee.createTriggerNotification(
     {
       id: notificationIds(scopeId).followUp,
-      title,
-      body,
+      title: COPY[language].followUpTitle,
+      body: COPY[language].followUpBody,
       android: {
         channelId: CHANNEL_ID,
         smallIcon: 'ic_launcher',
@@ -135,7 +153,11 @@ export async function evaluateHypoNowAndNotify(input: HypoNowEvaluationInput): P
   }
 
   const sampleTimestampMs = getSampleTimestampMs(sample);
-  if (sampleTimestampMs == null || nowMs - sampleTimestampMs > DEFAULTS.staleSnapshotMs) {
+  if (
+    sampleTimestampMs == null ||
+    nowMs - sampleTimestampMs > DEFAULTS.staleSnapshotMs ||
+    sampleTimestampMs - nowMs > DEFAULTS.futureSkewMs
+  ) {
     return {
       shouldNotify: false,
       reason: 'stale_bg',
@@ -144,13 +166,11 @@ export async function evaluateHypoNowAndNotify(input: HypoNowEvaluationInput): P
   }
 
   const sgv = getSampleGlucose(sample);
-  if (sgv == null || sgv >= DEFAULTS.lowThresholdMgDl) {
-    return {
-      shouldNotify: false,
-      reason: 'not_hypo',
-      debug: {sgv},
-    };
+  if (sgv == null) {
+    return {shouldNotify: false, reason: 'not_hypo', debug: {sgv}};
   }
+  // GlucoseSettingsContext keeps this at the person's own low limit.
+  const lowThresholdMgDl = cgmRange.TARGET.min;
 
   const [lastTriggeredRaw, lastBgTimestampRaw] = await Promise.all([
     AsyncStorage.getItem(
@@ -164,6 +184,23 @@ export async function evaluateHypoNowAndNotify(input: HypoNowEvaluationInput): P
   const lastTriggeredAtMs = lastTriggeredRaw ? Number(lastTriggeredRaw) : null;
   const lastBgTimestampMs = lastBgTimestampRaw ? Number(lastBgTimestampRaw) : null;
 
+  if (sgv >= lowThresholdMgDl) {
+    // An older cached reading is not evidence of recovery.
+    if (lastBgTimestampMs != null && sampleTimestampMs > lastBgTimestampMs) {
+      await notifee.cancelNotification(notificationIds(input.scopeId).followUp);
+    }
+    return {
+      shouldNotify: false,
+      reason: 'not_hypo',
+      debug: {sgv},
+    };
+  }
+
+  const {postHypoFollowUp} = (await loadProactiveCareSettings()).events;
+  if (!postHypoFollowUp) {
+    await notifee.cancelNotification(notificationIds(input.scopeId).followUp);
+  }
+
   if (lastBgTimestampMs != null && lastBgTimestampMs === sampleTimestampMs) {
     return {
       shouldNotify: false,
@@ -173,6 +210,18 @@ export async function evaluateHypoNowAndNotify(input: HypoNowEvaluationInput): P
   }
 
   if (lastTriggeredAtMs != null && nowMs - lastTriggeredAtMs < DEFAULTS.cooldownMs) {
+    if (
+      postHypoFollowUp &&
+      nowMs < lastTriggeredAtMs + DEFAULTS.followUpDelayMs
+    ) {
+      // Glucose may have recovered, cancelling the follow-up, and dropped again.
+      // The same ID and time make this a no-op when it is still scheduled.
+      await scheduleFollowUpNotification({
+        scopeId: input.scopeId,
+        baseTimestampMs: lastTriggeredAtMs,
+        language: await getStoredAppLanguage(),
+      });
+    }
     return {
       shouldNotify: false,
       reason: 'cooldown_active',
@@ -180,16 +229,18 @@ export async function evaluateHypoNowAndNotify(input: HypoNowEvaluationInput): P
     };
   }
 
-  await ensureNotificationChannel();
+  const language = await getStoredAppLanguage();
+  await ensureNotificationChannel(language);
 
-  const copy = buildHypoNowCopy();
+  const copy = COPY[language];
+  const trend = glucoseDirection(sample.direction)?.symbol ?? '—';
   const endMs = nowMs;
   const startMs = nowMs - DEFAULTS.analysisWindowMs;
 
   await notifee.displayNotification({
     id: notificationIds(input.scopeId).current,
     title: copy.title,
-    body: copy.body,
+    body: copy.body(Math.floor(sgv), trend, lowThresholdMgDl),
     android: {
       channelId: CHANNEL_ID,
       smallIcon: 'ic_launcher',
@@ -202,16 +253,19 @@ export async function evaluateHypoNowAndNotify(input: HypoNowEvaluationInput): P
       route: 'HypoInvestigationScreen',
       startMs: String(startMs),
       endMs: String(endMs),
-      lowThreshold: String(DEFAULTS.lowThresholdMgDl),
+      lowThreshold: String(lowThresholdMgDl),
       source: 'hypo_now_mvp',
       workspaceScopeId: input.scopeId,
     },
   });
 
-  await scheduleFollowUpNotification({
-    scopeId: input.scopeId,
-    baseTimestampMs: nowMs,
-  });
+  if (postHypoFollowUp) {
+    await scheduleFollowUpNotification({
+      scopeId: input.scopeId,
+      baseTimestampMs: nowMs,
+      language,
+    });
+  }
 
   await Promise.all([
     AsyncStorage.setItem(
@@ -227,7 +281,7 @@ export async function evaluateHypoNowAndNotify(input: HypoNowEvaluationInput): P
   return {
     shouldNotify: true,
     reason: 'notify_hypo_now',
-    debug: {sgv, sampleTimestampMs, lowThreshold: DEFAULTS.lowThresholdMgDl},
+    debug: {sgv, sampleTimestampMs, lowThreshold: lowThresholdMgDl},
   };
 }
 

@@ -26,6 +26,8 @@ import {
   useJournalLinks,
 } from '../journal/useJournalDetail';
 import {ActivityEditor} from './ActivityEditor';
+import {ActivityPhaseCard} from './ActivityPhaseCard';
+import {SimilarSessionsCard} from './SimilarSessionsCard';
 import {EventOutcomeCard} from '../eventOutcomes';
 import {activityDraftFromSnapshot, buildActivityRevision} from './formModel';
 import type {ActivityFormFailure} from './formModel';
@@ -441,23 +443,53 @@ export const ActivityDetail = ({
             <JournalDetailNotes locale={locale} entry={activity} />
           </View>
           {outcomeDataSource === undefined ? null : (
-            <EventOutcomeCard
-              dataSource={outcomeDataSource}
-              {...(outcomeExpectedSampleIntervalMs === undefined
-                ? {}
-                : {
-                    expectedSampleIntervalMs: outcomeExpectedSampleIntervalMs,
-                  })}
-              locale={locale}
-              subject={{
-                kind: 'activity',
-                id: activity.id,
-                startedAtMs: activity.startedAt,
-                ...(activity.endedAt === undefined
+            <>
+              <ActivityPhaseCard
+                activity={activity}
+                dataSource={outcomeDataSource}
+                {...(outcomeExpectedSampleIntervalMs === undefined
                   ? {}
-                  : {endedAtMs: activity.endedAt}),
-              }}
-            />
+                  : {
+                      expectedSampleIntervalMs: outcomeExpectedSampleIntervalMs,
+                    })}
+                locale={locale}
+                now={now}
+              />
+              <SimilarSessionsCard
+                activities={workspace}
+                beforeMs={activity.startedAt}
+                category={activity.category}
+                {...(activity.customName === undefined
+                  ? {}
+                  : {customName: activity.customName})}
+                dataSource={outcomeDataSource}
+                excludeId={String(activity.id)}
+                {...(outcomeExpectedSampleIntervalMs === undefined
+                  ? {}
+                  : {
+                      expectedSampleIntervalMs: outcomeExpectedSampleIntervalMs,
+                    })}
+                locale={locale}
+                now={now}
+              />
+              <EventOutcomeCard
+                dataSource={outcomeDataSource}
+                {...(outcomeExpectedSampleIntervalMs === undefined
+                  ? {}
+                  : {
+                      expectedSampleIntervalMs: outcomeExpectedSampleIntervalMs,
+                    })}
+                locale={locale}
+                subject={{
+                  kind: 'activity',
+                  id: activity.id,
+                  startedAtMs: activity.startedAt,
+                  ...(activity.endedAt === undefined
+                    ? {}
+                    : {endedAtMs: activity.endedAt}),
+                }}
+              />
+            </>
           )}
           <JournalFormActions locale={locale}>
             {activity.lifecycle.kind === 'active' ? (

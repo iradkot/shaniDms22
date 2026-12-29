@@ -3,7 +3,7 @@ import {StyleSheet, Text, View} from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import {MAX_MEMORY_NOTES} from '../../modules/ai';
 import {formatDateTime} from '../time/formatEventTime';
-import {recommendationColors as colors} from './RecommendationControls';
+import {chatStyles} from './ChatTheme';
 import {
   categories,
   MemoryAction,
@@ -51,6 +51,7 @@ const COPY = {
 
 /** This is an optional local action. None of these buttons sends a chat turn. */
 export function MemorySuggestion({locale, runtime}: MemoryProps) {
+  const {s, colors} = useStyles();
   const copy = COPY[locale];
   const rtl = locale === 'he';
   const {patientMemory, memorySuggestion: suggestion} = runtime.snapshot;
@@ -71,9 +72,14 @@ export function MemorySuggestion({locale, runtime}: MemoryProps) {
   }
   if (saved) {
     return (
-      <Text accessibilityLiveRegion="polite" style={[s.heading, rtl && s.rtl]}>
-        {copy.saved}
-      </Text>
+      <View style={[s.card, s.saved, s.row, rtl && s.reverse]}>
+        <Icon name="bookmark-check" size={18} color={colors.teal} />
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[s.heading, rtl && s.rtl]}>
+          {copy.saved}
+        </Text>
+      </View>
     );
   }
   if (!suggestion) {
@@ -170,6 +176,7 @@ export function SavedMemoryNotes({
   runtime,
   enabled,
 }: MemoryProps & {enabled: boolean}) {
+  const {s} = useStyles();
   const copy = COPY[locale];
   const rtl = locale === 'he';
   const {patientMemory} = runtime.snapshot;
@@ -297,38 +304,50 @@ export function SavedMemoryNotes({
   );
 }
 
-const s = StyleSheet.create({
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  reverse: {flexDirection: 'row-reverse'},
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    columnGap: 5,
-  },
-  card: {
-    backgroundColor: colors.soft,
-    paddingHorizontal: 12,
-    paddingTop: 12,
-    paddingBottom: 4,
-    borderRadius: 16,
-    marginTop: -8,
-  },
-  heading: {
-    color: colors.teal,
-    fontSize: 14,
-    lineHeight: 20,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-  title: {flex: 1, color: colors.ink, fontSize: 14, fontWeight: '700'},
-  section: {
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    marginTop: 14,
-    paddingTop: 8,
-  },
-  entry: {borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 6},
-  hint: {fontSize: 12, lineHeight: 18, color: colors.muted, marginTop: 4},
-  text: {fontSize: 15, lineHeight: 22, color: colors.ink, marginTop: 6},
-});
+const useStyles = chatStyles(colors =>
+  StyleSheet.create({
+    rtl: {textAlign: 'right', writingDirection: 'rtl'},
+    reverse: {flexDirection: 'row-reverse'},
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      columnGap: 8,
+      rowGap: 4,
+    },
+    card: {
+      backgroundColor: colors.soft,
+      paddingHorizontal: 12,
+      paddingTop: 12,
+      paddingBottom: 4,
+      borderRadius: 16,
+      marginTop: 4,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    saved: {paddingBottom: 12},
+    heading: {
+      color: colors.teal,
+      fontSize: 14,
+      lineHeight: 20,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
+    title: {
+      flex: 1,
+      color: colors.ink,
+      fontSize: 14,
+      lineHeight: 20,
+      fontWeight: '700',
+    },
+    section: {
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+      marginTop: 14,
+      paddingTop: 8,
+    },
+    entry: {borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 6},
+    hint: {fontSize: 12, lineHeight: 18, color: colors.muted, marginTop: 4},
+    text: {fontSize: 15, lineHeight: 22, color: colors.ink, marginTop: 6},
+  }),
+);

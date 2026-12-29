@@ -88,28 +88,51 @@ interface ChatDayInput {
   readonly window: DailyOverviewPeriod;
   readonly glucoseSamples: readonly TrendsGlucoseSample[];
   readonly glucoseReadFailed: boolean;
-  readonly treatments: readonly Record<string, unknown>[] | undefined;
+  /** This window's logs, or undefined when they could not be read. */
+  readonly events: ReturnType<typeof treatmentFacts> | undefined;
   readonly observedAtMs: number;
   readonly includeEvents: boolean;
   readonly eventHours?: string;
 }
 
-function eventGlucose(
-  input: ChatDayInput,
-  events: ReturnType<typeof treatmentFacts> | undefined,
-) {
-  const {window, daily, glucoseSamples, glucoseReadFailed, observedAtMs} =
-    input;
+function eventGlucose(input: ChatDayInput) {
+  const {
+    window,
+    daily,
+    events,
+    glucoseSamples,
+    glucoseReadFailed,
+    observedAtMs,
+  } = input;
   const hours = [];
   const readings: TrendsGlucoseSample[] = [];
   const hour = 3_600_000;
-  const accepted = glucoseSamples.filter(row =>
-    isDailyGlucoseValue(row.valueMgDl),
-  );
+  // Keep source order within the hour: the first of equal timestamps wins.
+  const samplesByHour = new Map<number, TrendsGlucoseSample[]>();
+  for (const row of glucoseSamples) {
+    const at = row.timestampMs;
+    if (
+      isDailyGlucoseValue(row.valueMgDl) &&
+      at >= window.startMs &&
+      at < window.endMs
+    ) {
+      const index = Math.floor((at - window.startMs) / hour);
+      const bucket = samplesByHour.get(index);
+      if (bucket) {
+        bucket.push(row);
+      } else {
+        samplesByHour.set(index, [row]);
+      }
+    }
+  }
   // Include the UTC offset so both occurrences of a repeated local hour remain distinct.
   for (let startMs = window.startMs; startMs < window.endMs; startMs += hour) {
+    const samples = samplesByHour.get((startMs - window.startMs) / hour);
+    if (!samples) {
+      continue;
+    }
     const summary = buildTrendsDescriptiveSummary({
-      samples: accepted,
+      samples,
       thresholds: daily.thresholds,
       expectedSampleIntervalMs: cadence,
       period: {startMs, endMs: Math.min(startMs + hour, window.endMs)},
@@ -148,8 +171,7 @@ function eventGlucose(
 }
 
 export function chatDay(input: ChatDayInput) {
-  const {daily, window, treatments, observedAtMs} = input;
-  const events = treatments && treatmentFacts(treatments, window, observedAtMs);
+  const {daily, window, events} = input;
   const loggedCarbs = events?.filter(event => event.carbsGrams !== undefined);
   // Filter before the event cap so high-volume days don't lose the evening
   // timeline. Hour labels are local, including both hours on a DST rollback.
@@ -160,7 +182,7 @@ export function chatDay(input: ChatDayInput) {
   const timeline = focus
     ? events?.filter(row => inWindow(new Date(row.at).getHours()))
     : events;
-  const detail = input.includeEvents ? eventGlucose(input, events) : undefined;
+  const detail = input.includeEvents ? eventGlucose(input) : undefined;
   if (focus && detail) {
     detail.hourlyGlucoseMgDl = detail.hourlyGlucoseMgDl.filter(row =>
       inWindow(Number(row.from.slice(11, 13))),

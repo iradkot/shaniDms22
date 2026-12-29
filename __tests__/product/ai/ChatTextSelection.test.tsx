@@ -96,6 +96,10 @@ describe('selecting part of a personal chat message', () => {
     });
     open();
     expect(find('ai-chat-selection-text').props.value).toBe(content);
+    act(() => find('ai-chat-selection-backdrop').props.onPress());
+    expect(
+      tree.root.findAllByProps({testID: 'ai-chat-selection-text'}),
+    ).toHaveLength(0);
   });
 
   it('copies a single range across assistant formatting, newlines and citations', async () => {

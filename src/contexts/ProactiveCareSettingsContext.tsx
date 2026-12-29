@@ -138,6 +138,26 @@ export const normalizeProactiveCareSettings = (
   };
 };
 
+/** Current account's stored settings, for services that run outside React. */
+export const loadProactiveCareSettings = async (
+  authSession: Pick<
+    NightscoutVaultAuthSession,
+    'getCurrentUserId'
+  > = nativeNightscoutVaultAuthSession,
+): Promise<ProactiveCareSettings> => {
+  try {
+    const owner = authSession.getCurrentUserId()?.trim() || 'signed-out';
+    const stored = await AsyncStorage.getItem(
+      `${STORAGE_KEY}:${encodeURIComponent(owner)}`,
+    );
+    return stored === null
+      ? DEFAULT_PROACTIVE_CARE_SETTINGS
+      : normalizeProactiveCareSettings(JSON.parse(stored));
+  } catch {
+    return DEFAULT_PROACTIVE_CARE_SETTINGS;
+  }
+};
+
 const ProactiveCareSettingsContext = createContext<ProactiveCareSettingsContextValue>({
   settings: DEFAULT_PROACTIVE_CARE_SETTINGS,
   isLoaded: false,

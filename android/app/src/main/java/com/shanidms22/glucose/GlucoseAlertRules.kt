@@ -79,6 +79,34 @@ internal enum class NativeAlertDecision {
   COOLDOWN,
 }
 
+/** Signed steepness: negative falls, positive rises. */
+private val TREND_STEEPNESS = mapOf(
+  "double-down" to -3,
+  "single-down" to -2,
+  "forty-five-down" to -1,
+  "forty-five-up" to 1,
+  "single-up" to 2,
+  "double-up" to 3,
+)
+
+/** A directional rule means "at least this steep in that direction". */
+internal fun nativeAlertTrendMatches(ruleTrend: String, observed: String?): Boolean {
+  if (ruleTrend == "any") return true
+  val required = TREND_STEEPNESS[ruleTrend] ?: return false
+  val actual = TREND_STEEPNESS[observed] ?: return false
+  return if (required < 0) actual <= required else actual >= required
+}
+
+/** Below this, glucose is urgently low and may break through a cooldown once. */
+private const val URGENT_LOW_MG_DL = 54
+
+/** Which strict limit is crossed: below (-1), above (1), or neither (0). */
+private fun crossedSide(rule: NativeAlertRule, glucose: Double): Int = when {
+  rule.condition != NativeAlertCondition.ABOVE && glucose < rule.lowerBoundMgDl -> -1
+  rule.condition != NativeAlertCondition.BELOW && glucose > rule.upperBoundMgDl -> 1
+  else -> 0
+}
+
 private fun isMinuteInWindow(minute: Int, from: Int, to: Int): Boolean =
   if (from <= to) minute in from..to else minute >= from || minute <= to
 
@@ -91,6 +119,8 @@ internal fun evaluateNativeAlertRule(
   localMinuteOfDay: Int,
   cooldownMs: Long,
   lastTriggeredAtMs: Long?,
+  /** Glucose at the latest trigger, when it is known. */
+  lastTriggeredValueMgDl: Int? = null,
 ): NativeAlertDecision {
   if (!rule.enabled) return NativeAlertDecision.DISABLED
   val glucose = valueMgDl.toDouble()
@@ -98,14 +128,13 @@ internal fun evaluateNativeAlertRule(
   if (!isMinuteInWindow(localMinuteOfDay, rule.activeFromMinute, rule.activeToMinute)) {
     return NativeAlertDecision.INACTIVE_WINDOW
   }
-  val crossed = when (rule.condition) {
-    NativeAlertCondition.BELOW -> glucose < rule.lowerBoundMgDl
-    NativeAlertCondition.ABOVE -> glucose > rule.upperBoundMgDl
-    NativeAlertCondition.OUTSIDE_RANGE -> glucose < rule.lowerBoundMgDl || glucose > rule.upperBoundMgDl
-  }
-  if (!crossed) return NativeAlertDecision.INSIDE_RANGE
-  if (rule.trend != "any" && observationTrend != rule.trend) return NativeAlertDecision.TREND_MISMATCH
-  if (cooldownMs > 0 && lastTriggeredAtMs != null && evaluatedAtMs - lastTriggeredAtMs < cooldownMs) {
+  val side = crossedSide(rule, glucose)
+  if (side == 0) return NativeAlertDecision.INSIDE_RANGE
+  if (!nativeAlertTrendMatches(rule.trend, observationTrend)) return NativeAlertDecision.TREND_MISMATCH
+  // Firing again records a value below 54, so this happens once per cooldown.
+  val becameUrgentLow = side < 0 && glucose < URGENT_LOW_MG_DL &&
+    lastTriggeredValueMgDl != null && lastTriggeredValueMgDl >= URGENT_LOW_MG_DL
+  if (!becameUrgentLow && cooldownMs > 0 && lastTriggeredAtMs != null && evaluatedAtMs - lastTriggeredAtMs < cooldownMs) {
     return NativeAlertDecision.COOLDOWN
   }
   return NativeAlertDecision.TRIGGER
@@ -118,6 +147,8 @@ internal data class NativeAlertState(
   val lastEvaluatedSampleMs: Long = 0L,
   val lastTriggeredAtMs: Map<String, Long> = emptyMap(),
   val snoozedUntilMs: Map<String, Long> = emptyMap(),
+  /** Measured glucose at each entry of [lastTriggeredAtMs]. Forecast triggers have none. */
+  val lastTriggeredValueMgDl: Map<String, Int> = emptyMap(),
 )
 
 internal data class NativeAlertPlan(
@@ -173,11 +204,14 @@ internal fun planNativeAlerts(
   ruleIds.add(forecastAlertStateKey(configuration, LEGACY_FORECAST_RULE_ID))
   val snoozes = state.snoozedUntilMs.filter { (id, until) -> id in ruleIds && until > nowMs }
   val triggers = state.lastTriggeredAtMs.filterKeys { it in ruleIds }.toMutableMap()
+  val triggerValues = state.lastTriggeredValueMgDl.filterKeys { it in triggers }.toMutableMap()
   fun shouldFire(rule: NativeAlertRule, glucose: Number, trend: String?, stateKey: String): Boolean {
     if (stateKey in snoozes) return false
     val last = listOfNotNull(rule.lastTriggeredAtMs, triggers[stateKey]).maxOrNull()
     return evaluateNativeAlertRule(
       rule, glucose, trend, nowMs, localMinuteOfDay, NativeAlertTiming.COOLDOWN_MS, last,
+      // The app may have recorded a later trigger whose value is unknown here.
+      triggerValues[stateKey].takeIf { triggers[stateKey] == last },
     ) == NativeAlertDecision.TRIGGER
   }
   val freshForecast = forecast?.takeIf {
@@ -187,10 +221,17 @@ internal fun planNativeAlerts(
     val rule = forecastRule.rule
     val stateKey = forecastAlertStateKey(configuration, rule.id)
     val maxAheadMs = forecastRule.minutes * 60_000L
-    val point = freshForecast.points.firstOrNull { point ->
-      point.ts - nowMs in 1L..maxAheadMs && point.rawSgv >= MIN_LOOP_FORECAST_GLUCOSE_MG_DL &&
+    val future = freshForecast.points.filter { it.ts > nowMs }
+    val inHorizon = future.count { it.ts - nowMs <= maxAheadMs }
+    // One predicted point is noisy, so the next one must cross the same limit. It may lie
+    // just past the horizon, which keeps the full warning time the person chose.
+    val point = future.withIndex().firstOrNull { (index, point) ->
+      val next = future.getOrNull(index + 1)
+      index < inHorizon && point.rawSgv >= MIN_LOOP_FORECAST_GLUCOSE_MG_DL &&
+        (inHorizon == 1 || (next != null && next.rawSgv >= MIN_LOOP_FORECAST_GLUCOSE_MG_DL &&
+          crossedSide(rule, next.rawSgv) == crossedSide(rule, point.rawSgv))) &&
         shouldFire(rule, point.rawSgv, null, stateKey)
-    } ?: return@mapNotNull null
+    }?.value ?: return@mapNotNull null
     NativeForecastTrigger(rule, point)
   }
   if (newSample == null && forecastTriggers.isEmpty()) return null
@@ -198,12 +239,15 @@ internal fun planNativeAlerts(
   val fired = if (newSample == null) emptyList() else configuration.rules.filter { rule ->
     shouldFire(rule, newSample.sgv, trend, rule.id)
   }
-  fired.forEach { triggers[it.id] = nowMs }
+  fired.forEach {
+    triggers[it.id] = nowMs
+    if (newSample != null) triggerValues[it.id] = newSample.sgv
+  }
   forecastTriggers.forEach { triggers[forecastAlertStateKey(configuration, it.rule.id)] = nowMs }
   return NativeAlertPlan(
     triggered = fired,
     observationTrend = trend,
-    nextState = NativeAlertState(scopeKey, newSample?.dateMs ?: previousSampleMs, triggers, snoozes),
+    nextState = NativeAlertState(scopeKey, newSample?.dateMs ?: previousSampleMs, triggers, snoozes, triggerValues),
     forecastTriggers = forecastTriggers,
   )
 }
@@ -316,6 +360,7 @@ internal fun nativeAlertStateToJson(state: NativeAlertState): String = JSONObjec
   .put("lastEvaluatedSampleMs", state.lastEvaluatedSampleMs)
   .put("lastTriggeredAtMs", JSONObject(state.lastTriggeredAtMs as Map<*, *>))
   .put("snoozedUntilMs", JSONObject(state.snoozedUntilMs as Map<*, *>))
+  .put("lastTriggeredValueMgDl", JSONObject(state.lastTriggeredValueMgDl as Map<*, *>))
   .toString()
 
 private fun JSONObject?.toLongMap(): Map<String, Long> {
@@ -334,6 +379,7 @@ internal fun parseNativeAlertState(raw: String?): NativeAlertState {
       lastEvaluatedSampleMs = json.optLong("lastEvaluatedSampleMs", 0L).coerceAtLeast(0L),
       lastTriggeredAtMs = json.optJSONObject("lastTriggeredAtMs").toLongMap(),
       snoozedUntilMs = json.optJSONObject("snoozedUntilMs").toLongMap(),
+      lastTriggeredValueMgDl = json.optJSONObject("lastTriggeredValueMgDl").toLongMap().mapValues { it.value.toInt() },
     )
   }.getOrDefault(NativeAlertState())
 }

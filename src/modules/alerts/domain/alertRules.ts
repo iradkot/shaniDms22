@@ -12,6 +12,35 @@ export const ALERT_RULE_TRENDS = [
 
 export type AlertRuleTrend = (typeof ALERT_RULE_TRENDS)[number];
 
+/** Signed steepness: negative falls, positive rises. */
+const TREND_STEEPNESS: Readonly<Record<Exclude<AlertRuleTrend, 'any'>, number>> = {
+  'double-down': -3,
+  'single-down': -2,
+  'forty-five-down': -1,
+  'forty-five-up': 1,
+  'single-up': 2,
+  'double-up': 3,
+};
+
+/** A directional rule means "at least this steep in that direction". */
+export const alertRuleTrendMatches = (
+  ruleTrend: AlertRuleTrend,
+  observed: AlertRuleTrend | undefined,
+): boolean => {
+  if (ruleTrend === 'any') {
+    return true;
+  }
+  if (observed === undefined || observed === 'any') {
+    return false;
+  }
+  const required = TREND_STEEPNESS[ruleTrend];
+  const actual = TREND_STEEPNESS[observed];
+  return required < 0 ? actual <= required : actual >= required;
+};
+
+/** Below this, glucose is urgently low and may break through a cooldown once. */
+export const URGENT_LOW_MG_DL = 54;
+
 export const GLUCOSE_FORECAST_MINUTES = [5, 10, 15] as const;
 export type GlucoseForecastMinutes = (typeof GLUCOSE_FORECAST_MINUTES)[number];
 
@@ -138,7 +167,11 @@ export const evaluateAlertRule = (
   rule: AlertRule,
   observation: AlertRuleObservation,
   evaluatedAtMs: number,
-  options: {readonly cooldownMs?: number} = {},
+  options: {
+    readonly cooldownMs?: number;
+    /** Glucose at the rule's latest trigger, when it is known. */
+    readonly lastTriggeredValueMgDl?: number;
+  } = {},
 ): AlertRuleEvaluation => {
   if (rule.forecastMinutes !== undefined || isGlucoseForecastRuleId(rule.id)) {
     return {trigger: false, reason: 'forecast-required'};
@@ -175,12 +208,21 @@ export const evaluateAlertRule = (
   if (!thresholdCrossed) {
     return {trigger: false, reason: 'inside-range'};
   }
-  if (rule.trend !== 'any' && observation.trend !== rule.trend) {
+  if (!alertRuleTrendMatches(rule.trend, observation.trend)) {
     return {trigger: false, reason: 'trend-mismatch'};
   }
   const cooldownMs = options.cooldownMs ?? 0;
   const lastTriggeredAtMs = rule.triggeredAtMs[rule.triggeredAtMs.length - 1];
+  const lastValue = options.lastTriggeredValueMgDl;
+  // Firing again records a value below 54, so this happens once per cooldown.
+  const becameUrgentLow =
+    condition !== 'above' &&
+    observation.valueMgDl < rule.lowerBoundMgDl &&
+    observation.valueMgDl < URGENT_LOW_MG_DL &&
+    lastValue !== undefined &&
+    lastValue >= URGENT_LOW_MG_DL;
   if (
+    !becameUrgentLow &&
     cooldownMs > 0 &&
     lastTriggeredAtMs !== undefined &&
     Number.isFinite(lastTriggeredAtMs) &&

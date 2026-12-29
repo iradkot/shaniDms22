@@ -276,8 +276,8 @@ export const RecommendationLanding = ({
   const copy = currentRecommendations ? COPY[locale] : {
     ...COPY[locale],
     ...(locale === 'he' ? {
-      title: 'מה אפשר ללמוד מנתוני העבר?',
-      subtitle: 'סיכומים ודפוסים מהנתונים, לקראת שיחה עם הצוות המטפל.',
+      title: 'מה למדנו מהנתונים?',
+      subtitle: 'סיכומים ודפוסים, לקראת שיחה עם הצוות המטפל.',
       ahead: 'מסתכלים על הנתונים',
       weekly: 'סיכום השבוע האחרון',
       monthly: 'סיכום החודש האחרון',
@@ -294,7 +294,7 @@ export const RecommendationLanding = ({
       preparing: 'מכינים את הניתוח…',
       advisory: pilotAiNotice(locale),
     } : {
-      title: 'What can we learn from past data?',
+      title: 'What does your data show?',
       subtitle: 'Summaries and patterns to discuss with your care team.',
       ahead: 'Review your data',
       weekly: 'Review the past week',
@@ -407,10 +407,6 @@ export const RecommendationLanding = ({
       style={styles.page}
       header={
         <View style={styles.header}>
-          {onBackToChat ? <RecommendationButton
-            label={rtl ? 'חזרה לצ׳אט' : 'Back to chat'}
-            onPress={onBackToChat} testID="ai-back-to-chat" secondary
-          /> : null}
           <Text style={[styles.eyebrow, rtl && styles.rtl]}>
             {copy.eyebrow}
           </Text>
@@ -422,10 +418,25 @@ export const RecommendationLanding = ({
           <Text style={[styles.subtitle, rtl && styles.rtl]}>
             {copy.subtitle}
           </Text>
+          {onBackToChat ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={onBackToChat}
+              style={({pressed}) => [
+                styles.backLink,
+                rtl && styles.backLinkRtl,
+                pressed && styles.pressed,
+              ]}
+              testID="ai-back-to-chat">
+              <Text style={[styles.backLinkText, rtl && styles.rtl]}>
+                {rtl ? 'חזרה לצ׳אט' : 'Back to chat'}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       }>
       {!currentRecommendations ? (
-        <Text style={[styles.subtitle, rtl && styles.rtl]} testID="pilot-ai-notice">
+        <Text style={[styles.pilotNotice, rtl && styles.rtl]} testID="pilot-ai-notice">
           {pilotAiNotice(locale)}
         </Text>
       ) : null}
@@ -698,7 +709,7 @@ const styles = StyleSheet.create({
   reverse: {flexDirection: 'row-reverse'},
   disabled: {opacity: 0.5},
   pressed: {opacity: 0.76},
-  header: {paddingTop: 8, paddingBottom: 24},
+  header: {paddingTop: 8, paddingBottom: 14},
   eyebrow: {
     fontSize: 11,
     fontWeight: '800',
@@ -707,12 +718,28 @@ const styles = StyleSheet.create({
   },
   title: {
     color: colors.ink,
-    fontSize: 30,
-    lineHeight: 38,
+    fontSize: 26,
+    lineHeight: 32,
     fontWeight: '800',
     marginTop: 10,
   },
   subtitle: {color: colors.muted, fontSize: 15, lineHeight: 23, marginTop: 8},
+  backLink: {
+    minHeight: 44,
+    minWidth: 44,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+  },
+  backLinkRtl: {alignSelf: 'flex-end'},
+  backLinkText: {color: colors.teal, fontSize: 14, fontWeight: '700'},
+  pilotNotice: {
+    color: colors.ink,
+    backgroundColor: '#E7F0E7',
+    borderRadius: 12,
+    padding: 12,
+    fontSize: 13,
+    lineHeight: 19,
+  },
   cardGrid: {flexDirection: 'row', flexWrap: 'wrap', gap: 12},
   card: {
     flexGrow: 1,

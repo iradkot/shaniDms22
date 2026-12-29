@@ -6,10 +6,18 @@ import {
   MAX_MEMORY_NOTES,
   type AiMemoryNote,
 } from 'app/modules/ai';
+import {ChatThemeProvider} from 'app/product/ai/ChatTheme';
+import {MemorySuggestion} from 'app/product/ai/MemoryNotes';
 import {PersonalChat} from 'app/product/ai/PersonalChat';
 import {PatientMemoryControl} from 'app/product/ai/RecommendationPersonalization';
 import type {AiAnalystModuleRuntime} from 'app/product/ai/runtime';
 import {formatDateTime} from 'app/product/time/formatEventTime';
+
+let mockThemeId = 'calmBlue';
+jest.mock('app/contexts/ThemeSettingsContext', () => ({
+  ...jest.requireActual('app/contexts/ThemeSettingsContext'),
+  useThemeSettings: () => ({themeId: mockThemeId}),
+}));
 
 const stored = {
   id: 'routine-a',
@@ -110,6 +118,33 @@ describe('explicit chat memory', () => {
   }
   afterEach(() => {
     act(() => tree.unmount());
+    mockThemeId = 'calmBlue';
+  });
+  it('follows the dark chat theme and keeps 44pt touch targets', async () => {
+    mockThemeId = 'darkFocus';
+    act(() => {
+      tree = renderer.create(
+        <ChatThemeProvider>
+          <MemorySuggestion locale="he" runtime={makeRuntime()} />
+        </ChatThemeProvider>,
+      );
+    });
+    expect(
+      StyleSheet.flatten(find('ai-memory-suggestion').props.style),
+    ).toMatchObject({backgroundColor: '#2B3648'});
+    const hosts = tree.root.findAllByProps({testID: 'ai-memory-remember'});
+    const {style} = hosts[hosts.length - 1]!.props;
+    expect(StyleSheet.flatten(style)).toMatchObject({
+      minHeight: 44,
+      minWidth: 44,
+    });
+    await tap('ai-memory-edit');
+    expect(
+      StyleSheet.flatten(find('ai-memory-note-input').props.style)
+        .backgroundColor,
+    ).not.toBe('#FFFFFF');
+    const label = find('ai-memory-note-save').findByType(Text);
+    expect(StyleSheet.flatten(label.props.style).color).toBe('#111827');
   });
   it('renders an optional, local-only action row without sending or modifying a chat turn', async () => {
     const r = makeRuntime();

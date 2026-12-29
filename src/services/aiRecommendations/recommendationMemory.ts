@@ -1,6 +1,7 @@
 import {sanitizeChatChecks} from '../personalChat/checks';
 import {sanitizeComparison} from '../personalChat/comparison';
 import {sanitizeFollowUp} from '../personalChat/followUp';
+import {sanitizeSettingsSuggestion} from '../../modules/settingsSuggestions';
 import {selectQuestions} from '../personalChat/preferences';
 import {isPublicCitationUrl} from '../personalChat/search';
 import {
@@ -44,6 +45,8 @@ export interface RecommendationMemory {
   readonly schemaVersion: 1;
   readonly endpoints?: readonly ChatEndpoint[];
   readonly webEnabled?: boolean;
+  /** Set only when the person accepted the warning on this device. */
+  readonly settingsAdvice?: {readonly acceptedAt: number};
   readonly enabled: boolean;
   readonly historyImported: boolean;
   readonly instructions: string;
@@ -359,9 +362,24 @@ const sanitize = (value: unknown): RecommendationMemory => {
         if (saveFollowUp) {
           checkBudget -= promptChars;
         }
+        const settingsSuggestion =
+          raw.role === 'assistant' && checkBudget > 0
+            ? sanitizeSettingsSuggestion(raw.settingsSuggestion)
+            : undefined;
+        const settingsChars = settingsSuggestion
+          ? JSON.stringify(settingsSuggestion).length
+          : 0;
+        const saveSettings = settingsSuggestion && settingsChars <= checkBudget;
+        if (saveSettings) {
+          checkBudget -= settingsChars;
+        }
         messages.unshift({
           role: raw.role,
           content,
+          ...(saveSettings ? {settingsSuggestion} : {}),
+          ...(raw.role === 'assistant' && raw.settingsOffer === true
+            ? {settingsOffer: true as const}
+            : {}),
           ...(saveChecks ? {checks} : {}),
           ...(saveComparison ? {comparison} : {}),
           ...(saveFollowUp ? {followUp} : {}),
@@ -461,6 +479,10 @@ const sanitize = (value: unknown): RecommendationMemory => {
     schemaVersion: 1,
     endpoints: sanitizeChatEndpoints(value.endpoints),
     webEnabled: value.webEnabled !== false,
+    ...(record(value.settingsAdvice) &&
+    timestamp(value.settingsAdvice.acceptedAt)
+      ? {settingsAdvice: {acceptedAt: value.settingsAdvice.acceptedAt}}
+      : {}),
     enabled: typeof value.enabled === 'boolean' ? value.enabled : true,
     historyImported: value.historyImported === true,
     instructions: text(value.instructions, 3000),

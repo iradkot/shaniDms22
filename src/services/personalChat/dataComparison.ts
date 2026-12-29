@@ -55,6 +55,25 @@ const totals = () => ({
 type Totals = ReturnType<typeof totals>;
 type LowDay = {startMs: number; below70: number; below54: number};
 
+/** Ordered samples that can cover part of the period, including carry-in. */
+function samplesFor(
+  samples: readonly TrendsGlucoseSample[],
+  {startMs, endMs}: DailyOverviewPeriod,
+) {
+  let from = 0;
+  while (
+    from < samples.length &&
+    samples[from]!.timestampMs + cadence <= startMs
+  ) {
+    from++;
+  }
+  let until = from;
+  while (until < samples.length && samples[until]!.timestampMs < endMs) {
+    until++;
+  }
+  return samples.slice(from, until);
+}
+
 function addWindow(
   to: Totals,
   period: DailyOverviewPeriod,
@@ -71,7 +90,7 @@ function addWindow(
   let firstLow: number | undefined;
   const durations = values(() => 0);
   const elapsed = measureElapsedCoverage(
-    samples,
+    samplesFor(samples, period),
     period,
     cadence,
     ({valueMgDl, timestampMs}, ms) => {

@@ -2,9 +2,13 @@ import {useEffect, useMemo, useState} from 'react';
 import {
   DEFAULT_DAILY_CGM_INTERVAL_MS,
   buildMatchedPeriodComparison,
+  buildOvernightPattern,
+  buildRecurringPatterns,
   buildTrendsEvidenceMetadata,
   previousMatchedPeriod,
   type MatchedPeriodComparison,
+  type OvernightPattern,
+  type RecurringPatterns,
   type TrendsDataSource,
   type TrendsEvidenceMetadata,
   type TrendsRangeThresholds,
@@ -40,6 +44,12 @@ type LoadState =
       readonly comparison: MatchedPeriodComparison;
       readonly evidence: TrendsEvidenceMetadata;
       readonly days: readonly TrendsDaySummary[];
+      readonly recurring:
+        | {
+            readonly patterns: RecurringPatterns;
+            readonly overnight: OvernightPattern;
+          }
+        | undefined;
     };
 
 /** Overview and Compare use the same cutoff, sample windows and evidence. */
@@ -51,9 +61,11 @@ export const useMatchedPeriods = ({
   timeZoneOffsetMinutes = -new Date().getTimezoneOffset(),
   errorMessage,
   includeDailyTrends = false,
+  includePatterns = false,
 }: MatchedPeriodOptions & {
   readonly errorMessage: string;
   readonly includeDailyTrends?: boolean;
+  readonly includePatterns?: boolean;
 }) => {
   const {rangeDays, setRangeDays, currentPeriod} = useTrendsPeriod(now);
   const [reload, setReload] = useState(0);
@@ -91,6 +103,12 @@ export const useMatchedPeriods = ({
         kind: 'ready',
         comparison,
         days: includeDailyTrends ? buildDailyTrends(current) : [],
+        recurring: includePatterns
+          ? {
+              patterns: buildRecurringPatterns(current),
+              overnight: buildOvernightPattern(current),
+            }
+          : undefined,
         evidence: buildTrendsEvidenceMetadata({
           period: overview.period,
           coveragePercent: overview.coveragePercent,
@@ -126,6 +144,7 @@ export const useMatchedPeriods = ({
     errorMessage,
     expectedSampleIntervalMs,
     includeDailyTrends,
+    includePatterns,
     reload,
     thresholds,
     timeZoneOffsetMinutes,

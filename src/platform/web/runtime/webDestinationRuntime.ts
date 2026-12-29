@@ -14,6 +14,7 @@ const NIGHTSCOUT_DESTINATIONS = [
   CORE_DESTINATION_IDS.hypoInvestigation,
   CORE_DESTINATION_IDS.similarEvents,
   CORE_DESTINATION_IDS.loopChangesImpact,
+  CORE_DESTINATION_IDS.clinicReport,
 ] as const;
 
 const AUTHENTICATED_AI_DESTINATIONS = [

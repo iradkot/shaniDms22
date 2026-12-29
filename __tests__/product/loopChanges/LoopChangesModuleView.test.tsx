@@ -155,7 +155,10 @@ describe('LoopChangesModuleView', () => {
         .props.onPress();
     });
 
-    expect(loadGlucoseSamples.mock.calls.map(call => call[0])).toEqual([
+    // The two chosen windows load first; the day-by-day comparison follows.
+    expect(
+      loadGlucoseSamples.mock.calls.slice(0, 2).map(call => call[0]),
+    ).toEqual([
       {
         startMs: focusedChange.changedAtMs - 14 * DAY_MS,
         endMs: focusedChange.changedAtMs,
@@ -175,6 +178,12 @@ describe('LoopChangesModuleView', () => {
     );
     expect(allText(tree!)).toContain('+100 mg/dL');
     expect(allText(tree!)).toContain('-100 pp');
+    expect(textByTestId(tree!, 'loop-changes-delta-below-target')).toContain(
+      'Below \u206670 mg/dL',
+    );
+    expect(textByTestId(tree!, 'loop-changes-delta-very-low')).toContain(
+      'Below \u206654 mg/dL',
+    );
     expect(allText(tree!)).toContain('This is an association in the available data, not proof that the setting change caused it.');
     act(() => tree!.unmount());
   });
@@ -456,10 +465,184 @@ describe('LoopChangesModuleView', () => {
         .findByProps({testID: 'loop-changes-observation-retry'})
         .props.onPress();
     });
-    expect(loadGlucoseSamples).toHaveBeenCalledTimes(4);
+    // Two failed reads, two retried reads, then the day-by-day comparison.
+    expect(loadGlucoseSamples.mock.calls.length).toBeGreaterThanOrEqual(4);
     expect(
       tree!.root.findByProps({testID: 'loop-changes-observation'}),
     ).toBeTruthy();
     act(() => tree!.unmount());
+  });
+
+  describe('verdict on lows', () => {
+    const HOUR_MS = 60 * 60 * 1000;
+    const change = (id: string, day: number, hour = 12): LoopSettingChange => ({
+      ...otherChange,
+      id,
+      changedAtMs: new Date(2026, 5, day, hour).getTime(),
+    });
+    const hourly = (
+      period: TrendsPeriod,
+      valueFor: (timestampMs: number, hour: number) => number,
+    ) =>
+      Array.from(
+        {length: Math.floor((period.endMs - period.startMs) / HOUR_MS)},
+        (_, index) => {
+          const timestampMs = period.startMs + index * HOUR_MS;
+          return {
+            timestampMs,
+            valueMgDl: valueFor(timestampMs, new Date(timestampMs).getHours()),
+          };
+        },
+      );
+    const renderList = async (
+      changes: readonly LoopSettingChange[],
+      nowMs: number,
+      loadGlucoseSamples: LoopChangesDataSource['loadGlucoseSamples'],
+      locale: 'en' | 'he' = 'en',
+    ) => {
+      let tree: renderer.ReactTestRenderer;
+      await act(async () => {
+        tree = renderer.create(
+          <LoopChangesModuleView
+            locale={locale}
+            now={() => nowMs}
+            runtime={{
+              dataSource: {loadChanges: async () => changes, loadGlucoseSamples},
+              expectedSampleIntervalMs: HOUR_MS,
+              thresholds,
+              onAskAiAdvisor: jest.fn(),
+              onOpenDayGraph: jest.fn(),
+            }}
+          />,
+        );
+      });
+      await act(async () => {
+        await new Promise<void>(resolve => setTimeout(() => resolve(), 0));
+      });
+      return tree!;
+    };
+    const chipText = (tree: renderer.ReactTestRenderer, id: string) =>
+      renderedText(
+        tree.root
+          .findByProps({testID: `loop-change-evaluation-${id}-chip`})
+          .findByType(Text).props.children,
+      );
+    // After the change: two more low hours and four fewer high hours each day.
+    const moreLows =
+      (changedAtMs: number): LoopChangesDataSource['loadGlucoseSamples'] =>
+      async period =>
+        hourly(period, (timestampMs, hour) =>
+          timestampMs < changedAtMs
+            ? hour < 6
+              ? 220
+              : 120
+            : hour < 2
+            ? 60
+            : hour < 4
+            ? 220
+            : 120,
+        );
+
+    it('leads with more lows even though time in range rose', async () => {
+      const item = change('lows', 10);
+      const tree = await renderList(
+        [item],
+        new Date(2026, 5, 30).getTime(),
+        moreLows(item.changedAtMs),
+      );
+      expect(chipText(tree, 'lows')).toContain('More lows after');
+      const text = allText(tree);
+      expect(text).toContain('14 days before · 14 days after');
+      expect(text).toContain('Coverage');
+      expect(text).toContain('Plausible range');
+      expect(text).toContain('larger than normal day-to-day variation');
+      expect(text).toContain('not proof that the setting change caused it');
+      expect(
+        tree.root.findAllByProps({
+          testID: 'loop-change-evaluation-lows-settling',
+        }),
+      ).toHaveLength(0);
+      act(() => tree.unmount());
+    });
+
+    it('explains a recent change that is stacked with another one', async () => {
+      const tree = await renderList(
+        [change('new', 10), change('old', 6)],
+        new Date(2026, 5, 13).getTime(),
+        async period => hourly(period, () => 120),
+      );
+      expect(chipText(tree, 'new')).toContain('Not enough data yet');
+      const text = allText(tree);
+      expect(text).toContain('Settling period: this change is 2 days old.');
+      expect(text).toContain(
+        'Changes this close together cannot be told apart.',
+      );
+      expect(text).not.toContain('Plausible range');
+      act(() => tree.unmount());
+    });
+
+    it('writes the verdict in Hebrew', async () => {
+      const item = change('lows', 10);
+      const tree = await renderList(
+        [item],
+        new Date(2026, 5, 30).getTime(),
+        moreLows(item.changedAtMs),
+        'he',
+      );
+      expect(chipText(tree, 'lows')).toContain('יותר ערכים נמוכים אחרי');
+      expect(allText(tree)).toContain('טווח סביר');
+      act(() => tree.unmount());
+    });
+
+    it('reads the days of one saved profile once and limits the first batch', async () => {
+      const load = jest.fn(async (period: TrendsPeriod) =>
+        hourly(period, () => 120),
+      );
+      const nowMs = new Date(2026, 5, 30).getTime();
+      const sameSave = await renderList(
+        [change('a', 10), change('b', 10), change('c', 10)],
+        nowMs,
+        load,
+      );
+      // One run of days on each side of the change day.
+      expect(load).toHaveBeenCalledTimes(2);
+      act(() => sameSave.unmount());
+
+      const many = await renderList(
+        Array.from({length: 7}, (_, index) => change(`m${index}`, 14 - index)),
+        nowMs,
+        load,
+      );
+      const chips = () =>
+        Array.from({length: 7}, (_, index) =>
+          many.root.findAllByProps({
+            testID: `loop-change-evaluation-m${index}-chip`,
+          }).length > 0
+            ? 1
+            : 0,
+        ).reduce<number>((sum, value) => sum + value, 0);
+      expect(chips()).toBe(5);
+      await act(async () => {
+        many.root
+          .findByProps({testID: 'loop-changes-evaluate-more'})
+          .props.onPress();
+        await new Promise<void>(resolve => setTimeout(() => resolve(), 0));
+      });
+      expect(chips()).toBe(7);
+      act(() => many.unmount());
+    });
+
+    it('keeps the list usable when a comparison cannot be loaded', async () => {
+      const tree = await renderList(
+        [change('failed', 10)],
+        new Date(2026, 5, 30).getTime(),
+        async () => {
+          throw new Error('offline');
+        },
+      );
+      expect(allText(tree)).toContain('This comparison could not be loaded.');
+      expect(tree.root.findByProps({testID: 'loop-changes-list'})).toBeTruthy();
+      act(() => tree.unmount());
+    });
   });
 });

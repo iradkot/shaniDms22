@@ -17,6 +17,7 @@ import {
 import {useRefreshingNow} from '../time';
 import {ActivityDetail, presentActivityFormFailure} from './ActivityDetail';
 import {ActivityEditor} from './ActivityEditor';
+import {BeforeActivityStrip} from './BeforeActivityStrip';
 import {buildActivityCapture, emptyActivityDraft} from './formModel';
 import type {ActivityDraft} from './formModel';
 import type {ActivitiesLocale, ActivityCardViewModel} from './selectors';
@@ -313,6 +314,21 @@ export const ActivitiesView = ({
             style={[journalStyles.editorTitle, rtl && journalStyles.rtlText]}>
             {copy.createTitle}
           </Text>
+          {outcomeDataSource !== undefined && draft.ongoing ? (
+            <BeforeActivityStrip
+              activities={workspace}
+              category={draft.category}
+              customName={draft.customName}
+              dataSource={outcomeDataSource}
+              {...(outcomeExpectedSampleIntervalMs === undefined
+                ? {}
+                : {
+                    expectedSampleIntervalMs: outcomeExpectedSampleIntervalMs,
+                  })}
+              locale={locale}
+              now={now}
+            />
+          ) : null}
           <ActivityEditor
             busy={busy === 'save'}
             draft={draft}

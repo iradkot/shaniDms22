@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
   Keyboard,
   Platform,
@@ -15,7 +15,7 @@ import {
   type AiMemoryNote,
 } from '../../modules/ai';
 import {validNoteText} from '../../services/personalChat/memoryNotes';
-import {recommendationColors as colors} from './RecommendationControls';
+import {chatStyles} from './ChatTheme';
 import type {AiAnalystModuleRuntime} from './runtime';
 
 export type MemoryProps = {locale: AiLocale; runtime: AiAnalystModuleRuntime};
@@ -55,6 +55,8 @@ export const categories: Record<AiLocale, Record<AiMemoryCategory, string>> = {
   },
 };
 
+const CATEGORY_ORDER = Object.keys(categories.en) as AiMemoryCategory[];
+
 export function MemoryAction({
   label,
   testID,
@@ -70,6 +72,7 @@ export function MemoryAction({
   tone?: 'primary' | 'danger' | 'muted';
   selected?: boolean;
 }) {
+  const {s} = useStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -83,22 +86,30 @@ export function MemoryAction({
       disabled={disabled}
       onPress={onPress}
       style={({pressed}) => [s.button, (pressed || disabled) && s.dim]}>
-      <Text
+      <View
         style={[
-          s.action,
-          tone === 'danger' && s.danger,
-          tone === 'muted' && s.muted,
+          s.pill,
+          tone === 'primary' && s.primary,
           selected !== undefined && s.chip,
-          (tone === 'primary' || selected) && s.primary,
+          selected && s.chipOn,
         ]}>
-        {label}
-      </Text>
+        <Text
+          style={[
+            s.action,
+            tone === 'danger' && s.danger,
+            tone === 'muted' && s.muted,
+            (tone === 'primary' || selected) && s.onTeal,
+          ]}>
+          {label}
+        </Text>
+      </View>
     </Pressable>
   );
 }
 
 /** Protect against double taps before the shared storage state updates. */
 export function useMemoryWrite({locale, runtime}: MemoryProps) {
+  const {s} = useStyles();
   const writing = useRef(false);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -126,7 +137,7 @@ export function useMemoryWrite({locale, runtime}: MemoryProps) {
     failed && !runtime.snapshot.memoryError ? (
       <Text
         accessibilityRole="alert"
-        style={[s.danger, locale === 'he' && s.rtl]}>
+        style={[s.alert, locale === 'he' && s.rtl]}>
         {COPY[locale].failed}
       </Text>
     ) : null;
@@ -146,15 +157,15 @@ export function MemoryNoteEditor({
   onSave: (draft: Draft) => void;
   onCancel: () => void;
 }) {
+  const {s, colors} = useStyles();
   const rtl = locale === 'he';
   const copy = COPY[locale];
   const [text, setText] = useState(initial?.text ?? '');
   const [category, setCategory] = useState<AiMemoryCategory>(
     initial?.category ?? 'personal',
   );
-  const options = Object.keys(categories[locale]) as AiMemoryCategory[];
   const clean = text.replace(/[\n\r]+/g, ' ').trim();
-  const valid = validNoteText(clean);
+  const valid = useMemo(() => validNoteText(clean), [clean]);
   const field = useRef<TextInput>(null);
 
   // A mobile browser can shrink its visual viewport after the initial focus.
@@ -180,7 +191,7 @@ export function MemoryNoteEditor({
   return (
     <View style={s.editor}>
       <View style={[s.options, rtl && s.reverse]}>
-        {options.map(value => (
+        {CATEGORY_ORDER.map(value => (
           <MemoryAction
             key={value}
             label={categories[locale][value]}
@@ -208,7 +219,7 @@ export function MemoryNoteEditor({
         style={[s.input, rtl && s.rtl]}
       />
       {clean && !valid ? (
-        <Text accessibilityRole="alert" style={[s.danger, rtl && s.rtl]}>
+        <Text accessibilityRole="alert" style={[s.alert, rtl && s.rtl]}>
           {copy.invalid}
         </Text>
       ) : null}
@@ -241,53 +252,59 @@ export function MemoryNoteEditor({
   );
 }
 
-const s = StyleSheet.create({
-  editor: {marginTop: 8},
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  reverse: {flexDirection: 'row-reverse'},
-  input: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: colors.teal,
-    borderRadius: 12,
-    padding: 10,
-    fontSize: 16,
-    color: colors.ink,
-    lineHeight: 22,
-    minHeight: 82,
-    maxHeight: 138,
-    textAlignVertical: 'top',
-  },
-  options: {flexDirection: 'row', flexWrap: 'wrap', columnGap: 4},
-  button: {
-    minHeight: 44,
-    minWidth: 44,
-    maxWidth: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  action: {
-    color: colors.teal,
-    fontSize: 13,
-    lineHeight: 19,
-    fontWeight: '600',
-    paddingHorizontal: 6,
-    textAlign: 'center',
-  },
-  chip: {
-    borderRadius: 13,
-    paddingVertical: 5,
-    paddingHorizontal: 8,
-    backgroundColor: colors.page,
-  },
-  primary: {
-    backgroundColor: colors.teal,
-    color: '#FFFFFF',
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  dim: {opacity: 0.55},
-  danger: {color: '#9F2D27', fontSize: 13, lineHeight: 19},
-  muted: {color: colors.muted},
-});
+const useStyles = chatStyles(colors =>
+  StyleSheet.create({
+    editor: {marginTop: 8},
+    rtl: {textAlign: 'right', writingDirection: 'rtl'},
+    reverse: {flexDirection: 'row-reverse'},
+    input: {
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.teal,
+      borderRadius: 12,
+      padding: 10,
+      fontSize: 16,
+      color: colors.ink,
+      lineHeight: 22,
+      minHeight: 82,
+      maxHeight: 138,
+      textAlignVertical: 'top',
+    },
+    options: {flexDirection: 'row', flexWrap: 'wrap', columnGap: 8, rowGap: 4},
+    button: {
+      minHeight: 44,
+      minWidth: 44,
+      maxWidth: '100%',
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    action: {
+      color: colors.teal,
+      fontSize: 13,
+      lineHeight: 19,
+      fontWeight: '600',
+      textAlign: 'center',
+    },
+    pill: {maxWidth: '100%', paddingHorizontal: 6},
+    chip: {
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: colors.border,
+      paddingVertical: 5,
+      paddingHorizontal: 10,
+      backgroundColor: colors.surface,
+    },
+    chipOn: {backgroundColor: colors.teal, borderColor: colors.teal},
+    primary: {
+      backgroundColor: colors.teal,
+      borderRadius: 14,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    dim: {opacity: 0.55},
+    onTeal: {color: colors.onTeal},
+    danger: {color: colors.error},
+    alert: {color: colors.error, fontSize: 13, lineHeight: 19, marginTop: 4},
+    muted: {color: colors.muted},
+  }),
+);

@@ -5,6 +5,7 @@ import {
   moveLocalDay,
   type DailyInsulinSummary,
   type DailyInsulinSourceSummary,
+  type DailyOverviewPeriod,
 } from '../../modules/dailyOverview';
 import {
   DEFAULT_DAILY_CGM_INTERVAL_MS as cadence,
@@ -60,6 +61,58 @@ interface ChatDataPorts {
   >;
   readonly treatments: Read<RecordedTreatmentRange>;
   readonly profile: Read<EstimatedBasalProfile | undefined>;
+}
+
+/** Keep a long history read from flooding Nightscout with requests. */
+const maxConcurrentBatches = 3;
+
+/** Run at most `limit` tasks at a time and keep results in input order. */
+async function mapInOrder<T, R>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await run(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({length: Math.min(limit, items.length)}, worker));
+  return results;
+}
+
+/**
+ * Give each local day its own samples in one pass. A day also gets the cadence
+ * before midnight, because a carry-in reading can cover its first minutes.
+ * Source order is kept: deduplication uses the first of equal timestamps.
+ */
+function samplesByDay(
+  samples: readonly TrendsGlucoseSample[],
+  startMs: number,
+  endMs: number,
+) {
+  const days: {
+    startMs: number;
+    endMs: number;
+    samples: TrendsGlucoseSample[];
+  }[] = [];
+  for (let day = startMs; day < endMs; ) {
+    const period = getLocalDayPeriod(day);
+    days.push({...period, samples: []});
+    day = period.endMs;
+  }
+  for (const sample of samples) {
+    const at = sample.timestampMs;
+    for (const day of days) {
+      if (at >= day.startMs - cadence && at < day.endMs) {
+        day.samples.push(sample);
+      }
+    }
+  }
+  return new Map(days.map(day => [day.startMs, day.samples]));
 }
 
 const localChatDate = (ms: number) => formatISO(ms, {representation: 'date'});
@@ -126,25 +179,38 @@ export const createChatData =
     const insulin: DailyInsulinSummary[] = [];
     let hasRead = false;
     const firstDay = comparison?.startMs ?? startMs;
-    let cursor = firstDay;
-    while (cursor < endMs) {
-      assertActive();
-      const until = Math.min(moveLocalDay(cursor, 7), endMs);
-      const [glucose, treatments] = await Promise.all([
-        ports
-          .glucose(cursor - cadence, until - 1, signal)
-          .then(fresh)
-          .catch(() => undefined),
-        // Carry-in matches the daily display, including basal spans crossing midnight.
-        ports
-          .treatments(
-            comparison ? cursor : moveLocalDay(cursor, -8),
-            until - 1,
-            signal,
-          )
-          .then(fresh)
-          .catch(() => undefined),
-      ]);
+    const bounds: {from: number; until: number}[] = [];
+    for (let from = firstDay; from < endMs; ) {
+      const until = Math.min(moveLocalDay(from, 7), endMs);
+      bounds.push({from, until});
+      from = until;
+    }
+    const batches = await mapInOrder(
+      bounds,
+      maxConcurrentBatches,
+      async ({from, until}) => {
+        assertActive();
+        const [glucose, treatments] = await Promise.all([
+          ports
+            .glucose(from - cadence, until - 1, signal)
+            .then(fresh)
+            .catch(() => undefined),
+          // Carry-in matches the daily display, including basal spans crossing midnight.
+          ports
+            .treatments(
+              comparison ? from : moveLocalDay(from, -8),
+              until - 1,
+              signal,
+            )
+            .then(fresh)
+            .catch(() => undefined),
+        ]);
+        assertActive();
+        return {from, until, glucose, treatments};
+      },
+    );
+    for (const {from, until, glucose, treatments} of batches) {
+      let cursor = from;
       assertActive();
       hasRead ||= Boolean(glucose || treatments);
       const glucoseSamples = (glucose?.records ?? []).map(row => ({
@@ -152,26 +218,34 @@ export const createChatData =
         valueMgDl: row.sgv,
       }));
       if (!comparison) {
-        samples.push(
-          ...glucoseSamples.filter(
-            row =>
-              row.timestampMs >=
-                (cursor === startMs ? cursor - cadence : cursor) &&
-              row.timestampMs < until,
-          ),
-        );
+        const since = from === startMs ? from - cadence : from;
+        for (const row of glucoseSamples) {
+          if (row.timestampMs >= since && row.timestampMs < until) {
+            samples.push(row);
+          }
+        }
       }
+      const glucoseByDay = samplesByDay(glucoseSamples, from, until);
       const observedAtMs = Math.min(
         asOfMs,
         treatments?.freshness.fetchedAtMs ?? asOfMs,
       );
+      // Deduplicate and parse the logs once. Each day then selects its own.
+      const batchEvents =
+        treatments &&
+        treatmentFacts(
+          treatments.records,
+          {startMs: from, endMs: until},
+          observedAtMs,
+        );
+      const eventsIn = ({startMs: since, endMs: before}: DailyOverviewPeriod) =>
+        batchEvents?.filter(event => event.at >= since && event.at < before);
       // A profile is only relevant when the shared calculator detects unrecorded basal.
       let profile: Promise<EstimatedBasalProfile | undefined> | undefined;
-      const batchStart = cursor;
       const loadProfile = async () => {
         assertActive();
         profile ??= ports
-          .profile(batchStart, until - 1, signal)
+          .profile(from, until - 1, signal)
           .catch(() => undefined);
         const result = await profile;
         assertActive();
@@ -184,15 +258,14 @@ export const createChatData =
         }
         const period = getLocalDayPeriod(cursor);
         const window = {startMs: cursor, endMs: Math.min(period.endMs, until)};
+        const daySamples = glucoseByDay.get(period.startMs) ?? [];
         if (comparison) {
           comparison.addDay(
             period,
             glucose && glucose.freshness.fetchedAtMs >= period.endMs
-              ? glucoseSamples
+              ? daySamples
               : [],
-            treatments && observedAtMs >= period.endMs
-              ? treatmentFacts(treatments.records, period, observedAtMs)
-              : undefined,
+            observedAtMs >= period.endMs ? eventsIn(period) : undefined,
           );
           cursor = period.endMs;
           continue;
@@ -213,16 +286,16 @@ export const createChatData =
           asOfMs,
           thresholds: ports.thresholds,
           expectedSampleIntervalMs: cadence,
-          source: {glucoseSamples, insulinSummary},
+          source: {glucoseSamples: daySamples, insulinSummary},
         });
         insulin.push(daily.insulinSummary);
         const day = chatDay({
           daily,
-          glucoseSamples,
+          glucoseSamples: daySamples,
           glucoseReadFailed: !glucose,
           observedAtMs,
           window,
-          treatments: treatments?.records,
+          events: eventsIn(window),
           includeEvents: request.kind === 'events',
           ...(options?.eventHours && {eventHours: options.eventHours}),
         });
