@@ -601,6 +601,7 @@ describe('Personal Home editor', () => {
     expect(has('weekly-review-card')).toBe(false);
     await press('home-cancel');
     // Without prefill support the same button simply opens chat.
+    act(() => tree?.unmount());
     await mount({sources: {trends}});
     await press('weekly-review-ask');
     expect(props.onOpenWidget).toHaveBeenCalledWith('chat');
