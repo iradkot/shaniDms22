@@ -491,6 +491,8 @@ export function useRecommendationRuntime(
       let checks: readonly string[] | undefined;
       let followUp: AiConversationSummary['messages'][number]['followUp'];
       let comparison: AiConversationSummary['messages'][number]['comparison'];
+      let settingsSuggestion: AiConversationSummary['messages'][number]['settingsSuggestion'];
+      let settingsOffer = false;
       let sources: AiConversationSummary['messages'][number]['sources'];
       if (isChat) {
         const reply = await abortable(
@@ -501,6 +503,7 @@ export function useRecommendationRuntime(
             chat: ports.chat,
             tools: ports.chatTools ?? {},
             suggestMemory: patientMemory.enabled,
+            settingsAdvice: !!patientMemory.settingsAdvice,
             endpoints: patientMemory.endpoints ?? [],
             webEnabled: patientMemory.webEnabled !== false,
             confirmSearch: query =>
@@ -538,6 +541,8 @@ export function useRecommendationRuntime(
         answer = reply.answer;
         checks = reply.checks;
         comparison = reply.comparison;
+        settingsSuggestion = reply.settingsSuggestion;
+        settingsOffer = reply.settingsOffer === true;
         followUp = reply.followUp;
         sources = reply.sources;
         setVisibleContext(reply.visibleContext);
@@ -609,6 +614,8 @@ export function useRecommendationRuntime(
             ...(isChat ? {answeredAt} : {}),
             ...(checks?.length ? {checks} : {}),
             ...(comparison ? {comparison} : {}),
+            ...(settingsSuggestion ? {settingsSuggestion} : {}),
+            ...(settingsOffer ? {settingsOffer: true as const} : {}),
             ...(followUp ? {followUp} : {}),
             ...(sources?.length ? {sources} : {}),
             content: guardAssistantOutput({
@@ -1018,6 +1025,7 @@ export function useRecommendationRuntime(
       ...(approval.pending?.request.kind === 'search'
         ? {searchQuery: approval.pending.request.query}
         : {}),
+      ...(memory ? {settingsAdvice: !!memory.settingsAdvice} : {}),
       ...(memory
         ? {
             chatSources: {
@@ -1087,6 +1095,27 @@ export function useRecommendationRuntime(
       : approval.pending?.request.kind === 'profile'
       ? {confirmProfile: approval.pending.decide}
       : {}),
+    setSettingsAdvice: async (enabled, question) => {
+      if (
+        scopeEpoch.current !== selectionAtRender.epoch ||
+        scope.current !== ports.scopeId
+      ) {
+        throw new Error('Workspace changed');
+      }
+      await mutateMemory(({settingsAdvice: _previous, ...value}) => ({
+        ...value,
+        ...(enabled ? {settingsAdvice: {acceptedAt: Date.now()}} : {}),
+      }));
+      // Answer the request that led to the offer, now that it is allowed.
+      const asked =
+        question ??
+        [...(session?.messages ?? [])]
+          .reverse()
+          .find(message => message.role === 'user')?.content;
+      if (enabled && asked) {
+        await sendQuestion(asked);
+      }
+    },
     saveChatSources: async (endpoints, webEnabled) => {
       if (
         scopeEpoch.current !== selectionAtRender.epoch ||

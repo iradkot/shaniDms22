@@ -1,3 +1,4 @@
+import type {SettingsSuggestion} from '../../settingsSuggestions';
 import type {AiRecommendationRequest} from './recommendations';
 
 export type AiSpecialistId =
@@ -116,6 +117,10 @@ export interface AiConversationMessage {
   /** Displayable observations for this answer only, never prompts or raw tool output. */
   readonly checks?: readonly string[];
   readonly comparison?: ChatComparison;
+  /** Computed on the device. Shown only after the person opted in. */
+  readonly settingsSuggestion?: SettingsSuggestion;
+  /** The app offers the opt-in for settings suggestions under this answer. */
+  readonly settingsOffer?: true;
   readonly followUp?: ChatFollowUp;
   readonly answeredAt?: number;
   readonly sources?: readonly {readonly title: string; readonly url: string}[];

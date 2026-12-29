@@ -34,6 +34,18 @@ import {
   wantsDetail,
 } from './review';
 import {publicSearchQuery, type ChatSearch} from './search';
+import {
+  describeSettingsSuggestion,
+  type SettingsSuggestion,
+} from '../../modules/settingsSuggestions';
+import type {ChatSettings} from './settingsSuggestion';
+import {
+  asksSettingsChange,
+  personalSettingsRules,
+  settingsDays,
+  settingsUnavailable,
+  SETTINGS_OFFER,
+} from './settingsAdvice';
 
 export interface ChatTools {
   readonly data?: ChatData;
@@ -43,6 +55,8 @@ export interface ChatTools {
   };
   readonly external?: ChatEndpointReader;
   readonly search?: ChatSearch;
+  /** Computes a settings estimate on the device. No model is involved. */
+  readonly settings?: ChatSettings;
   readonly assertCurrentSource?: () => void;
 }
 
@@ -52,6 +66,8 @@ interface ChatInput
   readonly endpoints: readonly ChatEndpoint[];
   readonly webEnabled: boolean;
   readonly suggestMemory?: boolean;
+  /** True only after the person accepted the warning on this device. */
+  readonly settingsAdvice?: boolean;
   readonly confirmProfile?: () => Promise<boolean>;
   readonly confirmSearch: (query: string) => Promise<boolean>;
 }
@@ -64,7 +80,20 @@ const noData =
  * returned by tools. Only the subsequent answer writer receives measurements
  * and cross-conversation memory. It cannot initiate external requests.
  */
-export async function runPersonalChat(input: ChatInput) {
+export interface ChatReply {
+  readonly answer: string;
+  readonly sources: AiConversationMessage['sources'] | undefined;
+  readonly checks: readonly string[];
+  readonly comparison?: NonNullable<AiConversationMessage['comparison']>;
+  readonly settingsSuggestion?: SettingsSuggestion;
+  readonly settingsOffer?: true;
+  readonly followUp?: NonNullable<AiConversationMessage['followUp']>;
+  readonly followUpExtra?: string | undefined;
+  readonly visibleContext: string | undefined;
+  readonly memoryQuote?: string;
+}
+
+export async function runPersonalChat(input: ChatInput): Promise<ChatReply> {
   const {tools, signal, messages, locale, onProgress} = input;
   const he = locale === 'he';
   const active = () => {
@@ -109,6 +138,47 @@ export async function runPersonalChat(input: ChatInput) {
   const question = messages[messages.length - 1]?.content.trim();
   if (!question || question.length > 8000) {
     throw new Error('Invalid question');
+  }
+  const personal = input.settingsAdvice === true;
+  const assertSafe = (text: string) =>
+    assertRecommendationOutputSafe(text, {allowSettings: personal});
+  if (tools.settings && asksSettingsChange(question)) {
+    if (!personal) {
+      return {
+        answer: SETTINGS_OFFER[locale],
+        sources: undefined,
+        checks: [],
+        settingsOffer: true as const,
+        visibleContext: undefined,
+      };
+    }
+    onProgress?.(
+      he ? 'מחשב הצעה להגדרות מהנתונים…' : 'Computing a settings estimate…',
+    );
+    active();
+    const outcome = await tools
+      .settings(settingsDays(question), signal)
+      .catch(() => ({unavailable: 'history' as const}));
+    active();
+    const checks = [
+      he
+        ? 'חושב במכשיר מנתוני Nightscout, בלי מודל שפה'
+        : 'Computed on this device from Nightscout data, no language model',
+    ];
+    return 'suggestion' in outcome
+      ? {
+          answer: describeSettingsSuggestion(outcome.suggestion, locale),
+          sources: undefined,
+          checks,
+          settingsSuggestion: outcome.suggestion,
+          visibleContext: checks.join('\n'),
+        }
+      : {
+          answer: settingsUnavailable(outcome.unavailable, locale),
+          sources: undefined,
+          checks,
+          visibleContext: checks.join('\n'),
+        };
   }
   const conversation = messages
     .slice(-13, -1)
@@ -465,15 +535,17 @@ export async function runPersonalChat(input: ChatInput) {
         })
       : undefined;
   const detailed = wantsDetail(followUp?.extra ?? question);
+  const rules = personal ? personalSettingsRules() : undefined;
   const writer = [
-    ADVISORY_RULES,
-    CHAT_SCOPE,
+    rules?.advisory ?? ADVISORY_RULES,
+    rules?.scope ?? CHAT_SCOPE,
+    rules?.override ?? '',
     he
       ? 'כתיבה בעברית ישראלית טבעית, כמו בשיחה אישית. כשלא ידוע איך לפנות, עדיף ניסוח כמו ״איך נראה ערב רגיל אצלך?״. לא לנחש מגדר, מצב משפחתי או שגרה.'
       : 'Use warm, everyday English. Do not guess the person’s gender, family circumstances or routine.',
     DIALOGUE_INSTRUCTIONS,
     'Even if explicitly asked, you cannot save a memory. If asked how to remember, explain that the user can confirm a suggested note if shown or manage notes in the chat menu.',
-    REVIEW_INSTRUCTIONS,
+    rules?.review ?? REVIEW_INSTRUCTIONS,
     tips || guidance ? TIPS_INSTRUCTIONS : '',
     followUp ? followUpInstructions(followUp.answers) : '',
     comparison
@@ -484,7 +556,9 @@ export async function runPersonalChat(input: ChatInput) {
       : '',
     `If one concrete check of recorded data or logs would help, you may put it on its own final line starting with "${
       he ? 'צעד הבא:' : 'Next step:'
-    }". Never use that line for a dose, a setting or a direction of change.`,
+    }". Never use that line for a dose${
+      personal ? '' : ', a setting or a direction of change'
+    }.`,
     'No tables, URLs or mock buttons. Do not claim to display a chart or perform an action the app has not performed.',
     detailed
       ? 'The user asked for detail. Lead with the conclusion.'
@@ -563,7 +637,7 @@ export async function runPersonalChat(input: ChatInput) {
   ) {
     // Recompose from measurements, never truncate a qualification or pass the
     // first draft back as evidence. No additional tools on this pass.
-    assertRecommendationOutputSafe(answer);
+    assertSafe(answer);
     onProgress?.(he ? 'מקצר ומדייק את התשובה…' : 'Tightening the reply…');
     answer = await write(
       writer +
@@ -588,7 +662,7 @@ export async function runPersonalChat(input: ChatInput) {
   if (answer.length > 10000) {
     throw new Error('Invalid final answer');
   }
-  assertRecommendationOutputSafe(answer);
+  assertSafe(answer);
   if (
     guidance &&
     (guidance.needsRewrite(answer) ||
@@ -596,7 +670,7 @@ export async function runPersonalChat(input: ChatInput) {
       (!detailed && needsShorterReply(answer)))
   ) {
     answer = guidance.localAnswer;
-    assertRecommendationOutputSafe(answer);
+    assertSafe(answer);
     context.push(
       he
         ? 'התשובה נוסחה באפליקציה לפי המדידות'
@@ -613,11 +687,11 @@ export async function runPersonalChat(input: ChatInput) {
     answerModel = undefined;
   } else if (!detailed && needsShorterReply(answer)) {
     answer = separateLongParagraphs(answer);
-    assertRecommendationOutputSafe(answer);
+    assertSafe(answer);
   }
   if (guidance?.supplement) {
     answer += '\n\n' + guidance.supplement;
-    assertRecommendationOutputSafe(answer);
+    assertSafe(answer);
   }
   if (!context.length) {
     context.push(

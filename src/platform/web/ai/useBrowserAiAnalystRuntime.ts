@@ -540,6 +540,7 @@ export const useBrowserAiAnalystRuntime = (input: {
     chatTools: {
       ...(input.evidenceProvider?.chatData ? {data: input.evidenceProvider.chatData} : {}),
       ...(input.evidenceProvider?.chatInsights ? {insights: input.evidenceProvider.chatInsights} : {}),
+      ...(input.evidenceProvider?.chatSettings ? {settings: input.evidenceProvider.chatSettings} : {}),
       search: input.service.searchForAccount?.(accountScope?.productUserId) ?? input.service.search,
       external: input.service.endpointReader?.(accountScope?.productUserId),
       assertCurrentSource: () => input.evidenceProvider?.assertCurrentSource?.(),

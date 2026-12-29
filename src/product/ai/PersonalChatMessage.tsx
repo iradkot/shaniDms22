@@ -10,6 +10,7 @@ import {
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type {AiConversationMessage, AiLocale} from '../../modules/ai';
 import {ChatComparisonCard} from './ChatComparisonCard';
+import {ChatSettingsCard, ChatSettingsOffer} from './ChatSettingsCard';
 import {copyChatText} from './chatClipboard';
 import {ChatAnswerBody} from './ChatAnswerBody';
 import {ChatEvidenceChips} from './ChatEvidenceChips';
@@ -253,6 +254,32 @@ function PersonalChatMessageRow({
   return (
     <View>
       <PersonalChatAnswer message={message} locale={locale} index={index} />
+      {message.settingsSuggestion ? (
+        <ChatSettingsCard
+          value={message.settingsSuggestion}
+          locale={locale}
+          index={index}
+          onTurnOff={
+            runtime.setSettingsAdvice && runtime.snapshot.settingsAdvice
+              ? () => {
+                  runtime.setSettingsAdvice?.(false).catch(() => undefined);
+                }
+              : undefined
+          }
+        />
+      ) : null}
+      {message.settingsOffer &&
+      runtime.setSettingsAdvice &&
+      !runtime.snapshot.settingsAdvice ? (
+        <ChatSettingsOffer
+          locale={locale}
+          index={index}
+          busy={runtime.snapshot.busy || !!runtime.snapshot.memoryBusy}
+          onAccept={() =>
+            runtime.setSettingsAdvice?.(true) ?? Promise.resolve()
+          }
+        />
+      ) : null}
       <PersonalChatSources locale={locale} sources={message.sources} />
       <View style={[s.actions, rtl && s.reverse]}>
         <Pressable
@@ -336,6 +363,9 @@ export const PersonalChatMessage = memo(
     const after = b.runtime.snapshot;
     return (
       a.runtime.saveFeedback === b.runtime.saveFeedback &&
+      // Not stable between renders. The row refreshes it whenever busy changes.
+      !a.runtime.setSettingsAdvice === !b.runtime.setSettingsAdvice &&
+      !!before.settingsAdvice === !!after.settingsAdvice &&
       before.messageFeedback?.[a.index]?.rating ===
         after.messageFeedback?.[b.index]?.rating &&
       !!before.patientMemory?.enabled === !!after.patientMemory?.enabled &&

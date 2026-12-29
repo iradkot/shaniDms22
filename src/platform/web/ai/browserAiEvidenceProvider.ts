@@ -2,6 +2,10 @@ import {createBrowserChatData} from './browserChatData';
 import {readPatternSamples} from '../../../modules/personalPatterns';
 import type {ChatData} from '../../../services/personalChat/data';
 import {createChatProfileInsight} from '../../../services/personalChat/profile';
+import {
+  createChatSettings,
+  type ChatSettings,
+} from '../../../services/personalChat/settingsSuggestion';
 import type {BrowserNightscoutClient} from '../nightscout';
 import type {
   AiConversationFocus,
@@ -42,6 +46,7 @@ export interface BrowserAiEvidenceRequest {
 export interface BrowserAiEvidenceProvider {
   readonly chatData?: ChatData;
   readonly chatInsights?: ReturnType<typeof createChatProfileInsight>;
+  readonly chatSettings?: ChatSettings;
   /** Complete local days of glucose for on-device pattern calculations. */
   loadPatternGlucose?(signal: AbortSignal): Promise<{
     readonly samples: readonly TrendsGlucoseSample[];
@@ -422,6 +427,15 @@ export const createBrowserAiEvidenceProvider = (input: {
             readProfiles: input.client.readChatProfiles.bind(input.client),
             assertCurrentSource,
             now,
+          }),
+          chatSettings: createChatSettings({
+            assertCurrentSource,
+            now,
+            glucose: (start, end, signal) =>
+              input.client.readEntries(start, end, signal),
+            treatments: (start, end, signal) =>
+              input.client.readRecordedTreatments(start, end, signal),
+            readProfiles: input.client.readChatProfiles.bind(input.client),
           }),
         }
       : {}),
