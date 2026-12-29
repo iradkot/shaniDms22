@@ -84,7 +84,7 @@ export function parseAnswerBlocks(content: string): readonly AnswerBlock[] {
     }
     // Only a list that counts up from 1. "14. May" remains a sentence.
     const number = Number(step?.[1]);
-    if (step && number === lastStep + 1) {
+    if (step && (number === lastStep + 1 || number === 1)) {
       add({kind: 'step', text: step[2]!, step: number});
       lastStep = number;
       open = true;

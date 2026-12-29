@@ -1353,9 +1353,9 @@ export function useRecommendationRuntime(
       dismissMemorySuggestion();
       cancel();
       await approvedNotes.clear();
-      if (patterns.available) {
-        await patterns.clear();
-      }
+      // Clear even when patterns cannot be computed right now, so nothing
+      // approved earlier survives a memory wipe.
+      await patterns.clear();
       if (
         scope.current !== ports.scopeId ||
         scopeEpoch.current !== selectionAtRender.epoch

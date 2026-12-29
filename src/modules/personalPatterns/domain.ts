@@ -502,10 +502,13 @@ export const buildPersonalPatterns = (
     remaining = remaining.filter(event => !best.events.includes(event));
   }
 
-  const nights = days.filter(day =>
-    [3, 6].every(
-      hour => coverageOf(day, [hour]) >= MINIMUM_ADEQUATE_COVERAGE_PERCENT,
-    ),
+  const nights = days.filter(
+    day =>
+      [3, 6].every(
+        hour => coverageOf(day, [hour]) >= MINIMUM_ADEQUATE_COVERAGE_PERCENT,
+      ) &&
+      // Recovery from a night low is not a morning rise.
+      !valuesOf(day, [2, 3, 4]).some(value => value < targetMinMgDl),
   );
   if (nights.length >= PATTERN_MINIMUM_DAYS) {
     const rises = nights.map(

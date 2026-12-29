@@ -221,7 +221,7 @@ function ConfirmationReplies({
   const last = messages[messages.length - 1];
   if (
     busy ||
-    draft ||
+    draft.trim() ||
     error ||
     memorySuggestion ||
     last?.role !== 'assistant' ||

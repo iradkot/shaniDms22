@@ -103,8 +103,9 @@ describe('personal patterns', () => {
       },
     });
     expect(find(result.patterns, 'morning-rise')).toMatchObject({
-      n: 28,
-      numbers: {nightsRose: 28, medianRiseMgDl: 40},
+      // The 7 nights with a low at 03:00 are left out: recovery is not a rise.
+      n: 21,
+      numbers: {nightsRose: 21, medianRiseMgDl: 40},
     });
     expect(find(result.patterns, 'weekday-weekend')?.numbers).toMatchObject({
       weekdayInRangePercent: 100,

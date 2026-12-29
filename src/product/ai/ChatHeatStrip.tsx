@@ -35,7 +35,9 @@ const steps: Record<Metric, readonly number[]> = {
 };
 const shade = (colors: ChatPalette, metric: Metric, value: number) => {
   const scale = metric === 'below70' ? colors.low : colors.range;
-  const passed = steps[metric].filter(step => value > step).length;
+  // Shade by the number the cell shows, so the two never disagree.
+  const shown = value > 0 && value < 1 ? value : Math.round(value);
+  const passed = steps[metric].filter(step => shown > step).length;
   return scale[passed] ?? scale[0]!;
 };
 const short = (value: number) =>
