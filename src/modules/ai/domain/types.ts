@@ -81,6 +81,18 @@ export interface ChatComparison {
     readonly current: number;
     readonly previous: number;
   };
+  /** Time-of-day bands measured well enough on both sides. A band missing
+   * here has too little data and is never filled in. */
+  readonly windows?: readonly {
+    readonly hours: string;
+    readonly previous: ChatWindowShares;
+    readonly current: ChatWindowShares;
+  }[];
+}
+
+interface ChatWindowShares {
+  readonly below70: number;
+  readonly inTarget: number;
 }
 
 /** Only local question IDs and their historical scope, never model-authored

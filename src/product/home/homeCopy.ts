@@ -70,7 +70,7 @@ export const HOME_COPY = {
     hints: {
       'glucose-graph': 'הסוכר לאורך היום',
       'daily-overview': 'זמן בטווח, מדדי סוכר, אינסולין וכיסוי חיישן',
-      'weekly-glucose': 'ממוצע יומי בשבוע האחרון',
+      'weekly-glucose': 'סיכום שבועי וממוצע יומי בשבוע האחרון',
       'weekly-insulin': 'בזאל ובולוס בכל יום',
       chat: 'שיחה במרחק נגיעה',
     },
@@ -146,7 +146,7 @@ export const HOME_COPY = {
       'glucose-graph': 'Glucose throughout your day',
       'daily-overview':
         'Time in range, glucose metrics, insulin and sensor coverage',
-      'weekly-glucose': 'Daily means from the past week',
+      'weekly-glucose': 'Weekly review and daily means from the past week',
       'weekly-insulin': 'Basal and bolus each day',
       chat: 'A conversation, one tap away',
     },

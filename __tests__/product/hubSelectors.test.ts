@@ -40,7 +40,7 @@ describe('Hub selectors', () => {
       [],
     );
     const today = model.groups.find(group => group.id === 'today');
-    expect(allItems).toHaveLength(17);
+    expect(allItems).toHaveLength(18);
     expect(allItems.map(item => item.key)).toEqual(
       expect.arrayContaining(
         CORE_DESTINATIONS.filter(destination =>

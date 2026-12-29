@@ -283,7 +283,7 @@ describe('home daily insulin comparison lifecycle', () => {
 });
 
 describe('home data request lifecycle', () => {
-  it('shares one through-now daily read and makes one weekly glucose read', async () => {
+  it('shares one through-now daily read and reads each review week once', async () => {
     const input = createInput();
     await render(input);
     expect(
@@ -292,10 +292,24 @@ describe('home data request lifecycle', () => {
     expect(input.sources.dailyOverview?.loadDailyOverview).toHaveBeenCalledWith(
       {startMs: midnight, endMs: nowMs},
     );
-    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenCalledTimes(1);
-    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenCalledWith({
-      startMs: new Date(2026, 8, 1).getTime() - 5 * MINUTE,
-      endMs: midnight,
+    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenCalledTimes(2);
+    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenNthCalledWith(
+      1,
+      {
+        startMs: new Date(2026, 8, 1).getTime() - 5 * MINUTE,
+        endMs: midnight,
+      },
+    );
+    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenNthCalledWith(
+      2,
+      {
+        startMs: new Date(2026, 7, 25).getTime(),
+        endMs: new Date(2026, 8, 1).getTime(),
+      },
+    );
+    expect(state.weeklyReview).toMatchObject({
+      kind: 'ready',
+      data: {status: 'unavailable', reason: 'not-enough-data'},
     });
     expect(state.today.kind).toBe('ready');
     expect(state.weeklyGlucose.kind).toBe('ready');
@@ -323,7 +337,7 @@ describe('home data request lifecycle', () => {
     expect(
       input.sources.dailyOverview?.loadDailyOverview,
     ).toHaveBeenCalledTimes(1);
-    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenCalledTimes(1);
+    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenCalledTimes(2);
   });
 
   it('refreshes only today in a new five-minute bucket, and all visible lanes on manual refresh', async () => {
@@ -333,12 +347,23 @@ describe('home data request lifecycle', () => {
     expect(
       input.sources.dailyOverview?.loadDailyOverview,
     ).toHaveBeenCalledTimes(2);
-    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenCalledTimes(1);
+    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenCalledTimes(2);
     await render({...input, nowMs: nowMs + 5 * MINUTE, refreshSequence: 1});
     expect(
       input.sources.dailyOverview?.loadDailyOverview,
     ).toHaveBeenCalledTimes(3);
-    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenCalledTimes(2);
+    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenCalledTimes(4);
+  });
+
+  it('keeps the weekly chart when only the earlier review week fails', async () => {
+    const input = createInput();
+    jest
+      .mocked(input.sources.trends!.loadGlucoseSamples)
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error('Earlier week offline'));
+    await render(input);
+    expect(state.weeklyGlucose.kind).toBe('ready');
+    expect(state.weeklyReview.kind).toBe('error');
   });
 
   it('does not fetch hidden cards and loads seven insulin days only when explicitly selected', async () => {
@@ -498,9 +523,13 @@ describe('home data request lifecycle', () => {
         overview: {insulinSummary: {quality: 'unavailable'}},
       },
     });
-    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenLastCalledWith({
+    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenCalledWith({
       startMs: new Date(2026, 8, 2).getTime() - 5 * MINUTE,
       endMs: nextMidnight,
+    });
+    expect(input.sources.trends?.loadGlucoseSamples).toHaveBeenLastCalledWith({
+      startMs: new Date(2026, 7, 26).getTime(),
+      endMs: new Date(2026, 8, 2).getTime(),
     });
   });
 });

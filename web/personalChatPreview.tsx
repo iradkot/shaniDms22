@@ -1,4 +1,4 @@
-import React from 'react';
+import React, {useEffect} from 'react';
 import {
   addDays,
   differenceInCalendarDays,
@@ -11,7 +11,43 @@ import {AiAnalystModuleView} from '../src/product/ai';
 import type {AiAnalystModuleRuntime} from '../src/product/ai/runtime';
 import {useRecommendationRuntime} from '../src/product/ai/useRecommendationRuntime';
 import type {AiLocale} from '../src/modules/ai';
+import {
+  ThemeSettingsProvider,
+  useThemeSettings,
+} from '../src/contexts/ThemeSettingsContext';
+import {APP_THEME_OPTIONS} from '../src/style/theme';
 import {withChatModel} from '../src/services/llm/personalChatModels';
+
+// Optional: ?chat&patterns varies the day and ?chat&theme=darkFocus recolours it.
+const params = new URLSearchParams(window.location.search);
+const theme = APP_THEME_OPTIONS.find(o => o.id === params.get('theme'))?.id;
+
+/** A synthetic day with a rise after breakfast and different late evenings in
+ * each week. Sensor data is thin around noon, and before the last month. */
+function patternReading(date: number) {
+  const local = new Date(date);
+  const day = differenceInCalendarDays(Date.now(), date);
+  const hour = local.getHours() + local.getMinutes() / 60;
+  if ((hour >= 12 && hour < 16 && day % 3) || (day > 30 && hour > 8)) {
+    return;
+  }
+  const latest = day <= 7;
+  const near = (at: number, width: number) =>
+    Math.exp(-(((hour - at) / width) ** 2));
+  const daily = 14 * Math.sin(day * 2.4);
+  const low = day % 2 ? (latest ? 72 : 40) : 12;
+  return Math.max(
+    48,
+    Math.round(
+      112 +
+        daily +
+        near(9.5, 1.6) * (latest ? 62 : 84) +
+        near(19.5, 1.2) * 45 -
+        near(22.8, 0.8) * low -
+        near(3.2, 1) * (latest ? 14 : 48),
+    ),
+  );
+}
 
 const store = new Map<string, string>();
 const storage = {
@@ -47,6 +83,13 @@ const data = createBrowserChatData({
         [4, 35],
       ]);
       for (let date = from; date <= through; date += 5 * 60_000) {
+        if (params.has('patterns')) {
+          const sgv = patternReading(date);
+          if (sgv !== undefined) {
+            records.push({date, sgv});
+          }
+          continue;
+        }
         const local = new Date(date);
         const minute = local.getMinutes();
         const lowMinutes =
@@ -94,7 +137,19 @@ const data = createBrowserChatData({
 });
 
 const tips = /טיפים|tips/i;
+const trend = /השתנה הזמן שלי בטווח|time in range change/i;
+const thin = /לפני חודשיים|two months ago/i;
 const followUp = /לא הרגשתי אותן|I did not feel them/i;
+
+function PreviewTheme() {
+  const {isLoaded, setThemeId} = useThemeSettings();
+  useEffect(() => {
+    if (isLoaded && theme) {
+      setThemeId(theme);
+    }
+  }, [isLoaded, setThemeId]);
+  return null;
+}
 
 /** Uses the real runtime with synthetic adapters, without credentials or network access. */
 export function ChatPreview({
@@ -140,6 +195,14 @@ export function ChatPreview({
         }
         if (question === 'profile') {
           return JSON.stringify({reads: [{kind: 'review', days: 7}]});
+        }
+        if (trend.test(question) || thin.test(question)) {
+          const back = thin.test(question) ? 50 : 0;
+          const day = (n: number) =>
+            formatISO(subDays(new Date(), n + back), {representation: 'date'});
+          return JSON.stringify({
+            reads: [{kind: 'compare', startDate: day(7), endDate: day(1)}],
+          });
         }
         if (question === 'error') {
           throw new Error('synthetic');
@@ -217,6 +280,16 @@ export function ChatPreview({
           (he ? 'אין פרטים שמורים.' : 'No saved details.')
         );
       }
+      if (thin.test(payload.question)) {
+        return he
+          ? '**אין מספיק נתונים להשוואה**\n\nבתקופה הזו נמדד רק חלק קטן מהיממה.'
+          : '**Not enough data to compare**\n\nOnly a small part of each day was measured in this period.';
+      }
+      if (trend.test(payload.question)) {
+        return he
+          ? '## הזמן בטווח השתנה לפי השעה\n\nהשינוי לא היה אחיד לאורך היממה.\n\n- **בלילה** נמדד פחות זמן מתחת ל־70 מאשר בשבוע הקודם\n- **בין 22:00 ל־24:00** נמדדו ירידות בכמה ערבים\n\nצעד הבא: לפתוח ערב אחד עם ירידה ולראות מה נרשם ב־Loop לפניה.'
+          : '## Time in range changed by hour\n\nThe change was not even across the day.\n\n- **Overnight** had less time below 70 than the week before\n- **From 22:00 to 24:00** there were lows on several evenings\n\nNext step: open one evening with a low and see what Loop recorded before it.';
+      }
       if (payload.question === 'profile') {
         return payload.observations.some(
           (row: {result?: {profileRead?: boolean}}) => row.result?.profileRead,
@@ -258,5 +331,10 @@ export function ChatPreview({
       }),
     },
   });
-  return <AiAnalystModuleView locale={locale} runtime={runtime} />;
+  return (
+    <ThemeSettingsProvider>
+      <PreviewTheme />
+      <AiAnalystModuleView locale={locale} runtime={runtime} />
+    </ThemeSettingsProvider>
+  );
 }

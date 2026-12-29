@@ -45,17 +45,14 @@ const normalize = (value: string | undefined): string | undefined => {
 const normalizedTags = (meal: ComparableMealFacts): ReadonlySet<string> =>
   new Set(meal.tags.map(normalize).filter((tag): tag is string => !!tag));
 
-export const selectComparableMealSet = (input: {
-  readonly anchor: ComparableMealFacts;
-  readonly candidates: readonly ComparableMealFacts[];
-  readonly criteria?: Partial<ComparableMealCriteria>;
-}): ComparableMealSet => {
+const resolveCriteria = (
+  input: Partial<ComparableMealCriteria> | undefined,
+): ComparableMealCriteria => {
   const criteria: ComparableMealCriteria = {
-    matchNormalizedName: input.criteria?.matchNormalizedName ?? true,
-    requireSharedTag: input.criteria?.requireSharedTag ?? false,
-    carbohydrateToleranceGrams:
-      input.criteria?.carbohydrateToleranceGrams ?? 15,
-    matchTemplate: input.criteria?.matchTemplate ?? true,
+    matchNormalizedName: input?.matchNormalizedName ?? true,
+    requireSharedTag: input?.requireSharedTag ?? false,
+    carbohydrateToleranceGrams: input?.carbohydrateToleranceGrams ?? 15,
+    matchTemplate: input?.matchTemplate ?? true,
   };
   if (
     !Number.isFinite(criteria.carbohydrateToleranceGrams) ||
@@ -63,9 +60,80 @@ export const selectComparableMealSet = (input: {
   ) {
     throw new Error('Comparable Meal carbohydrate tolerance is invalid.');
   }
+  return criteria;
+};
 
-  const anchorName = normalize(input.anchor.name);
-  const anchorTags = normalizedTags(input.anchor);
+/** Disclosed facts shared by two meals, or undefined when they do not match. */
+const matchFacts = (
+  anchor: ComparableMealFacts,
+  candidate: ComparableMealFacts,
+  criteria: ComparableMealCriteria,
+): readonly ComparableMealMatchedFact[] | undefined => {
+  const matchedFacts: ComparableMealMatchedFact[] = [];
+  const anchorName = normalize(anchor.name);
+  const nameMatches =
+    anchorName !== undefined && anchorName === normalize(candidate.name);
+  if (nameMatches) {matchedFacts.push('normalized_name');}
+
+  const templateMatches =
+    anchor.templateId !== undefined &&
+    candidate.templateId === anchor.templateId;
+  if (templateMatches) {matchedFacts.push('template');}
+
+  const candidateTags = normalizedTags(candidate);
+  const sharedTag = [...normalizedTags(anchor)].some(tag =>
+    candidateTags.has(tag),
+  );
+  if (sharedTag) {matchedFacts.push('shared_tag');}
+
+  if (
+    anchor.carbohydratesGrams !== undefined &&
+    candidate.carbohydratesGrams !== undefined &&
+    Math.abs(anchor.carbohydratesGrams - candidate.carbohydratesGrams) <=
+      criteria.carbohydrateToleranceGrams
+  ) {
+    matchedFacts.push('carbohydrate_range');
+  }
+
+  const requiredNameMatches =
+    !criteria.matchNormalizedName || anchorName === undefined || nameMatches;
+  const requiredTagMatches = !criteria.requireSharedTag || sharedTag;
+  const requiredTemplateMatches =
+    !criteria.matchTemplate ||
+    anchor.templateId === undefined ||
+    templateMatches;
+  return requiredNameMatches &&
+    requiredTagMatches &&
+    requiredTemplateMatches &&
+    matchedFacts.length > 0
+    ? matchedFacts
+    : undefined;
+};
+
+/** Newest first, by facts alone, so outcomes load only for meals that match. */
+export const matchComparableMealFacts = (input: {
+  readonly anchor: ComparableMealFacts;
+  readonly candidates: readonly ComparableMealFacts[];
+  readonly criteria?: Partial<ComparableMealCriteria>;
+}): ComparableMealSet['matches'] => {
+  const criteria = resolveCriteria(input.criteria);
+  return input.candidates
+    .flatMap(meal => {
+      const matchedFacts =
+        meal.id === input.anchor.id
+          ? undefined
+          : matchFacts(input.anchor, meal, criteria);
+      return matchedFacts === undefined ? [] : [{meal, matchedFacts}];
+    })
+    .sort((left, right) => right.meal.mealStartMs - left.meal.mealStartMs);
+};
+
+export const selectComparableMealSet = (input: {
+  readonly anchor: ComparableMealFacts;
+  readonly candidates: readonly ComparableMealFacts[];
+  readonly criteria?: Partial<ComparableMealCriteria>;
+}): ComparableMealSet => {
+  const criteria = resolveCriteria(input.criteria);
   const matches: ComparableMealSet['matches'][number][] = [];
   const exclusions: ComparableMealSet['exclusions'][number][] = [];
 
@@ -83,50 +151,11 @@ export const selectComparableMealSet = (input: {
       exclusions.push({mealId: candidate.id, reason: 'outcome_quality'});
       return;
     }
-
-    const matchedFacts: ComparableMealMatchedFact[] = [];
-    const candidateName = normalize(candidate.name);
-    const nameMatches =
-      anchorName !== undefined &&
-      candidateName !== undefined &&
-      anchorName === candidateName;
-    if (nameMatches) {matchedFacts.push('normalized_name');}
-
-    const templateMatches =
-      input.anchor.templateId !== undefined &&
-      candidate.templateId === input.anchor.templateId;
-    if (templateMatches) {matchedFacts.push('template');}
-
-    const candidateTags = normalizedTags(candidate);
-    const sharedTag = [...anchorTags].some(tag => candidateTags.has(tag));
-    if (sharedTag) {matchedFacts.push('shared_tag');}
-
-    const carbohydrateRangeMatches =
-      input.anchor.carbohydratesGrams !== undefined &&
-      candidate.carbohydratesGrams !== undefined &&
-      Math.abs(
-        input.anchor.carbohydratesGrams - candidate.carbohydratesGrams,
-      ) <= criteria.carbohydrateToleranceGrams;
-    if (carbohydrateRangeMatches) {matchedFacts.push('carbohydrate_range');}
-
-    const requiredNameMatches =
-      !criteria.matchNormalizedName || anchorName === undefined || nameMatches;
-    const requiredTagMatches = !criteria.requireSharedTag || sharedTag;
-    const requiredTemplateMatches =
-      !criteria.matchTemplate ||
-      input.anchor.templateId === undefined ||
-      templateMatches;
-    const hasDisclosedSimilarity = matchedFacts.length > 0;
-
-    if (
-      requiredNameMatches &&
-      requiredTagMatches &&
-      requiredTemplateMatches &&
-      hasDisclosedSimilarity
-    ) {
-      matches.push({meal: candidate, matchedFacts});
-    } else {
+    const matchedFacts = matchFacts(input.anchor, candidate, criteria);
+    if (matchedFacts === undefined) {
       exclusions.push({mealId: candidate.id, reason: 'facts_mismatch'});
+    } else {
+      matches.push({meal: candidate, matchedFacts});
     }
   });
 

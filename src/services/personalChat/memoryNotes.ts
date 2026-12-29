@@ -6,8 +6,13 @@ import {
   type AiMemoryNote,
   type AiMemorySuggestion,
 } from '../../modules/ai/domain/recommendations';
+import {
+  isPatternStale,
+  patternFactText,
+} from '../../modules/personalPatterns';
 import {isRecord} from '../../modules/shared/values';
 import type {RecommendationMemory} from '../aiRecommendations/recommendationMemory';
+import type {PatternRecord} from './patternStore';
 
 const day = 86_400_000;
 // These are product defaults for reconfirming personal context, not medical thresholds.
@@ -207,6 +212,26 @@ const terms = (value: string) =>
       ),
   );
 
+/** Same limit the recommendation writer applies to its patient context. */
+export const MAX_CHAT_MEMORY_CONTEXT = 10_000;
+const MAX_CONTEXT_PATTERNS = 6;
+
+/** Only what the person approved, while its calculation is recent. Neither
+ * dismissed patterns nor the person's corrections leave the device. */
+const approvedPatterns = (records: readonly PatternRecord[], now: number) =>
+  records
+    .filter(
+      ({state, pattern}) =>
+        state === 'approved' && !isPatternStale(pattern, now),
+    )
+    .slice(0, MAX_CONTEXT_PATTERNS)
+    .map(({pattern}) => ({
+      fact: patternFactText(pattern),
+      n: pattern.n,
+      days: pattern.daysCovered,
+      computedOn: formatISO(pattern.computedAt, {representation: 'date'}),
+    }));
+
 /** Local retrieval, only for the answer writer. No IDs, history, model
  * responses, unapproved questions or raw feedback text enter this context. */
 export function chatMemoryContext(
@@ -215,6 +240,7 @@ export function chatMemoryContext(
   question: string,
   recent: string,
   now = Date.now(),
+  patternRecords: readonly PatternRecord[] = [],
 ): string {
   if (!memory.enabled) {
     return '';
@@ -226,7 +252,7 @@ export function chatMemoryContext(
     /מה (?:אתה |את )?(?:זוכר(?:ת)?|יודע(?:ת)?|זכור לך|שמור)(?:(?: עלי| ממני| עליי| לגביי| בזיכרון)|[?!.]|$)|מה שמרת|what do you (?:know|remember)(?: about me|[?!.]|$)|my memories/i.test(
       question,
     );
-  const patterns =
+  const asksForPattern =
     /שבוע|שעות|השינה|סוכר|היפו|מגמ|יריד|דפוס|שגרה|review|pattern|week|glucose|lows|trend|routine/i.test(
       query,
     );
@@ -250,7 +276,7 @@ export function chatMemoryContext(
         (exact ? 4 : 0) +
         (note.category === 'preference' ? 3 : 0) +
         (noteTags.includes('name') ? 2 : 0) +
-        (patterns && note.category === 'routine' ? 2 : 0);
+        (asksForPattern && note.category === 'routine' ? 2 : 0);
       return score ? [{note, score, needsConfirmation}] : [];
     })
     .sort((a, b) => b.score - a.score || b.note.updatedAt - a.note.updatedAt)
@@ -275,12 +301,26 @@ export function chatMemoryContext(
         ].includes(r),
       ),
     );
-  if (!selected.length && !memory.instructions && !feedback.length) {
-    return '';
-  }
-  return JSON.stringify({
+  const context = {
     instructions: memory.instructions,
     notes: selected,
     feedback,
-  });
+  };
+  // Whole patterns or none: cutting the text could drop a sample size.
+  const patterns = approvedPatterns(patternRecords, now);
+  while (
+    patterns.length &&
+    JSON.stringify({...context, patterns}).length > MAX_CHAT_MEMORY_CONTEXT
+  ) {
+    patterns.pop();
+  }
+  if (
+    !selected.length &&
+    !memory.instructions &&
+    !feedback.length &&
+    !patterns.length
+  ) {
+    return '';
+  }
+  return JSON.stringify(patterns.length ? {...context, patterns} : context);
 }

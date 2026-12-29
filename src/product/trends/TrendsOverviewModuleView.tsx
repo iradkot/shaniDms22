@@ -12,6 +12,7 @@ import {TrendsEvidenceMetadataView} from './TrendsEvidenceMetadataView';
 import {
   TrendsComparisonCard,
   TrendsDailyCard,
+  TrendsPatternTiles,
   TrendsRangeCard,
   formatTrendValue,
   trendsDateLabel,
@@ -19,6 +20,7 @@ import {
 import {TRENDS_OVERVIEW_COPY} from './trendsOverviewCopy';
 import {DayRangeSelector} from './DayRangeSelector';
 import {TrendsLoadState} from './TrendsLoadState';
+import {RecurringPatternsSection} from './RecurringPatternsSection';
 
 export interface TrendsOverviewModuleViewProps extends MatchedPeriodOptions {
   readonly locale: DestinationLocale;
@@ -43,6 +45,7 @@ export const TrendsOverviewModuleView = (
     ...props,
     errorMessage: copy.failed,
     includeDailyTrends: true,
+    includePatterns: true,
   });
 
   const current = state.kind === 'ready' ? state.comparison.current : undefined;
@@ -199,6 +202,12 @@ export const TrendsOverviewModuleView = (
                     </Text>
                   </View>
                 </View>
+                {state.recurring ? (
+                  <TrendsPatternTiles
+                    locale={locale}
+                    patterns={state.recurring.patterns}
+                  />
+                ) : null}
               </View>
               {state.comparison.current.gmiPercent !== undefined ? (
                 <Text style={[styles.metricNote, rtl && styles.rtlText]}>
@@ -206,6 +215,15 @@ export const TrendsOverviewModuleView = (
                 </Text>
               ) : null}
             </ProductSection>
+          ) : null}
+
+          {state.comparison.current.ranges && state.recurring ? (
+            <RecurringPatternsSection
+              key={`patterns-${currentPeriod.startMs}-${currentPeriod.endMs}`}
+              locale={locale}
+              overnight={state.recurring.overnight}
+              patterns={state.recurring.patterns}
+            />
           ) : null}
 
           {state.comparison.current.ranges ? (

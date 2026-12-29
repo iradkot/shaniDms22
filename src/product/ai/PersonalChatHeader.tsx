@@ -16,6 +16,7 @@ import type {AiLocale} from '../../modules/ai';
 import {recommendationColors as colors} from './RecommendationControls';
 import {chatCheckRows} from './chatTranscript';
 import {CopyConversationAction} from './CopyConversationAction';
+import {PersonalPatterns, PersonalPatternsEntry} from './PersonalPatterns';
 import {PatientMemoryControl} from './RecommendationPersonalization';
 import type {AiAnalystModuleRuntime} from './runtime';
 
@@ -143,6 +144,7 @@ export function PersonalChatHeader({
   const rtl = locale === 'he';
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [patternsOpen, setPatternsOpen] = useState(false);
   const afterDismiss = useRef<(() => void) | undefined>(undefined);
   const close = () => {
     setOpen(false);
@@ -301,12 +303,35 @@ export function PersonalChatHeader({
                     ) : null}
                   </>
                 ) : null}
+                {runtime.personalPatterns ? (
+                  <PersonalPatternsEntry
+                    locale={locale}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      close();
+                      const show = () => setPatternsOpen(true);
+                      if (Platform.OS === 'ios') {
+                        afterDismiss.current = show;
+                      } else {
+                        show();
+                      }
+                    }}
+                  />
+                ) : null}
                 <PatientMemoryControl locale={locale} runtime={runtime} />
               </ScrollView>
             </SafeAreaView>
           </KeyboardAvoidingView>
         </SafeAreaProvider>
       </Modal>
+      {runtime.personalPatterns ? (
+        <PersonalPatterns
+          locale={locale}
+          view={runtime.personalPatterns}
+          visible={patternsOpen}
+          onClose={() => setPatternsOpen(false)}
+        />
+      ) : null}
     </View>
   );
 }

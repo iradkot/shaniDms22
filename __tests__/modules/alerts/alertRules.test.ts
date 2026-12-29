@@ -1,4 +1,5 @@
 import {
+  ALERT_RULE_TRENDS,
   encodeAlertRuleConditionBounds,
   evaluateAlertRule,
   inferAlertRuleCondition,
@@ -147,6 +148,53 @@ describe('alert-rule validation', () => {
         evaluatedAtMs,
       ),
     ).toEqual({trigger: true, reason: 'outside-range'});
+  });
+
+  it.each([
+    ['single-down', 69, ['single-down', 'double-down']],
+    ['forty-five-down', 69, ['forty-five-down', 'single-down', 'double-down']],
+    ['double-down', 69, ['double-down']],
+    ['forty-five-up', 181, ['forty-five-up', 'single-up', 'double-up']],
+    ['single-up', 181, ['single-up', 'double-up']],
+  ] as const)(
+    'matches %s at least that steep in the same direction',
+    (trend, valueMgDl, expected) => {
+      const rule = {...validRule, trend, id: 'rule-1', triggeredAtMs: []};
+      const at = new Date(2026, 0, 1, 23).getTime();
+      const matched = ALERT_RULE_TRENDS.filter(
+        observed =>
+          evaluateAlertRule(rule, {valueMgDl, trend: observed}, at).trigger,
+      );
+      expect([...matched].sort()).toEqual([...expected].sort());
+      // Flat and unavailable readings carry no directional trend.
+      expect(evaluateAlertRule(rule, {valueMgDl}, at).trigger).toBe(false);
+    },
+  );
+
+  it('lets a low that becomes urgent break the cooldown once', () => {
+    const at = new Date(2026, 0, 1, 23).getTime();
+    const decide = (
+      valueMgDl: number,
+      lastTriggeredValueMgDl?: number,
+      bounds: {lowerBoundMgDl?: number; upperBoundMgDl?: number} = {},
+    ) =>
+      evaluateAlertRule(
+        {...validRule, ...bounds, id: 'rule-1', triggeredAtMs: [at - 60_000]},
+        {valueMgDl},
+        at,
+        {
+          cooldownMs: 20 * 60_000,
+          ...(lastTriggeredValueMgDl === undefined
+            ? {}
+            : {lastTriggeredValueMgDl}),
+        },
+      ).trigger;
+    expect(decide(53, 68)).toBe(true);
+    expect(decide(53, 54)).toBe(true);
+    expect(decide(54, 68)).toBe(false);
+    expect(decide(45, 53)).toBe(false);
+    expect(decide(53)).toBe(false);
+    expect(decide(50, 60, {lowerBoundMgDl: 1, upperBoundMgDl: 40})).toBe(false);
   });
 
   it('encodes a strict below-only rule without changing the persisted shape', () => {

@@ -555,6 +555,7 @@ export const useBrowserAiAnalystRuntime = (input: {
       input.evidenceProvider?.assertCurrentSource?.();
       return answer;
     },
+    ...(input.evidenceProvider?.loadPatternGlucose ? {loadPatternGlucose: input.evidenceProvider.loadPatternGlucose} : {}),
     loadLegacyHistory: readHistory,
     loadEvidence: async (recommendationStart, signal) => {
       if (!input.evidenceProvider) {

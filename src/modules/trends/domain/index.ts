@@ -5,3 +5,5 @@ export * from './overview';
 export * from './sampleSet';
 export * from './therapyContext';
 export * from './buildTherapyContext';
+export * from './recurringPatterns';
+export * from './overnightPatterns';

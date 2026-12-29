@@ -46,6 +46,22 @@ const readings = (startMs: number, endMs: number) => {
       (scenario !== 'partial' || new Date(p.timestampMs).getHours() < 2),
   );
 };
+/** Two weeks with calmer recent nights and higher recent afternoons. */
+const reviewReadings = (startMs: number, endMs: number) => {
+  const recent = new Date(2026, 8, 1).getTime();
+  return readings(startMs, endMs).map(sample => {
+    const at = new Date(sample.timestampMs);
+    const hour = at.getHours();
+    const value = 118 + 24 * Math.sin(sample.timestampMs / 5_400_000);
+    const night = sample.timestampMs < recent && at.getDate() % 2 && hour === 2;
+    const afternoon =
+      sample.timestampMs >= recent && at.getDate() !== 2 && hour > 12 && hour < 17;
+    return {
+      ...sample,
+      valueMgDl: Math.round(night ? 61 : afternoon ? value + 78 : value),
+    };
+  });
+};
 const sources: HomeDataSources = {
   dailyOverview: {
     loadDailyOverview: async period => ({
@@ -110,7 +126,10 @@ const sources: HomeDataSources = {
       ),
   },
   trends: {
-    loadGlucoseSamples: async period => readings(period.startMs, period.endMs),
+    loadGlucoseSamples: async period =>
+      scenario === 'review'
+        ? reviewReadings(period.startMs, period.endMs)
+        : readings(period.startMs, period.endMs),
   },
 };
 function initial(): StoredHomePreferences {
@@ -160,6 +179,7 @@ function Preview() {
         onOpenWidget={(id, dayStartMs) =>
           setOpened(dayStartMs === undefined ? id : `${id}:${dayStartMs}`)
         }
+        onAskChat={question => setOpened(`chat: ${question}`)}
         modules={<Text testID="home-preview-tools">כל הכלים · All tools</Text>}
       />
       {opened ? <Text testID="home-preview-opened">{opened}</Text> : null}

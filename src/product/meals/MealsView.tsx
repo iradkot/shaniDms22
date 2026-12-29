@@ -149,7 +149,6 @@ export const MealsView = ({
   const rtl = locale === 'he';
   const {
     controls,
-    page,
     visible: visibleMeals,
     formatter,
     selectedId,
@@ -160,9 +159,11 @@ export const MealsView = ({
     notice,
     setNotice,
   } = useJournalList(workspace, locale, focusedMealId, formatTime);
+  // The whole Journal, not just the visible page: older meals still compare.
+  const allMeals = workspace.getListSnapshot().items;
   const comparableMeals = useMemo<readonly ComparableMealFacts[]>(
     () =>
-      page.items
+      allMeals
         .filter(meal => meal.lifecycle.kind === 'active')
         .map(meal => ({
           id: meal.id,
@@ -173,7 +174,7 @@ export const MealsView = ({
             ? {}
             : {carbohydratesGrams: meal.mealCarbohydrates.grams}),
         })),
-    [page.items],
+    [allMeals],
   );
   const cards = useMemo(
     () => selectMealCards(visibleMeals, locale, formatter),
@@ -404,6 +405,7 @@ export const MealsView = ({
           formatTime={formatter}
           locale={locale}
           meal={selected}
+          now={now}
           onClose={() => setSelectedId(undefined)}
           workspace={workspace}
           {...(imagesRuntime === undefined ? {} : {imagesRuntime})}

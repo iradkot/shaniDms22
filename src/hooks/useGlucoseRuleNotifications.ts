@@ -1,5 +1,6 @@
 import {glucoseDirection} from '../utils/glucose/direction';
 import {useEffect, useRef} from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import notifee, {AndroidImportance} from '@notifee/react-native';
 
 import {
@@ -9,6 +10,8 @@ import {
 import {isRuleSnoozed} from 'app/services/notifications/snoozeStore';
 import type {NotificationStoreScope} from 'app/services/notifications/localNotificationsStore';
 import {evaluateAlertRule} from 'app/modules/alerts';
+import {withLocalAccountWrite} from 'app/modules/privacy/localAccountCleanup';
+import {isRecord} from 'app/modules/shared/values';
 import type {AlertRule} from 'app/modules/alerts';
 import type {AlertDeliveryMode} from 'app/modules/alerts';
 import {
@@ -19,6 +22,68 @@ import {
 const RULE_COOLDOWN_MS = 20 * 60 * 1000;
 const MAX_ALERT_SAMPLE_AGE_MS = 10 * 60 * 1000;
 const MAX_ALERT_SAMPLE_FUTURE_SKEW_MS = 2 * 60 * 1000;
+
+type LastAlertValue = {readonly atMs: number; readonly valueMgDl: number};
+
+const lastValuesKey = (scope: NotificationStoreScope): string =>
+  `notifications:last-values:v1:${scope.scopeId}`;
+
+/** Glucose at each rule's latest alert, so a deepening low can alert again. */
+const readLastAlertValues = async (
+  scope: NotificationStoreScope,
+): Promise<Record<string, LastAlertValue>> => {
+  const values: Record<string, LastAlertValue> = {};
+  try {
+    const raw = await AsyncStorage.getItem(lastValuesKey(scope));
+    const stored: unknown = raw === null ? undefined : JSON.parse(raw);
+    if (
+      isRecord(stored) &&
+      stored.ownerProductUserId === scope.ownerProductUserId &&
+      isRecord(stored.values)
+    ) {
+      for (const [ruleId, value] of Object.entries(stored.values)) {
+        if (
+          isRecord(value) &&
+          typeof value.atMs === 'number' &&
+          typeof value.valueMgDl === 'number'
+        ) {
+          values[ruleId] = {atMs: value.atMs, valueMgDl: value.valueMgDl};
+        }
+      }
+    }
+  } catch {
+    // Without earlier values the ordinary cooldown applies.
+  }
+  return values;
+};
+
+const saveLastAlertValue = async (
+  scope: NotificationStoreScope,
+  ruleId: string,
+  value: LastAlertValue,
+): Promise<void> => {
+  const {ownerProductUserId} = scope;
+  if (ownerProductUserId === undefined) {
+    return; // Account deletion finds this record only by its owner.
+  }
+  try {
+    const recent = Object.entries(await readLastAlertValues(scope)).filter(
+      ([, entry]) => value.atMs - entry.atMs < RULE_COOLDOWN_MS,
+    );
+    const values = {...Object.fromEntries(recent), [ruleId]: value};
+    await withLocalAccountWrite(AsyncStorage, ownerProductUserId, () =>
+      AsyncStorage.setItem(
+        lastValuesKey(scope),
+        JSON.stringify({ownerProductUserId, values}),
+      ),
+    );
+  } catch (error) {
+    console.warn(
+      'useGlucoseRuleNotifications: alert value was not retained',
+      error,
+    );
+  }
+};
 
 type GlucoseNotificationSample = {
   readonly sgv: number;
@@ -164,6 +229,7 @@ export function useGlucoseRuleNotifications(
         return;
       }
 
+      const lastValues = await readLastAlertValues(scope);
       for (const storedRule of rules) {
         if (!active) {
           return;
@@ -183,6 +249,10 @@ export function useGlucoseRuleNotifications(
         }
         const directionInfo = glucoseDirection(sample.direction);
         const observationTrend = directionInfo?.alert;
+        const lastValue = lastValues[ruleId];
+        const lastValueIsCurrent =
+          lastValue !== undefined &&
+          lastValue.atMs === rule.triggeredAtMs[rule.triggeredAtMs.length - 1];
         const decision = evaluateAlertRule(
           rule,
           {
@@ -192,7 +262,12 @@ export function useGlucoseRuleNotifications(
               : {trend: observationTrend}),
           },
           nowMs,
-          {cooldownMs: RULE_COOLDOWN_MS},
+          {
+            cooldownMs: RULE_COOLDOWN_MS,
+            ...(lastValueIsCurrent
+              ? {lastTriggeredValueMgDl: lastValue.valueMgDl}
+              : {}),
+          },
         );
         if (!decision.trigger) {
           continue;
@@ -285,6 +360,10 @@ export function useGlucoseRuleNotifications(
           return;
         }
         await markNotificationRuleCalled(ruleId, nowMs, scope);
+        await saveLastAlertValue(scope, ruleId, {
+          atMs: nowMs,
+          valueMgDl: sample.sgv,
+        });
       }
       completed = true;
     };

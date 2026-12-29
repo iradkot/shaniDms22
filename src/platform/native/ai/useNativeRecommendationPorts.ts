@@ -5,7 +5,9 @@ import {glucoseRangeThresholds} from '../../../modules/settings';
 import {useGlucoseSettings} from '../../../contexts/GlucoseSettingsContext';
 import {createNativeChatSearch} from './nativeChatSearch';
 import {createNativeChatInsights} from './nativeChatInsights';
-import {createNativeChatData} from './nativeChatData';
+import {assertChatWorkspace, createNativeChatData} from './nativeChatData';
+import {fetchBgDataForDateRangeWithMetadata} from '../../../api/apiRequests';
+import {readPatternSamples} from '../../../modules/personalPatterns';
 import {createNativeChatEndpointReader} from './nativeChatEndpointReader';
 import {
   getNightscoutConfigurationRevision,
@@ -74,6 +76,30 @@ export function useNativeRecommendationPorts(
         }
       : {},
     ...(workspace === null ? {} : {accountScope: workspace}),
+    ...(workspace === null
+      ? {}
+      : {
+          loadPatternGlucose: async (signal: AbortSignal) => {
+            const assertActive = () => {
+              assertCurrentSource();
+              assertChatWorkspace(workspace);
+            };
+            assertActive();
+            const samples = await readPatternSamples({
+              read: (start, end) =>
+                fetchBgDataForDateRangeWithMetadata(
+                  new Date(start),
+                  new Date(end),
+                ),
+              signal,
+            });
+            assertActive();
+            return {
+              samples,
+              thresholds: glucoseRangeThresholds(glucoseSettings),
+            };
+          },
+        }),
     chat: (messages, signal, call) =>
       withChatModel(
         settings.openAiModel,

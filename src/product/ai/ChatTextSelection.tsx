@@ -12,10 +12,9 @@ import {
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import type {AiConversationMessage, AiLocale} from '../../modules/ai';
-import {
-  RecommendationButton,
-  recommendationColors as colors,
-} from './RecommendationControls';
+import {plainAnswer} from './chatAnswerBlocks';
+import {chatStyles} from './ChatTheme';
+import {RecommendationButton} from './RecommendationControls';
 import {copyChatText} from './chatClipboard';
 
 const COPY = {
@@ -39,17 +38,6 @@ const COPY = {
   },
 };
 
-// Use the same runs for rich answers and their plain selection surface.
-export const answerRuns = (content: string) =>
-  content
-    .replace(/^#{1,6} +(.+)$/gm, '**$1**')
-    .replace(/^[*-] +/gm, '• ')
-    .split(/(\*\*[^*\n]+\*\*)/g)
-    .map((part, index) => ({
-      text: index % 2 ? part.slice(2, -2) : part,
-      bold: index % 2 === 1,
-    }));
-
 interface SelectionProps {
   locale: AiLocale;
   message: AiConversationMessage;
@@ -65,6 +53,7 @@ export function ChatTextSelection({
   index,
   formatted = false,
 }: SelectionProps) {
+  const {s, colors} = useStyles();
   const [open, setOpen] = useState(false);
   const title = COPY[locale][message.role];
   return (
@@ -84,13 +73,7 @@ export function ChatTextSelection({
         <SelectionDialog
           locale={locale}
           title={title}
-          content={
-            !formatted
-              ? message.content
-              : answerRuns(message.content)
-                  .map(run => run.text)
-                  .join('')
-          }
+          content={formatted ? plainAnswer(message.content) : message.content}
           close={() => setOpen(false)}
         />
       ) : null}
@@ -109,6 +92,7 @@ function SelectionDialog({
   content: string;
   close: () => void;
 }) {
+  const {s, colors} = useStyles();
   // A textarea uses LF offsets. Always slice the string shown in the field.
   const text = content.replace(/\r\n?/g, '\n');
   const [selected, setSelected] = useState('');
@@ -194,39 +178,51 @@ function SelectionDialog({
   );
 }
 
-const s = StyleSheet.create({
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  reverse: {flexDirection: 'row-reverse'},
-  icon: {width: 44, height: 44, alignItems: 'center', justifyContent: 'center'},
-  pressed: {opacity: 0.55},
-  overlay: {flex: 1, backgroundColor: 'rgba(7,32,29,0.4)'},
-  center: {flex: 1, alignItems: 'center', justifyContent: 'center', margin: 16},
-  panel: {
-    backgroundColor: '#FFFFFF',
-    width: '100%',
-    maxWidth: 600,
-    maxHeight: '94%',
-    padding: 16,
-    borderRadius: 22,
-    gap: 10,
-  },
-  header: {flexDirection: 'row', alignItems: 'center', marginVertical: -5},
-  title: {fontWeight: '700', fontSize: 18, color: colors.ink, flex: 1},
-  hint: {fontSize: 14, lineHeight: 19, color: colors.muted},
-  field: {
-    fontSize: 17,
-    lineHeight: 26,
-    color: colors.ink,
-    flexShrink: 1,
-    minHeight: 76,
-    backgroundColor: colors.page,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 12,
-    padding: 12,
-    textAlignVertical: 'top',
-    ...(Platform.OS === 'web'
-      ? {fieldSizing: 'content', userSelect: 'text'}
-      : {}),
-  },
-});
+const useStyles = chatStyles(colors =>
+  StyleSheet.create({
+    rtl: {textAlign: 'right', writingDirection: 'rtl'},
+    reverse: {flexDirection: 'row-reverse'},
+    icon: {
+      width: 44,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    pressed: {opacity: 0.55},
+    overlay: {flex: 1, backgroundColor: colors.overlay},
+    center: {
+      flex: 1,
+      alignItems: 'center',
+      justifyContent: 'center',
+      margin: 16,
+    },
+    panel: {
+      backgroundColor: colors.surface,
+      width: '100%',
+      maxWidth: 600,
+      maxHeight: '94%',
+      padding: 16,
+      borderRadius: 22,
+      gap: 10,
+    },
+    header: {flexDirection: 'row', alignItems: 'center', marginVertical: -5},
+    title: {fontWeight: '700', fontSize: 18, color: colors.ink, flex: 1},
+    hint: {fontSize: 14, lineHeight: 19, color: colors.muted},
+    field: {
+      fontSize: 17,
+      lineHeight: 26,
+      color: colors.ink,
+      flexShrink: 1,
+      minHeight: 76,
+      backgroundColor: colors.page,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 12,
+      padding: 12,
+      textAlignVertical: 'top',
+      ...(Platform.OS === 'web'
+        ? {fieldSizing: 'content', userSelect: 'text'}
+        : {}),
+    },
+  }),
+);

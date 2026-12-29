@@ -49,6 +49,40 @@ describe('EventOutcomeCard', () => {
     expect(source.loadDayGraph).toHaveBeenCalledTimes(1);
   });
 
+  it('shows the lowest value and the start anchor for activities only', async () => {
+    const startedAtMs = 1_700_000_000_000;
+    const render = async (kind: 'meal' | 'activity') => {
+      let tree: TestRenderer.ReactTestRenderer;
+      await act(async () => {
+        tree = TestRenderer.create(
+          <EventOutcomeCard
+            dataSource={dataSource()}
+            locale="en"
+            subject={{
+              kind,
+              id: 'entry',
+              startedAtMs,
+              ...(kind === 'activity'
+                ? {endedAtMs: startedAtMs + 30 * minute}
+                : {}),
+            }}
+          />,
+        );
+      });
+      await flush();
+      return tree!.root
+        .findAllByType('Text' as never)
+        .map(node => String(node.props.children))
+        .join(' ');
+    };
+    const activity = await render('activity');
+    expect(activity).toContain('Lowest, up to 2 h after the end: 100 mg/dL');
+    expect(activity).toContain('2 hours after start: 110 mg/dL');
+    const meal = await render('meal');
+    expect(meal).not.toContain('Lowest');
+    expect(meal).toContain('At 2 hours: 110 mg/dL');
+  });
+
   it('loads disclosed comparable meals only on demand', async () => {
     const source = dataSource();
     const start = 1_700_000_000_000;

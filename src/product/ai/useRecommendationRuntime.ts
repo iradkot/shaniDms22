@@ -38,6 +38,10 @@ import {
 } from '../../services/personalChat/runPersonalChat';
 import {sanitizeChatEndpoints} from '../../services/personalChat/external';
 import {useMemoryNotes} from './useMemoryNotes';
+import {
+  usePersonalPatterns,
+  type LoadPatternGlucose,
+} from './usePersonalPatterns';
 import type {NoteVault} from '../../services/personalChat/noteStore';
 import {
   chatMemoryContext,
@@ -76,6 +80,8 @@ export interface RecommendationRuntimePorts {
   readonly chat: Chat;
   readonly chatTools?: ChatTools;
   readonly noteVault?: NoteVault;
+  /** Enables "My patterns". Readings are analysed on the device only. */
+  readonly loadPatternGlucose?: LoadPatternGlucose;
   readonly loadEvidence: (
     input: AiRecommendationStart,
     signal: AbortSignal,
@@ -198,6 +204,7 @@ export function useRecommendationRuntime(
   );
   const [memory, setMemory] = useState<RecommendationMemory>();
   const approvedNotes = useMemoryNotes(ports, !!memory?.enabled);
+  const patterns = usePersonalPatterns(ports, !!memory?.enabled);
   const [memoryBusy, setMemoryBusy] = useState(false);
   const [memoryError, setMemoryError] = useState<string>();
   const [surface, setSurface] = useState<AiAnalystSurface>();
@@ -451,6 +458,13 @@ export function useRecommendationRuntime(
       if (!current()) {
         return;
       }
+      const patternRecords =
+        isChat && patientMemory.enabled && patterns.available
+          ? await abortable(patterns.readRecords(), abort.signal)
+          : [];
+      if (!current()) {
+        return;
+      }
       const patientContext = isChat
         ? chatMemoryContext(
             patientMemory,
@@ -460,6 +474,8 @@ export function useRecommendationRuntime(
               .slice(-2)
               .map(m => m.content.slice(-500))
               .join(' ') ?? '',
+            Date.now(),
+            patternRecords,
           )
         : buildRecommendationPatientContext(patientMemory, start.locale);
       let suggestion: AiMemorySuggestion | undefined;
@@ -1278,6 +1294,7 @@ export function useRecommendationRuntime(
         }
       : undefined,
     dismissMemorySuggestion,
+    ...(patterns.available ? {personalPatterns: patterns.view} : {}),
     saveMemoryNote: async note => {
       ensureMemoryOwner();
       if (!memory?.enabled || controller.current) {
@@ -1317,6 +1334,9 @@ export function useRecommendationRuntime(
       dismissMemorySuggestion();
       cancel();
       await approvedNotes.clear();
+      if (patterns.available) {
+        await patterns.clear();
+      }
       if (
         scope.current !== ports.scopeId ||
         scopeEpoch.current !== selectionAtRender.epoch

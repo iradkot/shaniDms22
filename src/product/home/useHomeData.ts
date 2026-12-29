@@ -8,12 +8,14 @@ import {
   DEFAULT_DAILY_CGM_INTERVAL_MS,
   type TrendsRangeThresholds,
 } from '../../modules/trends';
+import type {WeeklyReview} from '../../modules/weeklyReview';
 import {
   buildHomeTodayData,
   buildHomeWeeklyGlucoseData,
   getHomeCompletedWeekPeriod,
   HOME_TODAY_REFRESH_MS,
   loadHomeWeeklyInsulinData,
+  loadHomeWeeklyReview,
   type HomeDataSources,
   type HomeLaneState,
   type HomeTodayData,
@@ -130,6 +132,7 @@ export interface HomeDataState {
   readonly today: HomeLaneState<HomeTodayData>;
   readonly insulinComparison: HomeLaneState<DailyInsulinComparisonPresentation>;
   readonly weeklyGlucose: HomeLaneState<HomeWeeklyGlucoseData>;
+  readonly weeklyReview: HomeLaneState<WeeklyReview>;
   readonly weeklyInsulin: HomeLaneState<HomeWeeklyInsulinData>;
 }
 
@@ -282,6 +285,27 @@ export const useHomeData = (input: UseHomeDataInput): HomeDataState => {
     refreshSequence,
     load: loadWeeklyGlucose,
   });
+  const weekData =
+    weeklyGlucose.kind === 'ready' ? weeklyGlucose.data : undefined;
+  const loadWeeklyReview = useCallback(async (): Promise<WeeklyReview> => {
+    if (!trends || !weekData) {
+      throw new Error('The weekly glucose data is unavailable.');
+    }
+    return loadHomeWeeklyReview(trends, weekData, thresholds);
+  }, [trends, weekData, thresholds]);
+  // The chart paints first. A refreshed week reloads its comparison through
+  // the new data object, so this lane needs no refresh clock of its own.
+  const reviewLane = useHomeLane({
+    enabled: weeklyGlucoseEnabled && weekData !== undefined,
+    source: trends,
+    scopeKey,
+    rangeKey: glucoseRangeKey,
+    requestKey: String(dayStartMs),
+    refreshSequence: 0,
+    load: loadWeeklyReview,
+  });
+  const weeklyReview: HomeLaneState<WeeklyReview> =
+    weeklyGlucose.kind === 'ready' ? reviewLane : weeklyGlucose;
   const weeklyInsulin = useHomeLane({
     enabled: weeklyInsulinEnabled,
     source: dailyOverview,
@@ -291,5 +315,11 @@ export const useHomeData = (input: UseHomeDataInput): HomeDataState => {
     refreshSequence,
     load: loadWeeklyInsulin,
   });
-  return {today, insulinComparison, weeklyGlucose, weeklyInsulin};
+  return {
+    today,
+    insulinComparison,
+    weeklyGlucose,
+    weeklyReview,
+    weeklyInsulin,
+  };
 };

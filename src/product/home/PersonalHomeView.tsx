@@ -11,6 +11,7 @@ import {
 import {useRefreshingNow} from '../time/useRefreshingNow';
 import {HomeWidget, HOME_WIDGET_COLORS, HOME_WIDGET_ICONS} from './HomeWidgets';
 import {HOME_COPY} from './homeCopy';
+import {WeeklyReviewCard} from '../weeklyReview';
 import {
   HOME_SECTIONS,
   reorderHomeSections,
@@ -32,6 +33,8 @@ export interface PersonalHomeViewProps {
   readonly thresholds: TrendsRangeThresholds;
   readonly onSave?: (value: StoredHomePreferences) => Promise<void>;
   readonly onOpenWidget: (id: HomeSectionId, dayStartMs?: number) => void;
+  /** Opens chat with an editable question. Nothing is sent automatically. */
+  readonly onAskChat?: (question: string) => void;
   readonly modules: React.ReactNode;
   readonly chatReady?: boolean;
   readonly now?: () => number;
@@ -58,6 +61,7 @@ function HomeSession({
   thresholds,
   onSave,
   onOpenWidget,
+  onAskChat,
   modules,
   chatReady = false,
   now,
@@ -424,13 +428,26 @@ function HomeSession({
               <View
                 key={id}
                 style={[s.widgetSlot, width >= 760 && s.wideWidget]}>
+                {id === 'weekly-glucose' &&
+                data.weeklyReview.kind === 'ready' ? (
+                  <WeeklyReviewCard
+                    locale={locale}
+                    review={data.weeklyReview.data}
+                    {...(draft === null
+                      ? {onAskChat, onOpenChat: () => onOpenWidget('chat')}
+                      : {})}
+                  />
+                ) : null}
                 <HomeWidget
                   id={id}
                   locale={locale}
                   nowMs={nowMs}
                   preferences={preferences}
                   dailyPreferences={dailyPreferences}
-                  {...data}
+                  today={data.today}
+                  insulinComparison={data.insulinComparison}
+                  weeklyGlucose={data.weeklyGlucose}
+                  weeklyInsulin={data.weeklyInsulin}
                   chatReady={chatReady}
                   onOpen={onOpenWidget}
                   preview={draft !== null}
@@ -504,7 +521,7 @@ const s = StyleSheet.create({
     gap: 14,
     alignItems: 'flex-start',
   },
-  widgetSlot: {width: '100%', minWidth: 0},
+  widgetSlot: {width: '100%', minWidth: 0, gap: 14},
   wideWidget: {width: '48.5%'},
   editor: {
     backgroundColor: '#FFFFFF',

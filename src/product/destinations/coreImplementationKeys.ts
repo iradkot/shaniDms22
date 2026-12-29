@@ -16,6 +16,7 @@ export const CORE_IMPLEMENTATION_KEYS = {
   hypoInvestigation: 'HypoInvestigation',
   similarEvents: 'SimilarEvents',
   loopChangesImpact: 'LoopChangesImpact',
+  clinicReport: 'ClinicReport',
   aiAnalyst: 'AiAnalyst',
   aiGeneralChat: 'AiGeneralChat',
   aiHypoSpecialist: 'AiHypoSpecialist',

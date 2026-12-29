@@ -12,6 +12,7 @@ import {AlertRulesView, UpdateCenterView} from '../alerts';
 import type {AlertsModuleRuntime} from '../alerts';
 import {SimilarEventsModuleView} from '../similarEvents';
 import type {SimilarEventsModuleRuntime} from '../similarEvents';
+import {ClinicReportView} from '../clinicReport';
 import {LoopChangesModuleView} from '../loopChanges';
 import type {LoopChangesModuleRuntime} from '../loopChanges';
 import {SettingsModuleView} from '../settings';
@@ -631,6 +632,20 @@ const coreProductImplementationRegistrations = [
                 {kind: 'loop-change', changeId: request.changeId},
               ),
           }}
+        />
+      ) : undefined,
+  },
+  {
+    implementationKey: CORE_IMPLEMENTATION_KEYS.clinicReport,
+    render: host =>
+      host.trendsRuntime ? (
+        <ClinicReportView
+          appThresholds={host.trendsRuntime.thresholds}
+          dataSource={host.trendsRuntime.dataSource}
+          locale={host.locale}
+          {...(host.loopChangesRuntime === undefined
+            ? {}
+            : {settingsChanges: host.loopChangesRuntime.dataSource})}
         />
       ) : undefined,
   },

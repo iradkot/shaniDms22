@@ -78,6 +78,7 @@ const DESTINATION_ICONS_BY_KEY: Readonly<
   hypoInvestigation: 'search',
   similarEvents: 'content-copy',
   loopChangesImpact: 'tune',
+  clinicReport: 'assignment',
   aiAnalyst: 'auto-awesome',
   aiGeneralChat: 'chat',
   aiHypoSpecialist: 'medical-services',

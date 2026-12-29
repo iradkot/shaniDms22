@@ -63,6 +63,59 @@ class GlucoseAlertRulesTest {
     assertEquals(NativeAlertDecision.INVALID_OBSERVATION, decide(rule(), 0))
   }
 
+  @Test fun `a trend rule also fires for faster changes in the same direction`() {
+    val falling = rule(trend = "single-down")
+    assertEquals(NativeAlertDecision.TRIGGER, decide(falling, 60, trend = "double-down"))
+    listOf("forty-five-down", "single-up", "double-up", null).forEach {
+      assertEquals(NativeAlertDecision.TREND_MISMATCH, decide(falling, 60, trend = it))
+    }
+    val rising = rule(lower = 1, upper = 180, trend = "forty-five-up")
+    listOf("forty-five-up", "single-up", "double-up").forEach {
+      assertEquals(NativeAlertDecision.TRIGGER, decide(rising, 200, trend = it))
+    }
+    assertEquals(NativeAlertDecision.TREND_MISMATCH, decide(rising, 200, trend = "double-down"))
+  }
+
+  @Test fun `a low that becomes urgent alerts once more during the cooldown`() {
+    fun step(state: NativeAlertState, sgv: Int, minute: Int): NativeAlertPlan {
+      val at = nowMs + minute * 60_000L
+      return planNativeAlerts(configuration(rule()), source, state, NativeAlertSample(sgv, at, null), at, 600)!!
+    }
+    val first = step(NativeAlertState(), 68, 0)
+    val notUrgent = step(first.nextState, 54, 5)
+    assertTrue(notUrgent.triggered.isEmpty())
+    val restored = parseNativeAlertState(nativeAlertStateToJson(notUrgent.nextState))
+    val urgent = step(restored, 53, 10)
+    assertEquals(1, urgent.triggered.size)
+    val again = step(step(urgent.nextState, 60, 15).nextState, 45, 20)
+    assertTrue(again.triggered.isEmpty())
+  }
+
+  @Test fun `urgent low needs a known earlier value and a low rule`() {
+    fun during(rule: NativeAlertRule, value: Int, earlier: Int?) =
+      evaluateNativeAlertRule(rule, value, null, nowMs, 600, NativeAlertTiming.COOLDOWN_MS, nowMs - 60_000L, earlier)
+    assertEquals(NativeAlertDecision.TRIGGER, during(rule(), 53, 54))
+    assertEquals(NativeAlertDecision.COOLDOWN, during(rule(), 53, 53))
+    assertEquals(NativeAlertDecision.COOLDOWN, during(rule(), 53, null))
+    assertEquals(NativeAlertDecision.COOLDOWN, during(rule(lower = 1, upper = 40), 50, 60))
+  }
+
+  @Test fun `one predicted crossing is ignored unless the next point agrees`() {
+    val config = configuration().copy(
+      forecastRules = listOf(forecastRule(minutes = 15, lower = 70, upper = 180)),
+    )
+    fun plan(forecast: WidgetForecastSeries) =
+      planNativeAlerts(config, source, NativeAlertState(), null, nowMs, 600, forecast)
+    assertNull(plan(loopForecast(100.0, 65.0, 100.0, 100.0)))
+    assertNull(plan(loopForecast(100.0, 65.0, 190.0, 100.0)))
+    assertEquals(65.0, plan(loopForecast(100.0, 65.0, 64.0, 100.0))!!.forecastTriggers.single().point.rawSgv, 0.0)
+    // The confirming point may fall just after the chosen horizon.
+    assertEquals(65.0, plan(loopForecast(100.0, 90.0, 65.0, 60.0))!!.forecastTriggers.single().point.rawSgv, 0.0)
+    assertNull(plan(loopForecast(100.0, 90.0, 80.0, 60.0, 55.0)))
+    // A prediction with a single point in the horizon has nothing to confirm it.
+    assertNotNull(plan(loopForecast(65.0)))
+  }
+
   @Test fun `widget arrows alert trends and notification symbols agree on each Nightscout reading`() {
     val directions = listOf("DoubleDown", "SingleDown", "FortyFiveDown", "Flat", "FortyFiveUp", "SingleUp", "DoubleUp")
     val arrows = listOf("⇊", "↓", "↘", "→", "↗", "↑", "⇈")
@@ -136,7 +189,7 @@ class GlucoseAlertRulesTest {
     val five = forecastRule()
     val ten = forecastRule(id = "forecast_rule_ten", minutes = 10)
     val config = configuration().copy(forecastRules = listOf(five, ten))
-    val forecast = loopForecast(70.0, 69.8)
+    val forecast = loopForecast(70.0, 69.8, 69.5)
 
     val low = NativeAlertSample(65, nowMs - 60_000L, "DoubleDown")
     val withoutForecast = planNativeAlerts(config, source, NativeAlertState(), low, nowMs, 600)!!
@@ -162,7 +215,7 @@ class GlucoseAlertRulesTest {
     val shorterRange = range.copy(rule = range.rule.copy(id = "forecast_rule_short_range"), minutes = 10)
     val config = configuration().copy(forecastRules = listOf(low, high, range, shorterRange))
     val fallingReading = NativeAlertSample(65, nowMs, "DoubleDown")
-    val forecast = loopForecast(79.9, 180.1, 220.1)
+    val forecast = loopForecast(79.9, 180.1, 220.1, 221.0)
 
     val plan = planNativeAlerts(config, source, NativeAlertState(), fallingReading, nowMs, 600, forecast)!!
     assertTrue(plan.triggered.isEmpty())
@@ -179,7 +232,7 @@ class GlucoseAlertRulesTest {
     )
     assertNull(planNativeAlerts(config, source, NativeAlertState(), null, nowMs, 600, forecastWithPastPoints))
 
-    val forecast = loopForecast(100.0, 69.9)
+    val forecast = loopForecast(100.0, 69.9, 69.0)
     val plan = planNativeAlerts(config, source, NativeAlertState(), null, nowMs, 600, forecast)!!
     assertEquals(69.9, plan.forecastTriggers.single().point.rawSgv, 0.0)
   }
@@ -353,7 +406,7 @@ class GlucoseAlertRulesTest {
   }
 
   @Test fun `state survives a round trip`() {
-    val state = NativeAlertState("workspace_alpha|$source", nowMs, mapOf("low" to nowMs), mapOf("high" to nowMs + 1))
+    val state = NativeAlertState("workspace_alpha|$source", nowMs, mapOf("low" to nowMs), mapOf("high" to nowMs + 1), mapOf("low" to 62))
     assertEquals(state, parseNativeAlertState(nativeAlertStateToJson(state)))
     assertEquals(NativeAlertState(), parseNativeAlertState("{broken"))
   }

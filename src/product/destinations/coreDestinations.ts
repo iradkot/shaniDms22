@@ -50,6 +50,7 @@ export const CORE_DESTINATION_IDS = {
   hypoInvestigation: destinationId('core.hypo-investigation'),
   similarEvents: destinationId('core.similar-events'),
   loopChangesImpact: destinationId('core.loop-changes-impact'),
+  clinicReport: destinationId('core.clinic-report'),
   aiAnalyst: destinationId('core.ai-analyst'),
   aiGeneralChat: destinationId('core.ai-general-chat'),
   aiHypoSpecialist: destinationId('core.ai-hypo-specialist'),
@@ -291,6 +292,27 @@ export const CORE_DESTINATIONS = [
     availability: UNIVERSAL_PLATFORMS,
   },
   {
+    id: CORE_DESTINATION_IDS.clinicReport,
+    kind: 'module',
+    ownerModuleId: CORE_DESTINATION_IDS.clinicReport,
+    implementationKey: CORE_IMPLEMENTATION_KEYS.clinicReport,
+    group: 'understand',
+    order: 50,
+    copy: {
+      en: {
+        title: 'Clinic visit summary',
+        description:
+          'Glucose data, patterns, and questions to bring to a visit.',
+      },
+      he: {
+        title: 'סיכום לביקור במרפאה',
+        description: 'נתוני סוכר, דפוסים ושאלות להביא לביקור.',
+      },
+    },
+    targetPolicy: STANDARD_TARGETS,
+    availability: UNIVERSAL_PLATFORMS,
+  },
+  {
     id: CORE_DESTINATION_IDS.aiAnalyst,
     kind: 'module',
     ownerModuleId: CORE_DESTINATION_IDS.aiAnalyst,
@@ -300,7 +322,8 @@ export const CORE_DESTINATIONS = [
     copy: {
       en: {
         title: 'AI chat',
-        description: 'Ask about your glucose, meals and insulin history in your own words.',
+        description:
+          'Ask about your glucose, meals and insulin history in your own words.',
       },
       he: {
         title: 'צ׳אט AI',

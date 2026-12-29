@@ -16,10 +16,15 @@ import {
   getReleaseSafetyPolicy,
   pilotAiNotice,
 } from '../../modules/releaseSafety/policy';
+import {RecommendationButton} from './RecommendationControls';
+import {ChatSuggestions} from './ChatSuggestions';
 import {
-  RecommendationButton,
-  recommendationColors as colors,
-} from './RecommendationControls';
+  ChatLightTheme,
+  ChatThemeProvider,
+  chatStyles,
+  recommendationColors,
+  useChatColors,
+} from './ChatTheme';
 import {
   isLowQuestion,
   lowFollowUp,
@@ -76,6 +81,7 @@ const COPY = {
 };
 
 function ChatMark({compact}: {compact: boolean}) {
+  const colors = useChatColors();
   const id = `chat-${useId().replace(/[^a-z0-9]/gi, '')}`;
   return (
     <Svg
@@ -94,7 +100,7 @@ function ChatMark({compact}: {compact: boolean}) {
           <Stop offset="100%" stopColor="#07534E" />
         </LinearGradient>
       </Defs>
-      <Circle cx={44} cy={42} r={39} fill="#DDF3EA" />
+      <Circle cx={44} cy={42} r={39} fill={colors.bubble} />
       <Path
         fill={`url(#${id})`}
         d="M14 40C14 25 26 15 43 15s30 10 30 25-13 25-30 25c-3 0-6-.3-9-1l-11 6c-2 1-4 0-3-3l3-9c-6-4-9-10-9-18Z"
@@ -126,6 +132,7 @@ function Welcome({
   runtime,
   compact,
 }: ChatBodyProps & {compact: boolean}) {
+  const {s, colors} = useStyles();
   const copy = COPY[locale];
   const rtl = locale === 'he';
   const {availability, draft} = runtime.snapshot;
@@ -196,11 +203,14 @@ function Welcome({
 
 // These are editable replies to a single confirmation question. A tap never
 // calls the model, changes a note or overwrites text already being composed.
+// Without one, offer questions about the answer's chart instead. Only one row
+// of chips is shown, to keep a single thread.
 function ConfirmationReplies({
   locale,
   runtime,
   focus,
 }: ChatBodyProps & {focus(): void}) {
+  const {s} = useStyles();
   const {messages, draft, busy, error, patientMemory, memorySuggestion} =
     runtime.snapshot;
   const last = messages[messages.length - 1];
@@ -216,7 +226,7 @@ function ConfirmationReplies({
   }
   const content = last.content.replace(/\*\*/g, '').trim();
   if ((content.match(/\?/g)?.length ?? 0) !== 1) {
-    return null;
+    return <ChatSuggestions locale={locale} runtime={runtime} />;
   }
   const question =
     content
@@ -235,7 +245,7 @@ function ConfirmationReplies({
       question,
     );
   if (!awareness && !routine) {
-    return null;
+    return <ChatSuggestions locale={locale} runtime={runtime} />;
   }
   const labels = awareness
     ? lowFollowUp[locale].replies
@@ -271,6 +281,7 @@ function Composer({
   inputRef: React.RefObject<TextInput | null>;
   followUp: ReturnType<typeof useChatFollowUp>;
 }) {
+  const {s, colors} = useStyles();
   const copy = COPY[locale];
   const rtl = locale === 'he';
   const {draft, busy, availability} = runtime.snapshot;
@@ -351,7 +362,7 @@ function Composer({
               <Icon
                 name={busy ? 'stop' : 'arrow-up'}
                 size={24}
-                color={disabled ? colors.muted : '#FFFFFF'}
+                color={disabled ? colors.muted : colors.onTeal}
               />
             )}
           </Pressable>
@@ -368,6 +379,15 @@ function Composer({
 }
 
 export function PersonalChat(props: PersonalChatProps) {
+  return (
+    <ChatThemeProvider>
+      <ChatSurface {...props} />
+    </ChatThemeProvider>
+  );
+}
+
+function ChatSurface(props: PersonalChatProps) {
+  const {s, colors} = useStyles();
   const {locale, runtime} = props;
   const {snapshot} = runtime;
   const copy = COPY[locale];
@@ -385,282 +405,298 @@ export function PersonalChat(props: PersonalChatProps) {
   const followUp = useChatFollowUp(runtime, locale);
   return (
     <ChatKeyboardFrame>
-      <View style={s.column} testID="ai-personal-chat">
-        <PersonalChatHeader
-          key={snapshot.recommendationContextKey}
-          {...props}
-        />
-        <View style={s.grow}>
-          <ScrollView
-            ref={list}
-            testID="ai-chat-thread"
-            keyboardShouldPersistTaps="handled"
-            // RN Web treats every scroll as a drag, including viewport changes
-            // while editing a memory. Do not blur the active input on resize.
-            keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
-            style={s.grow}
-            contentContainerStyle={[s.thread, empty && s.empty]}
-            scrollEventThrottle={80}
-            onScroll={({
-              nativeEvent: {layoutMeasurement, contentOffset, contentSize},
-            }) => {
-              const away =
-                contentSize.height -
-                  contentOffset.y -
-                  layoutMeasurement.height >
-                96;
-              pinned.current = !away;
-              setShowJump(away);
-            }}
-            onLayout={event => {
-              setCompact(event.nativeEvent.layout.height < 370);
-              if (!empty && pinned.current) {
-                list.current?.scrollToEnd({animated: false});
-              }
-            }}
-            onContentSizeChange={(_, height) => {
-              const previous = lastHeight.current;
-              lastHeight.current = empty ? 0 : height;
-              if (empty) {
-                pinned.current = true;
-                setShowJump(false);
-              } else if (
-                last?.role === 'user' ||
-                snapshot.error ||
-                pinned.current
-              ) {
-                // Reveal the beginning of a long answer without skipping past it.
-                if (
-                  previous &&
-                  last?.role === 'assistant' &&
-                  height > previous
-                ) {
-                  list.current?.scrollTo({
-                    y: Math.max(0, previous - 84),
-                    animated: true,
-                  });
-                } else {
+      <View style={s.canvas}>
+        <View style={s.column} testID="ai-personal-chat">
+          {/* The header draws dark text and has no palette of its own yet. */}
+          <View style={s.header}>
+            <ChatLightTheme>
+              <PersonalChatHeader
+                key={snapshot.recommendationContextKey}
+                {...props}
+              />
+            </ChatLightTheme>
+          </View>
+          <View style={s.grow}>
+            <ScrollView
+              ref={list}
+              testID="ai-chat-thread"
+              keyboardShouldPersistTaps="handled"
+              // RN Web treats every scroll as a drag, including viewport changes
+              // while editing a memory. Do not blur the active input on resize.
+              keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
+              style={s.grow}
+              contentContainerStyle={[s.thread, empty && s.empty]}
+              scrollEventThrottle={80}
+              onScroll={({
+                nativeEvent: {layoutMeasurement, contentOffset, contentSize},
+              }) => {
+                const away =
+                  contentSize.height -
+                    contentOffset.y -
+                    layoutMeasurement.height >
+                  96;
+                pinned.current = !away;
+                setShowJump(away);
+              }}
+              onLayout={event => {
+                setCompact(event.nativeEvent.layout.height < 370);
+                if (!empty && pinned.current) {
                   list.current?.scrollToEnd({animated: false});
                 }
-              }
-            }}>
-            {empty ? (
-              <Welcome locale={locale} runtime={runtime} compact={compact} />
-            ) : null}
-            {ready
-              ? snapshot.messages.map((message, index) => (
-                  <PersonalChatMessage
-                    key={`${snapshot.recommendationContextKey}-${index}`}
-                    message={message}
-                    index={index}
-                    locale={locale}
-                    runtime={runtime}
-                  />
-                ))
-              : null}
-            {ready &&
-            !snapshot.busy &&
-            !snapshot.error &&
-            last?.role === 'assistant' ? (
-              <MemorySuggestion
-                key={snapshot.recommendationContextKey}
-                locale={locale}
-                runtime={runtime}
-              />
-            ) : null}
-            {followUp.form}
-            {ready ? (
-              <ConfirmationReplies
-                locale={locale}
-                runtime={runtime}
-                focus={() => inputRef.current?.focus()}
-              />
-            ) : null}
-            {ready && snapshot.busy ? (
-              <View
-                accessibilityLiveRegion="polite"
-                style={[s.status, rtl && s.reverse]}
-                testID="ai-chat-progress">
-                <ActivityIndicator color={colors.teal} size="small" />
-                <Text style={[s.progress, rtl && s.rtl]}>
-                  {snapshot.progress || copy.working}
-                </Text>
-              </View>
-            ) : null}
-            {ready && snapshot.error ? (
-              <View accessibilityLiveRegion="assertive" style={s.errorBox}>
-                <Text style={[s.error, rtl && s.rtl]}>{snapshot.error}</Text>
-                <RecommendationButton
-                  secondary
-                  label={copy.retry}
-                  onPress={() => run(runtime.retry())}
-                  testID="ai-retry"
+              }}
+              onContentSizeChange={(_, height) => {
+                const previous = lastHeight.current;
+                lastHeight.current = empty ? 0 : height;
+                if (empty) {
+                  pinned.current = true;
+                  setShowJump(false);
+                } else if (
+                  last?.role === 'user' ||
+                  snapshot.error ||
+                  pinned.current
+                ) {
+                  // Reveal the beginning of a long answer without skipping past it.
+                  if (
+                    previous &&
+                    last?.role === 'assistant' &&
+                    height > previous
+                  ) {
+                    list.current?.scrollTo({
+                      y: Math.max(0, previous - 84),
+                      animated: true,
+                    });
+                  } else {
+                    list.current?.scrollToEnd({animated: false});
+                  }
+                }
+              }}>
+              {empty ? (
+                <Welcome locale={locale} runtime={runtime} compact={compact} />
+              ) : null}
+              {ready
+                ? snapshot.messages.map((message, index) => (
+                    <PersonalChatMessage
+                      key={`${snapshot.recommendationContextKey}-${index}`}
+                      message={message}
+                      index={index}
+                      locale={locale}
+                      runtime={runtime}
+                    />
+                  ))
+                : null}
+              {ready &&
+              !snapshot.busy &&
+              !snapshot.error &&
+              last?.role === 'assistant' ? (
+                <MemorySuggestion
+                  key={snapshot.recommendationContextKey}
+                  locale={locale}
+                  runtime={runtime}
                 />
-              </View>
+              ) : null}
+              {followUp.form}
+              {ready ? (
+                <ConfirmationReplies
+                  locale={locale}
+                  runtime={runtime}
+                  focus={() => inputRef.current?.focus()}
+                />
+              ) : null}
+              {ready && snapshot.busy ? (
+                <View
+                  accessibilityLiveRegion="polite"
+                  style={[s.status, rtl && s.reverse]}
+                  testID="ai-chat-progress">
+                  <ActivityIndicator color={colors.teal} size="small" />
+                  <Text style={[s.progress, rtl && s.rtl]}>
+                    {snapshot.progress || copy.working}
+                  </Text>
+                </View>
+              ) : null}
+              {ready && snapshot.error ? (
+                <View accessibilityLiveRegion="assertive" style={s.errorBox}>
+                  <Text style={[s.error, rtl && s.rtl]}>{snapshot.error}</Text>
+                  <RecommendationButton
+                    secondary
+                    label={copy.retry}
+                    onPress={() => run(runtime.retry())}
+                    testID="ai-retry"
+                  />
+                </View>
+              ) : null}
+              {snapshot.memoryError ? (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[s.error, rtl && s.rtl]}>
+                  {snapshot.memoryError}
+                </Text>
+              ) : null}
+            </ScrollView>
+            {showJump && !empty ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={copy.latest}
+                testID="ai-chat-jump"
+                onPress={() => list.current?.scrollToEnd({animated: true})}
+                style={s.jump}>
+                <Icon name="arrow-down" size={22} color={colors.teal} />
+              </Pressable>
             ) : null}
-            {snapshot.memoryError ? (
-              <Text
-                accessibilityLiveRegion="polite"
-                style={[s.error, rtl && s.rtl]}>
-                {snapshot.memoryError}
-              </Text>
-            ) : null}
-          </ScrollView>
-          {showJump && !empty ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={copy.latest}
-              testID="ai-chat-jump"
-              onPress={() => list.current?.scrollToEnd({animated: true})}
-              style={s.jump}>
-              <Icon name="arrow-down" size={22} color={colors.teal} />
-            </Pressable>
-          ) : null}
+          </View>
+          <Composer
+            locale={locale}
+            runtime={runtime}
+            inputRef={inputRef}
+            followUp={followUp}
+          />
         </View>
-        <Composer
-          locale={locale}
-          runtime={runtime}
-          inputRef={inputRef}
-          followUp={followUp}
-        />
       </View>
     </ChatKeyboardFrame>
   );
 }
 
-const s = StyleSheet.create({
-  replies: {flexDirection: 'row', flexWrap: 'wrap', gap: 6},
-  reply: {
-    minHeight: 40,
-    paddingHorizontal: 10,
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 20,
-    backgroundColor: '#FFFFFF',
-  },
-  replyText: {fontSize: 14, color: colors.teal, fontWeight: '600'},
-  column: {flex: 1, width: '100%', maxWidth: 780, alignSelf: 'center'},
-  grow: {flex: 1},
-  reverse: {flexDirection: 'row-reverse'},
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  rtlCentered: {writingDirection: 'rtl'},
-  pressed: {opacity: 0.72},
-  dim: {opacity: 0.6},
-  thread: {paddingHorizontal: 18, paddingTop: 16, paddingBottom: 8, gap: 18},
-  empty: {flexGrow: 1, justifyContent: 'center', paddingVertical: 18},
-  welcome: {
-    alignSelf: 'center',
-    width: '100%',
-    maxWidth: 418,
-    alignItems: 'center',
-    gap: 10,
-  },
-  greeting: {
-    fontSize: 28,
-    lineHeight: 36,
-    color: colors.ink,
-    fontWeight: '700',
-    textAlign: 'center',
-    marginTop: 6,
-  },
-  intro: {
-    textAlign: 'center',
-    fontSize: 15,
-    lineHeight: 22,
-    color: colors.muted,
-    marginBottom: 14,
-  },
-  starter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-    width: '100%',
-    minHeight: 54,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-  },
-  starterText: {
-    flex: 1,
-    fontSize: 15,
-    fontWeight: '500',
-    lineHeight: 21,
-    color: colors.ink,
-  },
-  dock: {paddingHorizontal: 14, paddingVertical: 10, gap: 8},
-  composer: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    padding: 6,
-    gap: 4,
-    borderRadius: 28,
-    borderWidth: 1,
-    borderColor: '#B9D5CC',
-    backgroundColor: '#FFFFFF',
-  },
-  focused: {borderColor: colors.teal},
-  input: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 44,
-    maxHeight: 132,
-    paddingVertical: 11,
-    paddingHorizontal: 10,
-    color: colors.ink,
-    fontSize: 16,
-    lineHeight: 22,
-    textAlignVertical: 'center',
-    ...(Platform.OS === 'web'
-      ? {
-          fieldSizing: 'content',
-          outlineStyle: 'solid' as const,
-          outlineWidth: 0,
-        }
-      : {}),
-  },
-  send: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    minWidth: 44,
-    minHeight: 44,
-    borderRadius: 22,
-    backgroundColor: colors.teal,
-  },
-  sendAnswers: {maxWidth: '45%', paddingHorizontal: 12, paddingVertical: 6},
-  analyse: {fontSize: 14, fontWeight: '600', color: '#FFFFFF'},
-  dimText: {color: colors.muted},
-  disabled: {backgroundColor: colors.soft},
-  notice: {
-    color: colors.muted,
-    fontSize: 12,
-    lineHeight: 16,
-    textAlign: 'center',
-    paddingHorizontal: 3,
-  },
-  status: {flexDirection: 'row', gap: 10, alignItems: 'center', minHeight: 36},
-  progress: {flex: 1, color: colors.teal, fontSize: 14, lineHeight: 21},
-  errorBox: {
-    backgroundColor: '#FCF0E9',
-    padding: 16,
-    gap: 12,
-    borderRadius: 18,
-  },
-  error: {color: '#9F2D27', fontSize: 15, lineHeight: 22},
-  jump: {
-    alignSelf: 'center',
-    position: 'absolute',
-    bottom: 4,
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 22,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-});
+const useStyles = chatStyles(colors =>
+  StyleSheet.create({
+    replies: {flexDirection: 'row', flexWrap: 'wrap', gap: 6},
+    reply: {
+      minHeight: 40,
+      paddingHorizontal: 10,
+      justifyContent: 'center',
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 20,
+      backgroundColor: colors.surface,
+    },
+    replyText: {fontSize: 14, color: colors.teal, fontWeight: '600'},
+    canvas: {flex: 1, backgroundColor: colors.page},
+    column: {flex: 1, width: '100%', maxWidth: 780, alignSelf: 'center'},
+    header: {backgroundColor: recommendationColors.page},
+    grow: {flex: 1},
+    reverse: {flexDirection: 'row-reverse'},
+    rtl: {textAlign: 'right', writingDirection: 'rtl'},
+    rtlCentered: {writingDirection: 'rtl'},
+    pressed: {opacity: 0.72},
+    dim: {opacity: 0.6},
+    thread: {paddingHorizontal: 18, paddingTop: 16, paddingBottom: 8, gap: 18},
+    empty: {flexGrow: 1, justifyContent: 'center', paddingVertical: 18},
+    welcome: {
+      alignSelf: 'center',
+      width: '100%',
+      maxWidth: 418,
+      alignItems: 'center',
+      gap: 10,
+    },
+    greeting: {
+      fontSize: 28,
+      lineHeight: 36,
+      color: colors.ink,
+      fontWeight: '700',
+      textAlign: 'center',
+      marginTop: 6,
+    },
+    intro: {
+      textAlign: 'center',
+      fontSize: 15,
+      lineHeight: 22,
+      color: colors.muted,
+      marginBottom: 14,
+    },
+    starter: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 11,
+      width: '100%',
+      minHeight: 54,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      borderRadius: 18,
+    },
+    starterText: {
+      flex: 1,
+      fontSize: 15,
+      fontWeight: '500',
+      lineHeight: 21,
+      color: colors.ink,
+    },
+    dock: {paddingHorizontal: 14, paddingVertical: 10, gap: 8},
+    composer: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      padding: 6,
+      gap: 4,
+      borderRadius: 28,
+      borderWidth: 1,
+      borderColor: colors.control,
+      backgroundColor: colors.surface,
+    },
+    focused: {borderColor: colors.teal},
+    input: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: 44,
+      maxHeight: 132,
+      paddingVertical: 11,
+      paddingHorizontal: 10,
+      color: colors.ink,
+      fontSize: 16,
+      lineHeight: 22,
+      textAlignVertical: 'center',
+      ...(Platform.OS === 'web'
+        ? {
+            fieldSizing: 'content',
+            outlineStyle: 'solid' as const,
+            outlineWidth: 0,
+          }
+        : {}),
+    },
+    send: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      minWidth: 44,
+      minHeight: 44,
+      borderRadius: 22,
+      backgroundColor: colors.teal,
+    },
+    sendAnswers: {maxWidth: '45%', paddingHorizontal: 12, paddingVertical: 6},
+    analyse: {fontSize: 14, fontWeight: '600', color: colors.onTeal},
+    dimText: {color: colors.muted},
+    disabled: {backgroundColor: colors.soft},
+    notice: {
+      color: colors.muted,
+      fontSize: 12,
+      lineHeight: 16,
+      textAlign: 'center',
+      paddingHorizontal: 3,
+    },
+    status: {
+      flexDirection: 'row',
+      gap: 10,
+      alignItems: 'center',
+      minHeight: 36,
+    },
+    progress: {flex: 1, color: colors.teal, fontSize: 14, lineHeight: 21},
+    errorBox: {
+      backgroundColor: colors.errorSoft,
+      padding: 16,
+      gap: 12,
+      borderRadius: 18,
+    },
+    error: {color: colors.error, fontSize: 15, lineHeight: 22},
+    jump: {
+      alignSelf: 'center',
+      position: 'absolute',
+      bottom: 4,
+      width: 44,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 22,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+  }),
+);

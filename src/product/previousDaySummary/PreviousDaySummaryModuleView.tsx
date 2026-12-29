@@ -43,6 +43,7 @@ import {
   productUiTokens,
 } from '../ui';
 import {formatTime} from '../time/formatEventTime';
+import {NightReportCard} from './NightReportCard';
 
 const COPY = {
   en: {
@@ -466,6 +467,26 @@ const insightText = (
     }
   };
   switch (insight.kind) {
+    case 'steady-segment-observation': {
+      const percent = Math.floor(insight.targetPercent * 10) / 10;
+      const evidence =
+        locale === 'he'
+          ? `${percent}% בטווח, בלי קריאות נמוכות, כיסוי ${insight.coveragePercent}%`
+          : `${percent}% in range, no low readings, ${insight.coveragePercent}% coverage`;
+      const mostly = insight.targetPercent < 100;
+      if (locale === 'he') {
+        const stayed =
+          insight.segment === 'day'
+            ? `שעות היום נשארו ${mostly ? 'ברובן ' : ''}בטווח`
+            : `${segmentTitle(insight.segment, copy)} נשאר ${
+                mostly ? 'ברובו ' : ''
+              }בטווח`;
+        return `${stayed} (${evidence}).`;
+      }
+      return `The ${segment(insight.segment)} stayed ${
+        mostly ? 'mostly ' : ''
+      }in range (${evidence}).`;
+    }
     case 'closing-night-in-progress':
       return locale === 'he'
         ? 'הלילה שסוגר את היום עדיין נמשך, ולכן התמונה עוד חלקית.'
@@ -863,7 +884,12 @@ export const PreviousDaySummaryModuleView = ({
                 {copy.empty}
               </Text>
             </View>
-          ) : null}
+          ) : (
+            <NightReportCard
+              locale={locale}
+              report={state.summary.nightReport}
+            />
+          )}
 
           <ProductSection locale={locale} title={copy.evidence}>
             <View style={styles.evidenceCard}>

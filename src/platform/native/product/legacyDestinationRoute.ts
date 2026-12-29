@@ -119,6 +119,11 @@ const LEGACY_ROUTES = {
     kind: 'tab',
     screen: LOOP_TUNER_TAB_SCREEN,
   },
+  // The preserved app has no clinic page; Trends holds the same readings.
+  [CORE_IMPLEMENTATION_KEYS.clinicReport]: {
+    kind: 'tab',
+    screen: TRENDS_TAB_SCREEN,
+  },
   [CORE_IMPLEMENTATION_KEYS.aiAnalyst]: {
     kind: 'tab',
     screen: AI_ANALYST_TAB_SCREEN,

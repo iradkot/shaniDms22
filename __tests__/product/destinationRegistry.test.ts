@@ -20,7 +20,7 @@ const iosRuntime = {platform: 'ios' as const};
 
 describe('Product Destination Registry', () => {
   it('contains the fixed V1 module catalogue with stable namespaced IDs', () => {
-    expect(coreDestinationRegistry.destinations).toHaveLength(22);
+    expect(coreDestinationRegistry.destinations).toHaveLength(23);
     expect(coreDestinationRegistry.destinations.map(item => item.id)).toEqual([
       CORE_DESTINATION_IDS.dayGraph,
       CORE_DESTINATION_IDS.dailyOverview,
@@ -33,6 +33,7 @@ describe('Product Destination Registry', () => {
       CORE_DESTINATION_IDS.hypoInvestigation,
       CORE_DESTINATION_IDS.similarEvents,
       CORE_DESTINATION_IDS.loopChangesImpact,
+      CORE_DESTINATION_IDS.clinicReport,
       CORE_DESTINATION_IDS.aiAnalyst,
       CORE_DESTINATION_IDS.aiGeneralChat,
       CORE_DESTINATION_IDS.aiHypoSpecialist,
@@ -139,8 +140,8 @@ describe('Product Destination Registry', () => {
     expect(error).toBeInstanceOf(DestinationValidationError);
     expect((error as DestinationValidationError).issues).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({path: 'destinations[22].copy.en.title'}),
-        expect.objectContaining({path: 'destinations[22].id'}),
+        expect.objectContaining({path: 'destinations[23].copy.en.title'}),
+        expect.objectContaining({path: 'destinations[23].id'}),
       ]),
     );
   });

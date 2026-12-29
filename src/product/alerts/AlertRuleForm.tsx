@@ -82,11 +82,14 @@ const COPY = {
         }.`,
     },
     trendTitle: 'Trend (optional)',
-    trendHelp: '“Any trend” means the glucose direction does not matter.',
+    trendHelp:
+      '“Any trend” means the glucose direction does not matter. Any other choice also matches a faster change in the same direction.',
     trendSummaryAny: 'Glucose direction does not matter.',
     trendSummary: (trend: string) =>
       `Only when the trend is ${trend.toLowerCase()}.`,
     cooldown: 'After an alert, this rule can alert again after 20 minutes.',
+    cooldownUrgentLow:
+      'If glucose then drops below 54 mg/dL, it can alert once more without waiting.',
     name: 'Alert name',
     nameHelp: 'This is only the label shown in your list.',
     defaultNames: {
@@ -105,10 +108,10 @@ const COPY = {
     trendLabels: {
       any: 'Any trend',
       'double-down': 'Falling very fast',
-      'single-down': 'Falling',
-      'forty-five-down': 'Falling slowly',
-      'forty-five-up': 'Rising slowly',
-      'single-up': 'Rising',
+      'single-down': 'Falling, or faster',
+      'forty-five-down': 'Falling slowly, or faster',
+      'forty-five-up': 'Rising slowly, or faster',
+      'single-up': 'Rising, or faster',
       'double-up': 'Rising very fast',
     },
     errors: {
@@ -180,10 +183,13 @@ const COPY = {
         }.`,
     },
     trendTitle: 'מגמה (לא חובה)',
-    trendHelp: '״כל מגמה״ אומר שכיוון תנועת הסוכר לא משנה.',
+    trendHelp:
+      '״כל מגמה״ אומר שכיוון תנועת הסוכר לא משנה. כל בחירה אחרת כוללת גם שינוי מהיר יותר באותו כיוון.',
     trendSummaryAny: 'כיוון תנועת הסוכר לא משנה.',
     trendSummary: (trend: string) => `רק כשהמגמה היא ${trend}.`,
     cooldown: 'אחרי התראה, הכלל יוכל להתריע שוב כעבור 20 דקות.',
+    cooldownUrgentLow:
+      'אם הסוכר יירד אחר כך מתחת ל־54 mg/dL, הכלל יוכל להתריע פעם נוספת בלי לחכות.',
     name: 'שם ההתראה',
     nameHelp: 'זה רק השם שיופיע ברשימת ההתראות.',
     defaultNames: {
@@ -202,10 +208,10 @@ const COPY = {
     trendLabels: {
       any: 'כל מגמה',
       'double-down': 'ירידה מהירה מאוד',
-      'single-down': 'ירידה',
-      'forty-five-down': 'ירידה מתונה',
-      'forty-five-up': 'עלייה מתונה',
-      'single-up': 'עלייה',
+      'single-down': 'ירידה, או מהר יותר',
+      'forty-five-down': 'ירידה מתונה, או מהר יותר',
+      'forty-five-up': 'עלייה מתונה, או מהר יותר',
+      'single-up': 'עלייה, או מהר יותר',
       'double-up': 'עלייה מהירה מאוד',
     },
     errors: {
@@ -581,7 +587,9 @@ export const AlertRuleForm = ({
           </Text>
         ) : null}
         <Text style={[styles.cooldown, rtl && styles.rtlText]}>
-          {copy.cooldown}
+          {!isForecast && condition !== 'above'
+            ? `${copy.cooldown} ${copy.cooldownUrgentLow}`
+            : copy.cooldown}
         </Text>
       </View>
 

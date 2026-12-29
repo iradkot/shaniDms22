@@ -11,9 +11,11 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type {AiConversationMessage, AiLocale} from '../../modules/ai';
 import {ChatComparisonCard} from './ChatComparisonCard';
 import {copyChatText} from './chatClipboard';
-import {answerRuns, ChatTextSelection} from './ChatTextSelection';
+import {ChatAnswerBody} from './ChatAnswerBody';
+import {ChatEvidenceChips} from './ChatEvidenceChips';
+import {ChatTextSelection} from './ChatTextSelection';
+import {chatStyles} from './ChatTheme';
 import {isPublicCitationUrl} from '../../services/personalChat/search';
-import {recommendationColors as colors} from './RecommendationControls';
 import type {AiAnalystModuleRuntime} from './runtime';
 
 const COPY = {
@@ -44,6 +46,7 @@ export function PersonalChatSources({
   readonly locale: AiLocale;
   readonly sources: AiConversationMessage['sources'];
 }) {
+  const {s, colors} = useStyles();
   const [failed, setFailed] = useState(false);
   const links = sources
     ?.map((source, index) => ({...source, index}))
@@ -89,7 +92,6 @@ export function PersonalChatSources({
   );
 }
 
-// Keep one selectable paragraph flow, even for mixed RTL text and numbers.
 // Model text never loads media. Only verified citation indices can open URLs.
 export const PersonalChatAnswer = memo(function PersonalChatAnswer({
   message,
@@ -100,6 +102,7 @@ export const PersonalChatAnswer = memo(function PersonalChatAnswer({
   locale: AiLocale;
   index: number;
 }) {
+  const {s} = useStyles();
   const [failed, setFailed] = useState(false);
   const withCitations = (text: string) =>
     text.split(/(\[[1-9]\])/g).map((part, index) => {
@@ -133,21 +136,14 @@ export const PersonalChatAnswer = memo(function PersonalChatAnswer({
     : message.content;
   return (
     <>
-      <Text
+      <ChatAnswerBody
         accessible
         selectable
         testID={`ai-chat-text-${messageIndex}`}
-        style={[s.text, locale === 'he' && s.rtl]}>
-        {answerRuns(body).map(({text, bold}, index) =>
-          bold ? (
-            <Text key={index} style={s.bold}>
-              {withCitations(text)}
-            </Text>
-          ) : (
-            withCitations(text)
-          ),
-        )}
-      </Text>
+        content={body}
+        locale={locale}
+        renderText={withCitations}
+      />
       {message.comparison ? (
         <ChatComparisonCard
           value={message.comparison}
@@ -164,6 +160,11 @@ export const PersonalChatAnswer = memo(function PersonalChatAnswer({
           {question}
         </Text>
       ) : null}
+      <ChatEvidenceChips
+        checks={message.checks}
+        locale={locale}
+        index={messageIndex}
+      />
       {failed ? (
         <Text
           accessibilityLiveRegion="polite"
@@ -187,6 +188,7 @@ export function PersonalChatMessage({
   readonly runtime: AiAnalystModuleRuntime;
 }) {
   const rtl = locale === 'he';
+  const {s, colors} = useStyles();
   const copy = COPY[locale];
   const [status, setStatus] = useState<'copied' | 'copyFailed'>();
   const rating = runtime.snapshot.messageFeedback?.[index]?.rating;
@@ -296,71 +298,82 @@ export function PersonalChatMessage({
   );
 }
 
-const s = StyleSheet.create({
-  rtl: {textAlign: 'right', writingDirection: 'rtl'},
-  right: {textAlign: 'right'},
-  reverse: {flexDirection: 'row-reverse'},
-  grow: {flex: 1},
-  pressed: {opacity: 0.55},
-  question: {flexDirection: 'row', alignItems: 'center'},
-  bubble: {
-    flexShrink: 1,
-    maxWidth: '88%',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: '#DFF1EB',
-    borderRadius: 21,
-    borderBottomRightRadius: 6,
-  },
-  bubbleRtl: {
-    borderBottomLeftRadius: 6,
-    borderBottomRightRadius: 21,
-  },
-  text: {
-    userSelect: 'text',
-    fontSize: 16,
-    lineHeight: 25,
-    color: colors.ink,
-    // Resolve punctuation independently for each Hebrew or English paragraph.
-    ...(Platform.OS === 'web' ? {unicodeBidi: 'plaintext'} : {}),
-  },
-  followUp: {marginTop: 12, fontWeight: '600'},
-  citation: {
-    fontWeight: '700',
-    color: colors.teal,
-    textDecorationLine: 'underline',
-  },
-  bold: {fontWeight: '700'},
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: -10,
-    marginTop: 2,
-  },
-  action: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  label: {fontSize: 13, lineHeight: 19, fontWeight: '600', color: colors.muted},
-  sources: {marginTop: 14, gap: 6},
-  link: {
-    flexDirection: 'row',
-    gap: 10,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 14,
-    backgroundColor: '#FFFFFF',
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-  },
-  title: {fontSize: 14, fontWeight: '600', lineHeight: 19, color: colors.teal},
-  domain: {
-    fontSize: 12,
-    lineHeight: 17,
-    color: colors.muted,
-    writingDirection: 'ltr',
-  },
-});
+const useStyles = chatStyles(colors =>
+  StyleSheet.create({
+    rtl: {textAlign: 'right', writingDirection: 'rtl'},
+    right: {textAlign: 'right'},
+    reverse: {flexDirection: 'row-reverse'},
+    grow: {flex: 1},
+    pressed: {opacity: 0.55},
+    question: {flexDirection: 'row', alignItems: 'center'},
+    bubble: {
+      flexShrink: 1,
+      maxWidth: '88%',
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      backgroundColor: colors.bubble,
+      borderRadius: 21,
+      borderBottomRightRadius: 6,
+    },
+    bubbleRtl: {
+      borderBottomLeftRadius: 6,
+      borderBottomRightRadius: 21,
+    },
+    text: {
+      userSelect: 'text',
+      fontSize: 16,
+      lineHeight: 25,
+      color: colors.ink,
+      // Resolve punctuation independently for each Hebrew or English paragraph.
+      ...(Platform.OS === 'web' ? {unicodeBidi: 'plaintext'} : {}),
+    },
+    followUp: {marginTop: 12, fontWeight: '600'},
+    citation: {
+      fontWeight: '700',
+      color: colors.teal,
+      textDecorationLine: 'underline',
+    },
+    actions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginHorizontal: -10,
+      marginTop: 2,
+    },
+    action: {
+      width: 44,
+      height: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    label: {
+      fontSize: 13,
+      lineHeight: 19,
+      fontWeight: '600',
+      color: colors.muted,
+    },
+    sources: {marginTop: 14, gap: 6},
+    link: {
+      flexDirection: 'row',
+      gap: 10,
+      alignItems: 'center',
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 14,
+      backgroundColor: colors.surface,
+      paddingVertical: 9,
+      paddingHorizontal: 12,
+    },
+    title: {
+      fontSize: 14,
+      fontWeight: '600',
+      lineHeight: 19,
+      color: colors.teal,
+    },
+    domain: {
+      fontSize: 12,
+      lineHeight: 17,
+      color: colors.muted,
+      writingDirection: 'ltr',
+    },
+  }),
+);

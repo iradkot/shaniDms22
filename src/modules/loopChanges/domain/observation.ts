@@ -5,6 +5,7 @@ import {
   type TrendsPeriod,
   type TrendsRangeThresholds,
 } from '../../trends';
+import {roundTo} from '../../shared/roundTo';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -275,6 +276,9 @@ export interface LoopChangeObservation {
     | {
         readonly meanGlucoseMgDl: number;
         readonly targetRangePercentagePoints: number;
+        /** All readings below the target range, including the very low ones. */
+        readonly belowTargetPercentagePoints: number;
+        readonly veryLowPercentagePoints: number;
         readonly coefficientOfVariationPercentagePoints: number;
       }
     | undefined;
@@ -317,6 +321,13 @@ export const buildLoopChangeObservation = (
         meanGlucoseMgDl: comparison.deltas.meanGlucoseMgDl,
         targetRangePercentagePoints:
           comparison.deltas.targetRangePercentagePoints,
+        // The Trends "low" band excludes very low readings; lows need both.
+        belowTargetPercentagePoints: roundTo(
+          comparison.deltas.lowRangePercentagePoints +
+            comparison.deltas.veryLowRangePercentagePoints,
+        ),
+        veryLowPercentagePoints:
+          comparison.deltas.veryLowRangePercentagePoints,
         coefficientOfVariationPercentagePoints:
           comparison.deltas.coefficientOfVariationPercentagePoints,
       }
@@ -331,4 +342,65 @@ export const buildLoopChangeObservation = (
     comparable: comparison.comparable,
     observedDeltas,
   };
+};
+
+export type LoopChangeOutcome =
+  | 'lows-increased'
+  | 'lows-decreased'
+  | 'no-clear-difference'
+  | 'not-enough-data';
+
+/** Smallest observed differences, in percentage points, that count as a change in lows. */
+export const LOW_DIFFERENCE_MINIMUMS = {
+  belowTarget: 1,
+  veryLow: 0.5,
+} as const;
+
+export interface ClassifyChangeOutcomeInput {
+  readonly deltas:
+    | {
+        readonly targetRangePercentagePoints: number;
+        readonly belowTargetPercentagePoints: number;
+        readonly veryLowPercentagePoints: number;
+      }
+    | undefined;
+  /**
+   * Whether each difference in lows is within normal day-to-day variation.
+   * The caution is deliberately one-sided: fewer lows is then not reported as a
+   * finding, while more lows still is.
+   */
+  readonly withinVariation?: {
+    readonly belowTarget: boolean;
+    readonly veryLow: boolean;
+  };
+}
+
+/**
+ * Classifies only what happened to lows. Time in range is accepted but never
+ * read as a success, so it cannot hide an increase in lows.
+ */
+export const classifyChangeOutcome = ({
+  deltas,
+  withinVariation,
+}: ClassifyChangeOutcomeInput): LoopChangeOutcome => {
+  if (deltas === undefined) {
+    return 'not-enough-data';
+  }
+  const {belowTargetPercentagePoints: below, veryLowPercentagePoints: veryLow} =
+    deltas;
+  if (
+    below >= LOW_DIFFERENCE_MINIMUMS.belowTarget ||
+    veryLow >= LOW_DIFFERENCE_MINIMUMS.veryLow
+  ) {
+    return 'lows-increased';
+  }
+  if (
+    (below <= -LOW_DIFFERENCE_MINIMUMS.belowTarget &&
+      withinVariation?.belowTarget !== true) ||
+    (veryLow <= -LOW_DIFFERENCE_MINIMUMS.veryLow &&
+      withinVariation?.veryLow !== true)
+  ) {
+    return 'lows-decreased';
+  }
+  return 'no-clear-difference';
 };

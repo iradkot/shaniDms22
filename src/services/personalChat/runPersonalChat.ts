@@ -439,6 +439,9 @@ export async function runPersonalChat(input: ChatInput) {
     simpleReply
       ? 'The person answered the preceding question about awareness of historical lows. Briefly explain what their answer adds to that finding. Keep any important safety next step. Do not ask again, start another analysis or assume a diagnosis or a current low.'
       : '',
+    `If one concrete check of recorded data or logs would help, you may put it on its own final line starting with "${
+      he ? 'צעד הבא:' : 'Next step:'
+    }". Never use that line for a dose, a setting or a direction of change.`,
     'No tables, URLs or mock buttons. Do not claim to display a chart or perform an action the app has not performed.',
     detailed
       ? 'The user asked for detail. Lead with the conclusion.'

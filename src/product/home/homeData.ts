@@ -18,6 +18,11 @@ import {
   type TrendsPeriod,
   type TrendsRangeThresholds,
 } from '../../modules/trends';
+import {
+  buildWeeklyReview,
+  getWeeklyReviewPeriods,
+  type WeeklyReview,
+} from '../../modules/weeklyReview';
 
 export type HomeLaneState<T> =
   | {readonly kind: 'loading' | 'error'}
@@ -45,6 +50,8 @@ export interface HomeWeeklyGlucoseData {
     readonly period: TrendsPeriod;
     readonly overview: DailyOverview;
   }[];
+  /** Source readings kept so the weekly review does not load this week twice. */
+  readonly samples: readonly TrendsGlucoseSample[];
 }
 
 export type HomeWeeklyInsulinDay =
@@ -139,6 +146,7 @@ export const buildHomeWeeklyGlucoseData = (
   thresholds: TrendsRangeThresholds,
 ): HomeWeeklyGlucoseData => ({
   period,
+  samples,
   days: completedDays(period).map(day => ({
     period: day,
     overview: buildDailyOverview({
@@ -156,6 +164,24 @@ export const buildHomeWeeklyGlucoseData = (
     }),
   })),
 });
+
+/** Loads only the earlier week; the visible week is already in memory. */
+export const loadHomeWeeklyReview = async (
+  source: TrendsDataSource,
+  week: HomeWeeklyGlucoseData,
+  thresholds: TrendsRangeThresholds,
+): Promise<WeeklyReview> => {
+  const nowMs = week.period.endMs;
+  const earlier = await source.loadGlucoseSamples(
+    getWeeklyReviewPeriods(nowMs).previous,
+  );
+  return buildWeeklyReview({
+    nowMs,
+    thresholds,
+    expectedSampleIntervalMs: DEFAULT_DAILY_CGM_INTERVAL_MS,
+    samples: [...earlier, ...week.samples],
+  });
+};
 
 /** Daily profiles and basal carry-in remain owned by the existing source. */
 export const loadHomeWeeklyInsulinData = async (

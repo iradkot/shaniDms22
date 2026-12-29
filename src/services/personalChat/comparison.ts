@@ -34,25 +34,58 @@ function period(value: unknown): ChatComparison['current'] | undefined {
   return {startDate, endDate, below70, below54, inTarget};
 }
 
+const start = (hours: string) => Number(hours.slice(0, 2)) * 60;
+/** The app's fixed bands, in clock order. */
+export const CHAT_WINDOW_HOURS = AGP_COMPARISON_WINDOWS.map(
+  ({startMinute, endMinute}) =>
+    [startMinute, endMinute]
+      .map(m => String(m / 60).padStart(2, '0') + ':00')
+      .join('–'),
+);
+const knownHours = (hours: unknown): hours is string =>
+  typeof hours === 'string' && CHAT_WINDOW_HOURS.includes(hours);
+
+/** Below this, a strip is mostly gaps and does not show a pattern. */
+const MIN_STRIP_WINDOWS = 3;
+
+function shares(value: unknown) {
+  if (!isRecord(value) || !percent(value.below70) || !percent(value.inTarget)) {
+    return;
+  }
+  return {below70: value.below70, inTarget: value.inTarget};
+}
+
+/** Each band carries its own hours, so dropping a bad one never shifts the
+ * others. A repeated band is ambiguous and is dropped as well. */
+function dayWindows(value: unknown): ChatComparison['windows'] {
+  if (!Array.isArray(value)) {
+    return;
+  }
+  const windows = value.flatMap(item => {
+    if (
+      !isRecord(item) ||
+      !knownHours(item.hours) ||
+      value.filter(w => isRecord(w) && w.hours === item.hours).length > 1
+    ) {
+      return [];
+    }
+    const previous = shares(item.previous);
+    const current = shares(item.current);
+    return previous && current ? [{hours: item.hours, previous, current}] : [];
+  });
+  return windows.length < MIN_STRIP_WINDOWS
+    ? undefined
+    : windows.sort((a, b) => start(a.hours) - start(b.hours));
+}
+
 function matchedHours(value: unknown): ChatComparison['window'] {
   if (!isRecord(value)) {
     return;
   }
   const {hours, current, previous} = value;
-  if (
-    typeof hours !== 'string' ||
-    !/^\d\d:00–\d\d:00$/.test(hours) ||
-    !percent(current) ||
-    !percent(previous)
-  ) {
-    return;
-  }
-  const matches = AGP_COMPARISON_WINDOWS.some(
-    w =>
-      w.startMinute === Number(hours.slice(0, 2)) * 60 &&
-      w.endMinute === Number(hours.slice(6, 8)) * 60,
-  );
-  return matches ? {hours, current, previous} : undefined;
+  return knownHours(hours) && percent(current) && percent(previous)
+    ? {hours, current, previous}
+    : undefined;
 }
 
 /** Whitelist stored chart values. Local dates survive travel and DST.
@@ -85,7 +118,15 @@ export function sanitizeComparison(value: unknown): ChatComparison | undefined {
     return;
   }
   const window = matchedHours(value.window);
-  return {targetMin, targetMax, current, previous, ...(window && {window})};
+  const windows = dayWindows(value.windows);
+  return {
+    targetMin,
+    targetMax,
+    current,
+    previous,
+    ...(window && {window}),
+    ...(windows && {windows}),
+  };
 }
 
 const adequate = (v: unknown) =>
@@ -171,5 +212,9 @@ export function chatComparison(
       current: band.current.below70,
       previous: band.previous.below70,
     },
+    windows: result.windows.flatMap(w => {
+      const both = w !== whole && pair(w, ['below70', 'inTarget']);
+      return both ? [{...both, hours: w.localHours}] : [];
+    }),
   });
 }

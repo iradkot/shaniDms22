@@ -11,3 +11,5 @@ export type {TherapyContextModuleViewProps} from './TherapyContextModuleView';
 export {TrendsEvidenceMetadataView} from './TrendsEvidenceMetadataView';
 export type {TrendsEvidenceMetadataViewProps} from './TrendsEvidenceMetadataView';
 export type {TrendsModuleRuntime} from './runtime';
+export {RecurringPatternsSection} from './RecurringPatternsSection';
+export type {RecurringPatternsSectionProps} from './RecurringPatternsSection';

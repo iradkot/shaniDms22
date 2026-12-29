@@ -11,12 +11,14 @@ import {GlucoseRangeRing} from '../ui/GlucoseRangeRing';
 import {glucoseBands, glucoseRangeLabels} from '../ui/glucoseRangeBands';
 import type {
   MatchedPeriodComparison,
+  RecurringPatterns,
   TrendsRangeDistribution,
   TrendsRangeThresholds,
 } from '../../modules/trends';
 import type {DestinationLocale} from '../destinations';
 import type {TrendsDaySummary} from './buildDailyTrends';
 import {TRENDS_OVERVIEW_COPY} from './trendsOverviewCopy';
+import {RECURRING_PATTERNS_COPY} from './recurringPatternsCopy';
 
 const colors = {
   veryLow: '#C33E46',
@@ -119,6 +121,61 @@ export const TrendsRangeCard = ({
         </View>
       </View>
       <RangeLegend ranges={ranges} thresholds={thresholds} locale={locale} />
+    </View>
+  );
+};
+
+/** Tight-range share and low-episode rate, beside the other key metrics. */
+export const TrendsPatternTiles = ({
+  patterns,
+  locale,
+}: {
+  readonly patterns: RecurringPatterns;
+  readonly locale: DestinationLocale;
+}) => {
+  const copy = RECURRING_PATTERNS_COPY[locale];
+  const rtl = locale === 'he';
+  const {tightRangePercent, lowEpisodesPerWeek} = patterns;
+  if (tightRangePercent === undefined) {
+    return null;
+  }
+  return (
+    <View style={[styles.tiles, rtl && styles.reverse]}>
+      <View style={[styles.tile, styles.tightTile]}>
+        <Text style={[styles.tileLabel, rtl && styles.rtlText]}>
+          {copy.tightRange}
+        </Text>
+        <Text
+          style={[
+            styles.tileValue,
+            styles.tightValue,
+            rtl && styles.alignRight,
+          ]}
+          testID="trends-overview-tight-range">
+          {formatTrendValue(tightRangePercent)}%
+        </Text>
+        <Text style={[styles.readingsNote, rtl && styles.rtlText]}>
+          {copy.tightRangeNote(
+            patterns.validSampleCount,
+            patterns.coveragePercent,
+          )}
+        </Text>
+      </View>
+      <View style={styles.tile}>
+        <Text style={[styles.tileLabel, rtl && styles.rtlText]}>
+          {copy.lowsPerWeek}
+        </Text>
+        <Text
+          style={[styles.tileValue, rtl && styles.alignRight]}
+          testID="trends-overview-lows-per-week">
+          {lowEpisodesPerWeek === undefined ? '—' : lowEpisodesPerWeek}
+        </Text>
+        <Text style={[styles.readingsNote, rtl && styles.rtlText]}>
+          {lowEpisodesPerWeek === undefined
+            ? copy.lowsPerWeekShort
+            : copy.lowsPerWeekNote(patterns.lowEpisodes.length)}
+        </Text>
+      </View>
     </View>
   );
 };
@@ -453,6 +510,26 @@ const styles = StyleSheet.create({
     padding: 16,
   },
   title: {color: '#233D49', fontSize: 17, fontWeight: '700', flex: 1},
+  tiles: {flexDirection: 'row', gap: 12, marginTop: 12},
+  tile: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+    borderColor: '#E1E9EE',
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 16,
+  },
+  tightTile: {backgroundColor: '#EAF6F1', borderColor: '#CFE8DD'},
+  tileLabel: {color: '#536C7D', fontSize: 13, fontWeight: '600'},
+  tileValue: {
+    color: '#344F62',
+    fontSize: 27,
+    fontVariant: ['tabular-nums'],
+    fontWeight: '800',
+    marginTop: 8,
+    writingDirection: 'ltr',
+  },
+  tightValue: {color: '#138266'},
   small: {fontSize: 12, color: '#647785', lineHeight: 18},
   tag: {
     color: '#36806D',

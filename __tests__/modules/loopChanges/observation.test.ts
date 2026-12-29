@@ -82,6 +82,8 @@ describe('buildLoopChangeObservation', () => {
     expect(representative.observedDeltas).toEqual({
       meanGlucoseMgDl: 100,
       targetRangePercentagePoints: -100,
+      belowTargetPercentagePoints: 0,
+      veryLowPercentagePoints: 0,
       coefficientOfVariationPercentagePoints: 0,
     });
     expect(partial.after.coveragePercent).toBe(64.29);

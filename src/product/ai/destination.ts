@@ -31,6 +31,7 @@ export const aiSpecialistForImplementationKey = (
     case CORE_IMPLEMENTATION_KEYS.hypoInvestigation:
     case CORE_IMPLEMENTATION_KEYS.similarEvents:
     case CORE_IMPLEMENTATION_KEYS.loopChangesImpact:
+    case CORE_IMPLEMENTATION_KEYS.clinicReport:
     case CORE_IMPLEMENTATION_KEYS.meals:
     case CORE_IMPLEMENTATION_KEYS.activity:
     case CORE_IMPLEMENTATION_KEYS.updateCenter:

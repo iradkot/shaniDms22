@@ -20,6 +20,7 @@ import type {
   PreviousDaySummaryInsulinSource,
   PreviousDaySummarySourceSnapshot,
 } from '../contracts';
+import {buildNightReport, type NightReport} from './nightReport';
 
 export type PreviousDaySegmentKind = 'incoming-night' | 'day' | 'closing-night';
 
@@ -92,6 +93,7 @@ export interface PreviousDaySummary {
   readonly events: readonly PreviousDaySummaryEvent[];
   readonly comparison: PreviousDayMatchedComparison;
   readonly mealOutcomes: readonly PreviousDayMealOutcome[];
+  readonly nightReport: NightReport;
   readonly insights: readonly PreviousDayInsight[];
   readonly suggestedFocus: PreviousDaySuggestedFocus;
 }
@@ -151,6 +153,12 @@ export type PreviousDayMealOutcome =
     });
 
 export type PreviousDayInsight =
+  | {
+      readonly kind: 'steady-segment-observation';
+      readonly segment: PreviousDaySegmentKind;
+      readonly targetPercent: number;
+      readonly coveragePercent: number;
+    }
   | {
       readonly kind: 'segment-low-observation';
       readonly segment: PreviousDaySegmentKind;
@@ -693,6 +701,30 @@ const maxSegmentBy = (
     value(segment) > value(highest) ? segment : highest,
   );
 
+const STEADY_SEGMENT_MINIMUM_TARGET_PERCENT = 90;
+
+/** The steadiest complete segment; the most recent one wins a tie. */
+const findSteadySegment = (
+  segments: PreviousDaySummary['segments'],
+): PreviousDaySegmentSummary | undefined =>
+  segments
+    .filter(
+      segment =>
+        !segment.isPartial &&
+        segment.coverageQuality === 'adequate' &&
+        segment.ranges !== undefined &&
+        segment.ranges.lowPercent === 0 &&
+        segment.ranges.targetPercent >= STEADY_SEGMENT_MINIMUM_TARGET_PERCENT,
+    )
+    .reduce<PreviousDaySegmentSummary | undefined>(
+      (best, segment) =>
+        best?.ranges &&
+        best.ranges.targetPercent > segment.ranges!.targetPercent
+          ? best
+          : segment,
+      undefined,
+    );
+
 const buildInsights = (input: {
   readonly window: PreviousDaySummaryWindow;
   readonly segments: PreviousDaySummary['segments'];
@@ -700,6 +732,15 @@ const buildInsights = (input: {
   readonly mealOutcomes: readonly PreviousDayMealOutcome[];
 }): readonly PreviousDayInsight[] => {
   const insights: PreviousDayInsight[] = [];
+  const steady = findSteadySegment(input.segments);
+  if (steady?.ranges) {
+    insights.push({
+      kind: 'steady-segment-observation',
+      segment: steady.kind,
+      targetPercent: steady.ranges.targetPercent,
+      coveragePercent: steady.coveragePercent,
+    });
+  }
   if (input.window.isPartial) {
     insights.push({kind: 'closing-night-in-progress'});
   }
@@ -861,6 +902,13 @@ export const buildPreviousDaySummary = (
     events,
     comparison,
     mealOutcomes,
+    nightReport: buildNightReport({
+      nominalPeriod: input.window.segments[2].nominalPeriod,
+      period: input.window.segments[2].period,
+      expectedSampleIntervalMs: input.expectedSampleIntervalMs,
+      thresholds: input.thresholds,
+      samples: input.source.glucoseSamples,
+    }),
     insights,
     suggestedFocus: buildSuggestedFocus({
       segments,
