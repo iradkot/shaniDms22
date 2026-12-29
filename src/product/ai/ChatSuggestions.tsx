@@ -2,6 +2,7 @@ import React, {useCallback, useMemo} from 'react';
 import {Keyboard, Pressable, StyleSheet, Text, View} from 'react-native';
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type {AiLocale} from '../../modules/ai';
+import {settingsChips} from '../../services/personalChat/settingsAdvice';
 import {chatSuggestions} from '../../services/personalChat/suggestions';
 import {chatStyles} from './ChatTheme';
 import type {AiAnalystModuleRuntime} from './runtime';
@@ -16,7 +17,7 @@ export function ChatSuggestions({
   runtime: AiAnalystModuleRuntime;
 }) {
   const {s, colors} = useStyles();
-  const {messages, busy, error, draft} = runtime.snapshot;
+  const {messages, busy, error, draft, settingsAdvice} = runtime.snapshot;
   const {sendQuestion} = runtime;
   const last = messages[messages.length - 1];
   // Never discard text the person has started to write.
@@ -24,8 +25,21 @@ export function ChatSuggestions({
     busy || error || draft || !sendQuestion || last?.followUp,
   );
   const suggestions = useMemo(
-    () => (hidden ? [] : chatSuggestions(last, locale)),
-    [hidden, last, locale],
+    () =>
+      hidden
+        ? []
+        : [
+            ...chatSuggestions(last, locale),
+            // Built from the computed card, and only while the opt-in is on.
+            ...(settingsAdvice && last?.role === 'assistant'
+              ? settingsChips(
+                  last.settingsSuggestion,
+                  locale,
+                  last.settingsSuggestion?.simulation,
+                )
+              : []),
+          ],
+    [hidden, last, locale, settingsAdvice],
   );
   const send = useCallback(
     (question: string) => {

@@ -1,7 +1,10 @@
 import React from 'react';
 import {createRoot} from 'react-dom/client';
 import {StyleSheet, View} from 'react-native';
-import {insulinCurve} from '../src/modules/settingsSuggestions';
+import {
+  simulateClosedLoop,
+  START_MS,
+} from '../__tests__/modules/settingsSuggestions/virtualPatient';
 import {AiAnalystModuleView} from '../src/product/ai';
 import type {AiAnalystModuleRuntime} from '../src/product/ai/runtime';
 import {useRecommendationRuntime} from '../src/product/ai/useRecommendationRuntime';
@@ -22,56 +25,62 @@ const storage = {
 };
 
 const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 const now = Date.now();
-const origin = new Date(now - 20 * 24 * HOUR).setHours(0, 0, 0, 0);
-const treatments: Record<string, unknown>[] = [];
-const doses: {at: number; units: number}[] = [];
-const meals: {at: number; grams: number}[] = [];
-for (let day = 0; day < 21; day++) {
-  const midnight = new Date(origin).setDate(new Date(origin).getDate() + day);
-  const bolus = (hour: number, units: number, carbs?: number) => {
-    const at = midnight + hour * HOUR;
-    doses.push({at, units});
-    if (carbs) {
-      meals.push({at, grams: carbs});
-    }
-    treatments.push({
-      _id: `t-${day}-${hour}`,
-      eventType: carbs ? 'Meal Bolus' : 'Correction Bolus',
-      created_at: new Date(at).toISOString(),
-      insulin: units,
-      ...(carbs ? {carbs} : {}),
-    });
-  };
-  bolus(7, 1.3);
-  bolus(13, 4.5, 45);
-  bolus(19.5, 1.1);
-}
-const readings: {date: number; sgv: number}[] = [];
-let glucose = 112;
-for (let at = origin; at < now; at += 300_000) {
-  const hour = new Date(at).getHours();
-  let activity = 0;
-  for (const dose of doses) {
-    activity += dose.units * insulinCurve((at - dose.at) / 60_000, 6).activity;
-  }
-  let carbEffect = 0;
-  for (const meal of meals) {
-    if (at >= meal.at && at < meal.at + 3 * HOUR) {
-      carbEffect += (meal.grams * (45 / 8.2)) / 36;
-    }
-  }
-  const need = hour < 6 ? 0.21 : hour >= 15 && hour < 18 ? -0.08 : 0;
-  glucose +=
-    -activity * 45 * 5 +
-    carbEffect +
-    (need * 45) / 12 +
-    1.6 * Math.sin(at / 1_700_000);
-  glucose = Math.max(55, Math.min(320, glucose));
-  if (Math.floor(at / 7_200_000) % 29 !== 0) {
-    readings.push({date: at, sgv: Math.round(glucose)});
-  }
-}
+// A closed-loop virtual patient: Loop hides most of the error from glucose
+// by adding and withholding insulin, as it does for a real Loop user.
+const PROFILE = {
+  basal: [
+    {minutes: 0, value: 0.8},
+    {minutes: 360, value: 0.95},
+    {minutes: 1320, value: 0.85},
+  ],
+  isf: [{minutes: 0, value: 45}],
+  carbRatio: [
+    {minutes: 0, value: 10},
+    {minutes: 1020, value: 9},
+  ],
+  diaHours: 6,
+};
+const PATIENT_DAYS = 21;
+const run = simulateClosedLoop({
+  days: PATIENT_DAYS,
+  profile: PROFILE,
+  basalFactor: hour => (hour < 6 ? 1.2 : 1),
+  carbRatioFactor: 0.84,
+  noiseMgdl: 3,
+  seed: 7,
+});
+const shift =
+  Math.floor(now / DAY) * DAY - (START_MS + PATIENT_DAYS * DAY);
+const origin = START_MS + shift;
+const iso = (ms: number) => new Date(ms + shift).toISOString();
+const treatments: Record<string, unknown>[] = [
+  ...run.input.boluses.map((bolus, index) => ({
+    _id: `b-${index}`,
+    eventType: 'Correction Bolus',
+    created_at: iso(bolus.timestampMs),
+    insulin: bolus.units,
+  })),
+  ...run.input.carbs.map((entry, index) => ({
+    _id: `c-${index}`,
+    eventType: 'Carb Correction',
+    created_at: iso(entry.timestampMs),
+    carbs: entry.grams,
+  })),
+  ...run.input.basalDeliveries.map((delivery, index) => ({
+    _id: `t-${index}`,
+    eventType: 'Temp Basal',
+    enteredBy: 'loop://preview',
+    created_at: iso(delivery.startMs),
+    duration: (delivery.endMs - delivery.startMs) / 60_000,
+    amount: delivery.units,
+  })),
+];
+const readings = run.input.glucose.map(reading => ({
+  date: reading.timestampMs + shift,
+  sgv: Math.round(reading.mgdl),
+}));
 const fresh = {kind: 'fresh' as const, fetchedAtMs: now};
 const settings = createChatSettings({
   assertCurrentSource: () => undefined,
@@ -92,7 +101,7 @@ const settings = createChatSettings({
   readProfiles: async () => [
     {
       effectiveFromMs: origin - 40 * 24 * HOUR,
-      timeZone: null,
+      timeZone: 'UTC',
       units: {
         carbRatio: 'g/U',
         isf: 'mg/dL/U',

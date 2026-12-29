@@ -61,12 +61,14 @@ function simulate(days: number, truth: Truth): TuneInput {
     for (const bolus of boluses) {
       activity +=
         bolus.units *
-        insulinCurve((at - bolus.timestampMs) / 60_000, 6).activity;
+        // Mid-step activity stands for the whole five minutes.
+        insulinCurve((at - STEP / 2 - bolus.timestampMs) / 60_000, 6).activity;
     }
     let carbEffect = 0;
     for (const meal of carbs) {
       const since = at - meal.timestampMs;
-      if (since >= 0 && since < 3 * 3_600_000) {
+      // A step shows the carbs eaten before it, not at its own instant.
+      if (since > 0 && since <= 3 * 3_600_000) {
         carbEffect += (meal.grams * (isf / carbRatio)) / 36;
       }
     }
@@ -193,6 +195,89 @@ describe('tuneSettings', () => {
     // Insulin that did not lower glucose reads as a need for more basal.
     const total = withTemp.basal.reduce((sum, hour) => sum + hour.suggested, 0);
     expect(total).toBeGreaterThan(24.2);
+  });
+
+  it('times a bolus from its own minute, not from the grid', () => {
+    // Glucose follows the profile exactly; only the bolus is off the grid.
+    const result = tuneSettings(
+      simulate(14, {
+        drift: (hour, minute) => (hour === 10 && minute < 30 ? 250 / 6 : 0),
+        boluses: () => [{hour: 11 + 4.5 / 60, units: 5}],
+      }),
+    )!;
+    expect(result.isf.samples).toBeGreaterThan(50);
+    expect(Math.abs(result.isf.multiplier - 1)).toBeLessThan(0.01);
+    for (const hour of result.basal) {
+      expect(Math.abs(hour.suggested - 1)).toBeLessThan(0.02);
+    }
+  });
+
+  it('does not see a bolus before it is given', () => {
+    // A bolus two minutes after the last reading of the only day.
+    const input = simulate(1, {});
+    const late = tuneSettings({
+      ...input,
+      boluses: [{timestampMs: START + DAY - STEP + 120_000, units: 10}],
+    })!;
+    expect(late.counts).toEqual(tuneSettings(input)!.counts);
+  });
+
+  it('keeps carbs that were logged during a sensor gap', () => {
+    const input = simulate(14, {
+      // Half the meal is logged inside the gap, half after it.
+      meals: () => [
+        {hour: 13, grams: 25},
+        {hour: 13.5, grams: 25},
+      ],
+      boluses: () => [{hour: 13, units: 5}],
+    });
+    const gapped = tuneSettings({
+      ...input,
+      glucose: input.glucose.filter(reading => {
+        const minute = minuteOfDay(reading.timestampMs);
+        return minute < 12 * 60 + 50 || minute > 13 * 60 + 10;
+      }),
+    })!;
+    expect(gapped.daysUsed).toBe(14);
+    expect(gapped.carbRatio.meals).toBeGreaterThanOrEqual(10);
+    // The meal was covered by the profile ratio, so the ratio stays.
+    expect(Math.abs(gapped.carbRatio.multiplier - 1)).toBeLessThan(0.02);
+  });
+
+  it('counts a bolus given just after the carbs once', () => {
+    const result = tuneSettings(
+      simulate(14, {
+        meals: () => [{hour: 13 + 2 / 60, grams: 50}],
+        boluses: () => [{hour: 13 + 3 / 60, units: 5}],
+      }),
+    )!;
+    expect(result.carbRatio.meals).toBeGreaterThanOrEqual(10);
+    // Insulin still on board at the end of the period is not counted as used.
+    expect(Math.abs(result.carbRatio.multiplier - 1)).toBeLessThan(0.02);
+  });
+
+  it('keeps an hour without readings inside the limits', () => {
+    // An odd number of days: the lean and the clamp used to alternate.
+    const input = simulate(5, {});
+    const result = tuneSettings({
+      ...input,
+      profile: {
+        ...profile,
+        basal: [
+          {minutes: 0, value: 1.5},
+          {minutes: 720, value: 0.5},
+          {minutes: 780, value: 1.5},
+        ],
+      },
+      glucose: input.glucose.filter(
+        reading => Math.floor(minuteOfDay(reading.timestampMs) / 60) !== 12,
+      ),
+    })!;
+    expect(result.daysUsed).toBe(5);
+    expect(result.basal[12]!.samples).toBe(0);
+    // Nothing was adjusted, so the low hour keeps its own rate and is not
+    // pulled toward its much higher neighbours.
+    expect(result.basal[12]!.suggested).toBeCloseTo(0.5, 3);
   });
 
   it('skips days with too few readings and rejects an unusable profile', () => {

@@ -9,14 +9,40 @@
  * Differences from oref0, on purpose:
  * - Schedules with several ISF or carb-ratio slots keep their shape. One
  *   multiplier is tuned and applied to every slot.
- * - Insulin on board uses the scheduled basal as the zero line, so a Loop
- *   temporary basal counts as positive or negative net insulin.
- * - Net basal insulin counts toward the insulin of a meal period, because
- *   Loop may cover a meal with basal instead of a bolus.
- * - Insulin curve (DIA and peak) is not tuned.
+ * - Insulin curve (DIA and peak) is not tuned. The peak is fixed at 75 min.
  * - Only an hour with no basal readings that day leans toward its neighbours.
  *   oref0 also moves hours whose readings showed no deviation, which over
  *   many days drags a well-set hour toward a badly set one.
+ * - The lean toward neighbours is clamped to the 0.7 to 1.2 band. oref0
+ *   clamps before the lean, so its last day can leave the band.
+ * - Net basal insulin is measured against the scheduled rate at each moment
+ *   and spread evenly over the delivery. oref0 uses a four-hour average rate
+ *   and 0.05 U pulses. Like oref0, net basal counts in IOB and in the insulin
+ *   of a meal period.
+ * - Insulin older than the DIA is ignored. oref0 autotune also drops
+ *   everything older than six hours, even with a longer DIA.
+ * - Glucose is put on a five-minute grid and a gap is never bridged, so the
+ *   20-minute change is always over 20 minutes. oref0 compares the fourth
+ *   older reading whatever its age.
+ * - All carb entries before a reading join it at once. oref0 takes one
+ *   treatment per reading, so a bolus logged with the carbs delays them.
+ * - A meal period starts at the last reading before its carbs (within half
+ *   an hour), not at the first usable reading after them, so the first
+ *   minutes of the meal and a sensor gap around it stay inside the period.
+ * - Carbs logged while glucose is missing still count toward the meal
+ *   period, and carbs on board keep falling at the minimum rate. oref0
+ *   leaves them out of the carb-ratio sum, which reads as a meal that needed
+ *   more insulin per gram than it did.
+ * - Meal readings are never moved into the sensitivity set. oref0 does that
+ *   when a day has almost no basal or sensitivity readings.
+ * - The expected glucose change is the mean insulin activity over the same
+ *   20 minutes as the observed change. oref0 uses the activity at the end of
+ *   the window, which on the falling tail of a bolus reads about 10% low and
+ *   pushes a correct sensitivity up by that much.
+ * - Insulin still on board when a meal period ends is taken off the insulin
+ *   of that meal. oref0 records it and does not use it, so a correct carb
+ *   ratio reads as too weak by up to half an hour of basal per meal.
+ * - The median is the plain one (mean of the two middle values).
  *
  * Pure and deterministic. It never reads the clock or a time zone: the caller
  * supplies local days and a local minute-of-day function.
@@ -111,6 +137,8 @@ export const TUNE_MAX_RATIO = 1.2;
 /** Each day moves a setting a fifth of the way to what that day implies. */
 const DAILY_STEP = 0.2;
 const MIN_DAY_COVERAGE = 0.7;
+/** A meal period may start at a reading up to half an hour before its carbs. */
+const MAX_ANCHOR_STEPS = 6;
 
 const round = (value: number, digits: number) => {
   const factor = 10 ** digits;
@@ -203,8 +231,9 @@ export function tuneSettings(input: TuneInput): TuneResult | null {
   // oref0 requires at least five hours for the exponential curve.
   const dia = clamp(profile.diaHours || 6, 5, 12);
   const kernelLength = Math.ceil((dia * 60) / STEP_MIN);
+  // Basal kernel, sampled at the mean age of a five-minute delivery bin.
   const kernel = Array.from({length: kernelLength + 1}, (_, index) =>
-    insulinCurve(index * STEP_MIN, dia),
+    insulinCurve(index * STEP_MIN - STEP_MIN / 2, dia),
   );
 
   const gridStart = days[0]!.startMs - kernelLength * STEP_MS;
@@ -213,13 +242,30 @@ export function tuneSettings(input: TuneInput): TuneResult | null {
   const indexOf = (timestampMs: number) =>
     Math.floor((timestampMs - gridStart) / STEP_MS);
 
-  // Net insulin per five minutes: boluses plus basal above or below schedule.
+  const activity = new Float64Array(size);
+  const iob = new Float64Array(size);
+  // A bolus acts from its own minute and is never on board before it is
+  // given. bolusPulse[i] holds the boluses in (grid i-1, grid i], which is
+  // the oref0 window for the insulin of a meal period.
   const bolusPulse = new Float64Array(size);
+  // basalPulse[i] is basal above or below schedule in [grid i, grid i+1).
   const basalPulse = new Float64Array(size);
   for (const bolus of input.boluses) {
-    const index = indexOf(bolus.timestampMs);
-    if (index >= 0 && index < size && bolus.units > 0) {
-      bolusPulse[index]! += bolus.units;
+    if (!(bolus.units > 0) || !Number.isFinite(bolus.timestampMs)) {
+      continue;
+    }
+    const first = Math.ceil((bolus.timestampMs - gridStart) / STEP_MS);
+    if (first >= 0 && first < size) {
+      bolusPulse[first]! += bolus.units;
+    }
+    const until = Math.min(size - 1, first + kernelLength);
+    for (let index = Math.max(0, first); index <= until; index++) {
+      const curve = insulinCurve(
+        (gridStart + index * STEP_MS - bolus.timestampMs) / 60_000,
+        dia,
+      );
+      activity[index]! += bolus.units * curve.activity;
+      iob[index]! += bolus.units * curve.iob;
     }
   }
   for (const delivery of input.basalDeliveries) {
@@ -243,20 +289,20 @@ export function tuneSettings(input: TuneInput): TuneResult | null {
         (scheduled * overlap) / 3_600_000;
     }
   }
-  const activity = new Float64Array(size);
-  const iob = new Float64Array(size);
-  for (let index = 0; index < size; index++) {
+  // A basal bin is delivered over the five minutes after its index, so at a
+  // later reading its mean age is half a step less than the index distance.
+  for (let index = 1; index < size; index++) {
     let act = 0;
     let onBoard = 0;
-    for (let back = 0; back <= kernelLength && back <= index; back++) {
-      const pulse = bolusPulse[index - back]! + basalPulse[index - back]!;
+    for (let back = 1; back <= kernelLength && back <= index; back++) {
+      const pulse = basalPulse[index - back]!;
       if (pulse !== 0) {
         act += pulse * kernel[back]!.activity;
         onBoard += pulse * kernel[back]!.iob;
       }
     }
-    activity[index] = act;
-    iob[index] = onBoard;
+    activity[index]! += act;
+    iob[index]! += onBoard;
   }
 
   // Sensor glucose on the same grid. A gap is never bridged past 11 minutes.
@@ -311,6 +357,34 @@ export function tuneSettings(input: TuneInput): TuneResult | null {
   for (const day of days) {
     const first = Math.max(4, indexOf(day.startMs));
     const last = Math.min(size - 1, indexOf(day.endMs - 1));
+    // Insulin on board is counted against the basal tuned so far, as in
+    // oref0. Otherwise every day reports the same full shortfall again and a
+    // small basal error runs to the limit instead of settling.
+    const shiftPulseAt = (index: number) => {
+      const hour =
+        Math.floor(minuteOfDay(gridStart + index * STEP_MS) / 60) % 24;
+      return ((pumpHourly[hour]! - hourly[hour]!) * STEP_MIN) / 60;
+    };
+    const shifted = hourly.some((rate, hour) => rate !== pumpHourly[hour]);
+    const offset = first - 4;
+    const shiftActivity = new Float64Array(last - offset + 1);
+    const shiftIob = new Float64Array(last - offset + 1);
+    if (shifted) {
+      for (let index = offset; index <= last; index++) {
+        let act = 0;
+        let onBoard = 0;
+        for (let back = 1; back <= kernelLength && back <= index; back++) {
+          const pulse = shiftPulseAt(index - back);
+          act += pulse * kernel[back]!.activity;
+          onBoard += pulse * kernel[back]!.iob;
+        }
+        shiftActivity[index - offset] = act;
+        shiftIob[index - offset] = onBoard;
+      }
+    }
+    const activityAt = (index: number) =>
+      activity[index]! + (shiftActivity[index - offset] ?? 0);
+    const iobAt = (index: number) => iob[index]! + (shiftIob[index - offset] ?? 0);
     let covered = 0;
     for (let index = first; index <= last; index++) {
       if (!Number.isNaN(glucose[index]!)) {
@@ -333,6 +407,7 @@ export function tuneSettings(input: TuneInput): TuneResult | null {
     let mealLength = 0;
     const crData: {
       initialIob: number;
+      endIob: number;
       initialBg: number;
       endBg: number;
       endAt: number;
@@ -352,6 +427,12 @@ export function tuneSettings(input: TuneInput): TuneResult | null {
     let crInitialBg = 0;
     let crStartIndex = 0;
     let type = '';
+    // Carbs seen while glucose was missing wait for the next usable reading.
+    let pendingCarbs = 0;
+    let pendingExpected = 0;
+    // Last reading at or before the waiting carbs, where their period starts.
+    let pendingAnchor = -1;
+    let lastReading = -1;
     let carbCursor = 0;
     while (
       carbCursor < carbs.length &&
@@ -363,33 +444,60 @@ export function tuneSettings(input: TuneInput): TuneResult | null {
     for (let index = first; index <= last; index++) {
       const at = gridStart + index * STEP_MS;
       const isLast = index === last;
-      let myCarbs = 0;
-      let myExpected = 0;
       while (
         carbCursor < carbs.length &&
         carbs[carbCursor]!.timestampMs < at
       ) {
         const entry = carbs[carbCursor++]!;
-        myCarbs += entry.grams;
-        myExpected +=
+        if (pendingCarbs === 0) {
+          pendingAnchor =
+            lastReading >= 0 && index - lastReading <= MAX_ANCHOR_STEPS
+              ? lastReading
+              : -1;
+        }
+        pendingCarbs += entry.grams;
+        pendingExpected +=
           entry.grams /
           lookupSlot(profile.carbRatio, minuteOfDay(entry.timestampMs));
+        mealCob += entry.grams;
+        mealCarbs += entry.grams;
         carbEntries++;
       }
-      mealCob += myCarbs;
-      mealCarbs += myCarbs;
 
       const bg = glucose[index]!;
       const earlier = glucose[index - 4]!;
+      if (!Number.isNaN(bg)) {
+        lastReading = index;
+      }
       if (Number.isNaN(bg) || Number.isNaN(earlier)) {
+        if (mealCob > 0) {
+          mealCob = Math.max(
+            0,
+            mealCob - (MIN_5M_CARB_IMPACT * ratioAt(at)) / sensAt(at),
+          );
+        }
         continue;
       }
+      const myCarbs = pendingCarbs;
+      const myExpected = pendingExpected;
+      const anchor = pendingAnchor;
+      pendingCarbs = 0;
+      pendingExpected = 0;
+      pendingAnchor = -1;
       const avgDelta = round((bg - earlier) / 4, 2);
       const sens = sensAt(at);
       const currentBasal = hourly[Math.floor(minuteOfDay(at) / 60) % 24]!;
       const basalBgi = round(((currentBasal * sens) / 60) * 5, 2);
-      const bgi = round(-activity[index]! * sens * 5, 2);
-      const onBoard = iob[index]!;
+      // Expected change over the same 20 minutes the observed change covers.
+      const meanActivity =
+        (activityAt(index - 4) / 2 +
+          activityAt(index - 3) +
+          activityAt(index - 2) +
+          activityAt(index - 1) +
+          activityAt(index) / 2) /
+        4;
+      const bgi = round(-meanActivity * sens * 5, 2);
+      const onBoard = iobAt(index);
       let deviation = avgDelta - bgi;
       // A rise while low is recovery from the low, not a settings signal.
       if (bg < 80 && deviation > 0) {
@@ -412,9 +520,9 @@ export function tuneSettings(input: TuneInput): TuneResult | null {
         crCarbs += myCarbs;
         crExpected += myExpected;
         if (!calculatingCr) {
-          crInitialIob = onBoard;
-          crInitialBg = bg;
-          crStartIndex = index;
+          crStartIndex = anchor >= 0 ? anchor : index;
+          crInitialIob = iobAt(crStartIndex);
+          crInitialBg = glucose[crStartIndex]!;
         }
         if ((mealCob > 0 || onBoard > currentBasal / 2) && !isLast) {
           calculatingCr = true;
@@ -423,11 +531,15 @@ export function tuneSettings(input: TuneInput): TuneResult | null {
           if (minutes >= 60 && !(isLast && mealCob > 0)) {
             let insulin = 0;
             for (let step = crStartIndex + 1; step <= index; step++) {
-              insulin += bolusPulse[step]! + basalPulse[step]!;
+              insulin +=
+                bolusPulse[step]! +
+                basalPulse[step - 1]! +
+                (shifted ? shiftPulseAt(step - 1) : 0);
             }
             crData.push({
               initialIob: crInitialIob,
               initialBg: crInitialBg,
+              endIob: onBoard,
               endBg: bg,
               endAt: at,
               carbs: crCarbs,
@@ -493,7 +605,9 @@ export function tuneSettings(input: TuneInput): TuneResult | null {
     let totalInsulin = 0;
     for (const meal of crData) {
       const required = (meal.endBg - meal.initialBg) / sensAt(meal.endAt);
-      const insulin = meal.initialIob + meal.insulin + required;
+      // Insulin still on board at the end has not acted on glucose yet.
+      const insulin =
+        meal.initialIob + meal.insulin - meal.endIob + required;
       if (insulin > 0 && meal.carbs > 0) {
         totalExpected += meal.expected;
         totalInsulin += insulin;
@@ -566,10 +680,19 @@ export function tuneSettings(input: TuneInput): TuneResult | null {
             break;
           }
         }
+        // Lean in proportion to each hour's own rate, so a schedule with
+        // different rates by time of day keeps its shape.
+        const ratio = (target: number, rates: readonly number[]) =>
+          pumpHourly[target]! > 0 ? rates[target]! / pumpHourly[target]! : 1;
         next[hour] = round(
-          0.8 * previous[hour]! +
-            0.1 * next[lastAdjusted]! +
-            0.1 * next[nextAdjusted]!,
+          pumpHourly[hour]! *
+            clamp(
+              0.8 * ratio(hour, previous) +
+                0.1 * ratio(lastAdjusted, next) +
+                0.1 * ratio(nextAdjusted, next),
+              TUNE_MIN_RATIO,
+              TUNE_MAX_RATIO,
+            ),
           3,
         );
       }

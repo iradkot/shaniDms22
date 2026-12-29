@@ -1,5 +1,9 @@
 import {isRecord} from '../../shared/values';
 import {TUNE_MAX_RATIO, TUNE_MIN_RATIO, type TuneResult} from './autotune';
+import {
+  sanitizeSettingsSimulation,
+  type SettingsSimulation,
+} from './simulationTypes';
 
 export type SettingsSuggestionLimit =
   | 'fewDays'
@@ -45,7 +49,17 @@ export interface SettingsSuggestion {
   readonly carbRatio: readonly SuggestedBlock[];
   readonly meals: number;
   readonly limits: readonly SettingsSuggestionLimit[];
+  /** Short factual sentences on why, in both languages. Computed locally. */
+  readonly why?: {readonly en: readonly string[]; readonly he: readonly string[]};
+  /** A model of the average day under the suggested settings. */
+  readonly simulation?: SettingsSimulation;
 }
+
+/**
+ * Sensor noise alone moves sensitivity and carb ratio by about 5% in a
+ * simulated closed loop, so a smaller change is not shown as a suggestion.
+ */
+export const MIN_RATIO_CHANGE = 0.07;
 
 const MMOL = 18.0182;
 const clock = (minutes: number) =>
@@ -95,6 +109,10 @@ export function buildSettingsSuggestion(
         : 0,
   }));
   const isfStep = isfUnit === 'mmol/L/U' ? 0.1 : 1;
+  const shown = (multiplier: number) =>
+    Math.abs(multiplier - 1) < MIN_RATIO_CHANGE ? 1 : multiplier;
+  const isfShown = shown(tuned.isf.multiplier);
+  const crShown = shown(tuned.carbRatio.multiplier);
   const inUnit = (value: number) =>
     isfUnit === 'mmol/L/U' ? value / MMOL : value;
   const capped =
@@ -104,7 +122,7 @@ export function buildSettingsSuggestion(
         (hour.suggested <= hour.current * TUNE_MIN_RATIO * 1.001 ||
           hour.suggested >= hour.current * TUNE_MAX_RATIO * 0.999),
     ) ||
-    [tuned.carbRatio.multiplier, 1 / tuned.isf.multiplier].some(
+    [crShown, 1 / isfShown].some(
       ratio =>
         ratio <= TUNE_MIN_RATIO * 1.001 || ratio >= TUNE_MAX_RATIO * 0.999,
     );
@@ -123,7 +141,8 @@ export function buildSettingsSuggestion(
   if (capped) {
     limits.push('capped');
   }
-  if (tuned.counts.unannounced > tuned.counts.basal) {
+  // Unlogged meals read as a need for basal well before they dominate.
+  if (tuned.counts.unannounced > 0.2 * tuned.counts.basal) {
     limits.push('unannounced');
   }
   const sum = (key: 'current' | 'suggested') =>
@@ -139,7 +158,7 @@ export function buildSettingsSuggestion(
       tuned.isf.slots.map(slot => ({
         minutes: slot.minutes,
         current: step(inUnit(slot.current), isfStep),
-        suggested: step(inUnit(slot.suggested), isfStep),
+        suggested: step(inUnit(slot.current * isfShown), isfStep),
       })),
     ),
     isfSamples: tuned.isf.samples,
@@ -147,7 +166,7 @@ export function buildSettingsSuggestion(
       tuned.carbRatio.slots.map(slot => ({
         minutes: slot.minutes,
         current: step(slot.current, 0.1),
-        suggested: step(slot.suggested, 0.1),
+        suggested: step(slot.current * crShown, 0.1),
       })),
     ),
     meals: tuned.carbRatio.meals,
@@ -168,6 +187,11 @@ function storedBlocks(
   value: unknown,
   max: number,
   maxLength: number,
+  /** Lowest and highest suggested/current the engine can produce. */
+  low: number,
+  high: number,
+  /** One display step, for rounding. */
+  slack: number,
 ): SuggestedBlock[] | undefined {
   if (!Array.isArray(value) || !value.length || value.length > maxLength) {
     return;
@@ -182,8 +206,9 @@ function storedBlocks(
       !amount(item.current, max) ||
       !amount(item.suggested, max) ||
       // A stored card can never show more than the engine may suggest.
-      item.suggested > item.current * (1 / TUNE_MIN_RATIO) + 0.11 ||
-      item.suggested < item.current * TUNE_MIN_RATIO - 0.11 ||
+      item.suggested > item.current * high + slack + 1e-9 ||
+      item.suggested < item.current * low - slack - 1e-9 ||
+      (item.current === 0 && item.suggested !== 0) ||
       (result.length
         ? result[result.length - 1]!.until !== item.from
         : item.from !== '00:00')
@@ -200,6 +225,13 @@ function storedBlocks(
   return result[result.length - 1]!.until === '24:00' ? result : undefined;
 }
 
+const sentences = (value: unknown): string[] | undefined =>
+  Array.isArray(value) &&
+  value.length <= 8 &&
+  value.every(line => typeof line === 'string' && line.length <= 320)
+    ? (value as string[])
+    : undefined;
+
 /** Validate a stored card field by field. Anything unexpected drops it. */
 export function sanitizeSettingsSuggestion(
   value: unknown,
@@ -207,11 +239,36 @@ export function sanitizeSettingsSuggestion(
   if (!isRecord(value) || !isRecord(value.dailyBasal)) {
     return;
   }
-  const basal = storedBlocks(value.basal, 35, 24);
+  const basal = storedBlocks(
+    value.basal,
+    35,
+    24,
+    TUNE_MIN_RATIO,
+    TUNE_MAX_RATIO,
+    0.05,
+  );
   const isfUnit = value.isfUnit;
-  const isf = storedBlocks(value.isf, 1000, 48);
-  const carbRatio = storedBlocks(value.carbRatio, 300, 48);
+  const isf = storedBlocks(
+    value.isf,
+    1000,
+    48,
+    1 / TUNE_MAX_RATIO,
+    1 / TUNE_MIN_RATIO,
+    isfUnit === 'mmol/L/U' ? 0.1 : 1,
+  );
+  const carbRatio = storedBlocks(
+    value.carbRatio,
+    300,
+    48,
+    TUNE_MIN_RATIO,
+    TUNE_MAX_RATIO,
+    0.1,
+  );
   const {current, suggested} = value.dailyBasal;
+  const en = isRecord(value.why) ? sentences(value.why.en) : undefined;
+  const he = isRecord(value.why) ? sentences(value.why.he) : undefined;
+  const why = en && he ? {en, he} : undefined;
+  const simulation = sanitizeSettingsSimulation(value.simulation);
   if (
     !basal ||
     !isf ||
@@ -222,6 +279,7 @@ export function sanitizeSettingsSuggestion(
     value.startDate > value.endDate ||
     !count(value.daysUsed) ||
     !count(value.daysRequested) ||
+    value.daysUsed < 2 ||
     value.daysUsed > value.daysRequested ||
     value.daysRequested > 31 ||
     !count(value.isfSamples) ||
@@ -245,6 +303,8 @@ export function sanitizeSettingsSuggestion(
     carbRatio,
     meals: value.meals,
     limits: LIMITS.filter(limit => (value.limits as unknown[]).includes(limit)),
+    ...(why ? {why} : {}),
+    ...(simulation ? {simulation} : {}),
   };
 }
 

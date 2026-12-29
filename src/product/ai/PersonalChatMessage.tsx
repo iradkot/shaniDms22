@@ -11,6 +11,7 @@ import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 import type {AiConversationMessage, AiLocale} from '../../modules/ai';
 import {ChatComparisonCard} from './ChatComparisonCard';
 import {ChatSettingsCard, ChatSettingsOffer} from './ChatSettingsCard';
+import {ChatSettingsSimulation} from './SettingsSimulationFullScreen';
 import {copyChatText} from './chatClipboard';
 import {ChatAnswerBody} from './ChatAnswerBody';
 import {ChatEvidenceChips} from './ChatEvidenceChips';
@@ -254,11 +255,22 @@ function PersonalChatMessageRow({
   return (
     <View>
       <PersonalChatAnswer message={message} locale={locale} index={index} />
-      {message.settingsSuggestion ? (
+      {/* Numbers stay hidden once the person turns the suggestions off. */}
+      {message.settingsSuggestion && runtime.snapshot.settingsAdvice ? (
         <ChatSettingsCard
           value={message.settingsSuggestion}
           locale={locale}
           index={index}
+          evidence={message.settingsSuggestion.why?.[locale]}
+          chart={
+            message.settingsSuggestion.simulation ? (
+              <ChatSettingsSimulation
+                simulation={message.settingsSuggestion.simulation}
+                locale={locale}
+                index={index}
+              />
+            ) : undefined
+          }
           onTurnOff={
             runtime.setSettingsAdvice && runtime.snapshot.settingsAdvice
               ? () => {

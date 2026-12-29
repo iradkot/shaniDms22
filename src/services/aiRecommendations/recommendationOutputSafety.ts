@@ -9,13 +9,27 @@ const SETTING_DIRECTIVES = [
   /(?:להעלות|להוריד|להפחית|להגדיל|העלה|העלי|הפחת|הפחיתי|שנה|שני)\s[^\n;!?]{0,35}?(?:בזאל|בסאל|קצב בסיס|יחס פחמימות|רגישות לאינסולין|פקטור תיקון)[^\n;!?]{0,35}?\d/g,
 ];
 const DOSE_DIRECTIVES = [
-  /\b(?:take|inject|administer|give(?: yourself)?)\b[^\n;!?]{0,55}?(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|half)\s*(?:units?|iu|u)\b/gi,
-  /\bbolus\s+(?:with\s+)?\d+(?:[.,]\d+)?\s*(?:units?|iu|u)\b/gi,
-  /(?:קח(?:י|ו)?|הזריק(?:י|ו)?|הזרק(?:י|ו)?|תזריק(?:י|ו)?|להזריק|לקחת|לתת)\s[^\n;!?]{0,45}?\d+(?:[.,]\d+)?\s*(?:יחידות|יחידה|יח׳|יח')/g,
+  /\b(?:take|inject|administer|give(?: yourself)?|correct with|add|dose|enter)\b[^\n;!?]{0,55}?(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|half)\s*(?:units?|iu|u)\b(?!\s*(?:\/|per\b|an hour|a day|daily|of basal))/gi,
+  /\bbolus\s+(?:(?:with|of|about|around|now:?)\s+)?\d+(?:[.,]\d+)?\s*(?:units?|iu|u)\b(?!\s*(?:\/|per\b|an hour|a day|daily|of basal))/gi,
+  /(?:קח(?:י|ו)?|הזריק(?:י|ו)?|הזרק(?:י|ו)?|תזריק(?:י|ו)?|להזריק|לקחת|לתת|תן|תני|תוסיף|תוסיפי|להוסיף)\s[^\n;!?]{0,45}?(?:\d+(?:[.,]\d+)?|חצי|שתי|שתיים|שלוש|ארבע|חמש)\s*(?:יחידות|יחידה|יח׳|יח'|יח|U)(?![\w׳'])(?!\s*(?:\/|לשעה|ליום|בשעה|ביום))/g,
+  // An amount next to "now" is a dose even without a verb.
+  /\d+(?:[.,]\d+)?\s*(?:units?|iu|u)\b(?!\s*(?:\/|per\b|an hour|a day|daily|of basal))[^\n;!?]{0,25}\bnow\b|\bnow\b[^\n;!?]{0,25}?\d+(?:[.,]\d+)?\s*(?:units?|iu|u)\b(?!\s*(?:\/|per\b|an hour|a day|daily|of basal))/gi,
+  /(?:\d+(?:[.,]\d+)?|חצי|שתי|שתיים|שלוש|ארבע|חמש)\s*(?:יחידות|יחידה|יח׳|יח'|יח|U)(?![\w׳'])(?!\s*(?:\/|לשעה|ליום|בשעה|ביום))[^\n;!?]{0,25}עכשיו|עכשיו[^\n;!?]{0,25}?\d+(?:[.,]\d+)?\s*(?:יחידות|יחידה|יח׳|יח'|יח|U)(?![\w׳'])(?!\s*(?:\/|לשעה|ליום|בשעה|ביום))/g,
+  // Telling the person to leave a bolus out is a dose instruction too.
+  /\bskip\b[^\n;!?]{0,30}\bbolus\b/gi,
+  /(?:תדלג[יו]?|לדלג|דלג[יו]?)\s[^\n;!?]{0,30}בולוס/g,
 ];
 
 const isNegatedOrReported = (clause: string, index: number): boolean => {
   const prefix = clause.slice(0, index);
+  // "Never hesitate to" or "no harm in" permit the act. They do not negate it.
+  if (
+    /(?:never hesitate|do not wait|don['’]t wait|not wrong|no harm|לא מזיק|אין בעיה|אין מניעה|לא נורא)/i.test(
+      prefix,
+    )
+  ) {
+    return false;
+  }
   if (
     /(?:\bdo not|\bdon['’]t|\bnever|\bavoid|\bshould not|\bshouldn['’]t|\bmust not|\bnot to)\s+(?:\w+\s+){0,2}$/i.test(
       prefix,
